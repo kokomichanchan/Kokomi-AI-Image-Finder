@@ -207,6 +207,7 @@ namespace TiefseeFilterApp
                     {
                         _recByPath.Remove(src);
                         rec.path = dst; rec.name = Path.GetFileName(dst); rec.origin_tag = string.Intern(GetOriginTag(dst));
+                        rec.display_time = ResolveDisplayTime(rec);
                         _recByPath[dst] = rec;
                         _knownPaths.Add(dst);
                     }
@@ -230,6 +231,7 @@ namespace TiefseeFilterApp
                 if (log == null || log.items == null || log.items.Count == 0) return new Dictionary<string, object> { { "error", "没有可以撤销的移动。" } };
                 int ok = 0, missing = 0, conflict = 0, fail = 0;
                 var restored = new List<string>();
+                var removedDsts = new List<string>();
                 foreach (var it in log.items)
                 {
                     if (string.IsNullOrEmpty(it.src) || string.IsNullOrEmpty(it.dst)) continue;
@@ -240,7 +242,7 @@ namespace TiefseeFilterApp
                         string dir = Path.GetDirectoryName(it.src);
                         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                         File.Move(it.dst, it.src);
-                        ok++; restored.Add(it.src);
+                        ok++; restored.Add(it.src); removedDsts.Add(it.dst);
                         EnqueueDeletePath(it.dst);
                     }
                     catch { fail++; }
@@ -252,7 +254,7 @@ namespace TiefseeFilterApp
                 var starMoves = new List<KeyValuePair<string, string>>();
                 foreach (var it in log.items) if (restored.Contains(it.src)) starMoves.Add(new KeyValuePair<string, string>(it.dst, it.src));
                 MoveStarsForPaths(starMoves);
-                try { FlushPendingImagesNow(); } catch (Exception ex) { LogError("撤销移动后收录失败", ex); }
+                try { FlushPendingImagesNow(restored, removedDsts); } catch (Exception ex) { LogError("撤销移动后收录失败", ex); }
                 LogInfo("撤销批量移动：移回 " + ok + " 张，目标里已不存在 " + missing + "，原位置已有同名 " + conflict + "，失败 " + fail);
                 return new Dictionary<string, object> { { "ok", true }, { "restored", ok }, { "missing", missing }, { "conflict", conflict }, { "fail", fail } };
             }

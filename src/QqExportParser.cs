@@ -95,7 +95,7 @@ namespace TiefseeFilterApp
             }
         }
 
-        private static void WalkQqJson(object node, string currentQq, Dictionary<string, string> extracted)
+        private static void WalkQqJson(object node, string currentQq, Dictionary<string, string> extracted, bool insideFileElement = false)
         {
             if (node == null) return;
             var dict = node as IDictionary<string, object>;
@@ -103,7 +103,11 @@ namespace TiefseeFilterApp
             {
                 string localQq = TryExtractQqFromDict(dict);
                 if (string.IsNullOrEmpty(localQq)) localQq = currentQq;
-                if (!string.IsNullOrEmpty(localQq))
+                object typeVal;
+                bool isFileElement = insideFileElement ||
+                    (dict.TryGetValue("type", out typeVal) && string.Equals(Convert.ToString(typeVal), "file", StringComparison.OrdinalIgnoreCase));
+                // type == "file" 元素里的普通文件名（如 image.png / archive.zip）不能写入 qq_map，否则会把同名普通文件误归属发送者
+                if (!isFileElement && !string.IsNullOrEmpty(localQq))
                 {
                     foreach (var kv in dict)
                     {
@@ -114,11 +118,11 @@ namespace TiefseeFilterApp
                             ExtractImageKeysFromString(sv, localQq, extracted);
                     }
                 }
-                foreach (var kv in dict) if (!(kv.Value is string)) WalkQqJson(kv.Value, localQq, extracted);
+                foreach (var kv in dict) if (!(kv.Value is string)) WalkQqJson(kv.Value, localQq, extracted, isFileElement);
                 return;
             }
             var list = node as IEnumerable;
-            if (list != null && !(node is string)) foreach (object item in list) WalkQqJson(item, currentQq, extracted);
+            if (list != null && !(node is string)) foreach (object item in list) WalkQqJson(item, currentQq, extracted, insideFileElement);
         }
 
         private static string TryExtractQqFromDict(IDictionary<string, object> dict)

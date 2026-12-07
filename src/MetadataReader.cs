@@ -57,6 +57,7 @@ namespace TiefseeFilterApp
             {
                 // 读不了文件（被 QQ 占用 / 正在写入 / 权限）：标记失败，调用方不缓存，下次再读（审查 D9）
                 res.ReadFailed = true;
+                if (ex is UnauthorizedAccessException) res.AccessDenied = true;
                 if (!(ex is IOException) && !(ex is UnauthorizedAccessException)) LogWarn("读取元数据异常 " + filePath + "：" + ex.GetType().Name + " " + ex.Message);
                 return res;
             }

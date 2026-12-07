@@ -110,7 +110,7 @@ namespace TiefseeFilterApp
                 long lastBump = 0;
                 try
                 {
-                    todo.Sort((a, b) => b.mtime.CompareTo(a.mtime)); // 最新的先识别
+                    todo.Sort((a, b) => DisplayTimeOf(b).CompareTo(DisplayTimeOf(a))); // 最新的先识别
                     bool logIt = todo.Count >= 20; // 新图监控每收一两张就会跑一次：少量的不写日志，免得刷屏
                     if (logIt) LogInfo("动图识别：开始在后台检查 " + todo.Count + " 张图（已识别 " + _animDone + " 张）");
                     for (int i = 0; i < todo.Count; i++)

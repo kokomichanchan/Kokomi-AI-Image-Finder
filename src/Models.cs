@@ -118,9 +118,12 @@ namespace TiefseeFilterApp
         public string sender_qq = "";
         public string origin_tag = "";
         public long mtime;
+        public long chat_time;
+        public long display_time;
         public long size;
         // 来源档案补充（不进缓存，每次载入时按档案计算）
         public string md5 = "";          // NTQQ 文件名里的 32 位 MD5
+        internal string content_md5 = ""; // 文件实际字节 MD5（仅用于无 qq_media_key 的 File/dataline 等精确来源匹配，不参与去重合并）
         public string sender_name = "";  // 群名片优先，其次 QQ 昵称
         public long group_id = -1;       // 首发所在群；-1 = 档案里没有记录（来源未知）；0 = 私聊
         public string source_kind = "";  // d 直接发送 / f 合并转发原作者 / q 被引用的原发送者 / legacy 旧映射 / 空 = 无
@@ -160,5 +163,6 @@ namespace TiefseeFilterApp
         public Dictionary<string, string> Chunks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         /// <summary>文件打不开 / 读到一半出错（被占用、正在写入、权限）。为 true 时调用方不得把结果写进缓存，也不得覆盖已有记录（审查 D9）。</summary>
         public bool ReadFailed = false;
+        public bool AccessDenied = false;
     }
 }

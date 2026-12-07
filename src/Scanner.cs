@@ -142,7 +142,13 @@ namespace TiefseeFilterApp
                 ApplySourceArchive(snapshot);
                 lock (_stateLock) { if (token != _scanToken) return; RecountStatsLocked(); _dataVersion++; }
 
-                var files = EnumerateImagesSafe(folder, recursive);
+                bool enumPermissionDenied;
+                var files = EnumerateImagesSafe(folder, recursive, out enumPermissionDenied);
+                if (enumPermissionDenied)
+                {
+                    HandleWatchPermissionDenied(folder, "目录枚举无权限");
+                    return;
+                }
                 HashSet<string> known;
                 var recInfo = new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase); // 记录自己的修改时间和大小（别的图库这期间可能重读过同一个文件，比缓存更准）
                 lock (_stateLock)
@@ -197,21 +203,31 @@ namespace TiefseeFilterApp
         /// </summary>
         private static List<FileInfo> EnumerateImagesSafe(string folder, bool recursive)
         {
+            bool ignored;
+            return EnumerateImagesSafe(folder, recursive, out ignored);
+        }
+
+        private static List<FileInfo> EnumerateImagesSafe(string folder, bool recursive, out bool permissionDenied)
+        {
             // 先找出所有子文件夹（数量少），再多个文件夹同时列文件（v3.4：固态硬盘上快很多，QQ 图库按月份 / Ori / Thumb 正好分成几十个文件夹）
+            int denied = 0;
             var dirs = new List<DirectoryInfo>();
             var stack = new Stack<DirectoryInfo>();
             stack.Push(new DirectoryInfo(folder));
             while (stack.Count > 0)
             {
                 var dir = stack.Pop();
-                dirs.Add(dir);
-                if (!recursive) continue;
+                if (!IsQqDirectoryWhitelisted(dir.FullName)) continue;
+                if (!recursive) { dirs.Add(dir); continue; }
+                bool dirDenied = false;
                 try
                 {
                     foreach (var sub in dir.EnumerateDirectories())
-                        if (!sub.Name.Equals(ViewDirName, StringComparison.OrdinalIgnoreCase)) stack.Push(sub);
+                        if (!sub.Name.Equals(ViewDirName, StringComparison.OrdinalIgnoreCase) && IsQqDirectoryWhitelisted(sub.FullName)) stack.Push(sub);
                 }
+                catch (UnauthorizedAccessException ex) { dirDenied = true; Interlocked.Increment(ref denied); LogWarn("枚举目录无权限 " + dir.FullName + "：" + ex.Message); }
                 catch (Exception ex) { LogWarn("枚举目录失败 " + dir.FullName + "：" + ex.Message); }
+                if (!dirDenied) dirs.Add(dir);
             }
             var parts = new List<FileInfo>[dirs.Count];
             var po = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(8, Math.Max(2, Environment.ProcessorCount)) };
@@ -223,12 +239,14 @@ namespace TiefseeFilterApp
                     foreach (var fi in dirs[i].EnumerateFiles())
                     {
                         string ext = fi.Extension;
-                        if (!string.IsNullOrEmpty(ext) && ImageExts.Contains(ext) && fi.Length > 0) local.Add(fi);
+                        if (!string.IsNullOrEmpty(ext) && ImageExts.Contains(ext) && fi.Length > 0 && IsQqFilePathWhitelisted(fi.FullName)) local.Add(fi);
                     }
                 }
+                catch (UnauthorizedAccessException ex) { Interlocked.Increment(ref denied); LogWarn("枚举目录无权限 " + dirs[i].FullName + "：" + ex.Message); }
                 catch (Exception ex) { LogWarn("枚举目录失败 " + dirs[i].FullName + "：" + ex.Message); }
                 parts[i] = local;
             });
+            permissionDenied = denied > 0;
             int total = 0;
             foreach (var p in parts) total += p.Count;
             var list = new List<FileInfo>(total);
@@ -476,6 +494,7 @@ namespace TiefseeFilterApp
                 SetRecordText(r, ce.src, ce.mdl, pr);
                 ce.lower = r.prompt_lower; ce.negStart = r.neg_start; ce.lowerFor = pr;
             }
+            r.display_time = ResolveDisplayTime(r);
             return r;
         }
 
@@ -488,6 +507,7 @@ namespace TiefseeFilterApp
             };
             r.md5 = ExtractNtqqMd5Key(r.path);
             SetRecordText(r, meta.Source, meta.Model, meta.Prompt);
+            r.display_time = ResolveDisplayTime(r);
             return r;
         }
 
@@ -507,7 +527,8 @@ namespace TiefseeFilterApp
                 var qqMapTask = Task.Factory.StartNew(() => LoadQqMap(folder));
                 var cacheTask = Task.Factory.StartNew(() => LoadCache());
                 var srcTask = Task.Factory.StartNew(() => { lock (_srcLock) { EnsureSourcesLoadedLocked(); } });
-                var fileInfos = EnumerateImagesSafe(folder, recursive);
+                bool enumPermissionDenied;
+                var fileInfos = EnumerateImagesSafe(folder, recursive, out enumPermissionDenied);
                 long enumMs = scanWatch.ElapsedMilliseconds;
                 var lap = new StringBuilder();   // 各步骤耗时，写进「扫描完成」日志，方便找慢在哪
                 long lapAt = enumMs;
@@ -534,25 +555,28 @@ namespace TiefseeFilterApp
                 var emptyChunks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
                 // 缓存命中的记录构建是纯 CPU 计算、彼此独立：分块并行（65 万个文件单线程要 9 秒多）
-                Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, fileInfos.Count, 4096), delegate(Tuple<int, int> range)
+                if (fileInfos.Count > 0)
                 {
-                    int hits = 0;
-                    for (int i = range.Item1; i < range.Item2; i++)
+                    Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, fileInfos.Count, 4096), delegate(Tuple<int, int> range)
                     {
-                        var fi = fileInfos[i];
-                        CacheEntry ce;
-                        cache.TryGetValue(fi.FullName, out ce);
-                        if (IsCacheHit(ce, fi.LastWriteTimeUtc.Ticks, fi.Length, targetCacheVer))
+                        int hits = 0;
+                        for (int i = range.Item1; i < range.Item2; i++)
                         {
-                            string qq = ce.qq ?? "";
-                            if (qqMap.Count > 0) { string mapped = ResolveSenderQq(fi.FullName, emptyChunks, qqMap); if (!string.IsNullOrEmpty(mapped)) qq = mapped; }
-                            results[i] = NewRecordFromCache(fi, ce, qq);
-                            hits++;
+                            var fi = fileInfos[i];
+                            CacheEntry ce;
+                            cache.TryGetValue(fi.FullName, out ce);
+                            if (IsCacheHit(ce, fi.LastWriteTimeUtc.Ticks, fi.Length, targetCacheVer))
+                            {
+                                string qq = ce.qq ?? "";
+                                if (qqMap.Count > 0) { string mapped = ResolveSenderQq(fi.FullName, emptyChunks, qqMap); if (!string.IsNullOrEmpty(mapped)) qq = mapped; }
+                                results[i] = NewRecordFromCache(fi, ce, qq);
+                                hits++;
+                            }
+                            else needParse[i] = true;
                         }
-                        else needParse[i] = true;
-                    }
-                    Interlocked.Add(ref _done, hits);
-                });
+                        Interlocked.Add(ref _done, hits);
+                    });
+                }
                 var toParse = new List<int>();
                 for (int i = 0; i < needParse.Length; i++) if (needParse[i]) toParse.Add(i);
                 mark("建记录");
@@ -563,6 +587,7 @@ namespace TiefseeFilterApp
                 var pendingCheckpoint = new List<CacheEntry>();
                 object ckLock = new object();
                 int readFailed = 0;
+                int vanishedCount = 0;
 
                 if (toParse.Count > 0)
                 {
@@ -577,6 +602,18 @@ namespace TiefseeFilterApp
                         bool hasOld = cache.TryGetValue(fi.FullName, out oldCe) && oldCe.t == fi.LastWriteTimeUtc.Ticks && oldCe.s == fi.Length;
                         if (meta.ReadFailed)
                         {
+                            string parentDir = Path.GetDirectoryName(fi.FullName);
+                            bool confirmedVanished = !meta.AccessDenied
+                                && !string.IsNullOrEmpty(parentDir)
+                                && Directory.Exists(parentDir)
+                                && CanReadDirectory(parentDir)
+                                && !File.Exists(fi.FullName);
+                            if (confirmedVanished)
+                            {
+                                Interlocked.Increment(ref vanishedCount);
+                                Interlocked.Increment(ref _done);
+                                return;
+                            }
                             // 读不了（被占用等）：有旧缓存就先用旧结果显示，都不写缓存，下次扫描 / 监控再读（审查 D9）
                             Interlocked.Increment(ref readFailed);
                             if (hasOld) { results[idx] = NewRecordFromCache(fi, oldCe, oldCe.qq); }
@@ -645,9 +682,11 @@ namespace TiefseeFilterApp
                     _knownPaths = known;
                     RebuildRecordIndexLocked();
                     RecountStatsLocked();
+                    if (totalFiles == 0 && enumPermissionDenied) _scanError = PermissionDeniedGuidance();
                     _scanning = false; _dataVersion++;
                 }
                 mark("建索引");
+                if (vanishedCount > 0) LogInfo("扫描期间有 " + vanishedCount + " 个文件已移除，已跳过");
                 if (readFailed > 0) LogWarn("扫描时有 " + readFailed + " 个文件暂时读不了（可能正被 QQ 写入），未写入缓存，下次再读");
                 double secs = scanWatch.Elapsed.TotalSeconds;
                 // 扫描时的 65 万个 FileInfo 等临时对象此刻全部成了垃圾：回收一次并压缩大对象堆，把内存还给系统（审查 P1）
@@ -747,6 +786,7 @@ namespace TiefseeFilterApp
         private static bool IsQqLibraryFolder(string folder)
         {
             if (string.IsNullOrEmpty(folder)) return false;
+            if (GetQqRootKind(folder) != "folder") return true;
             string f = folder.Replace('/', '\\');
             return f.IndexOf("\\nt_qq\\", StringComparison.OrdinalIgnoreCase) >= 0 || f.IndexOf("Tencent Files", StringComparison.OrdinalIgnoreCase) >= 0;
         }

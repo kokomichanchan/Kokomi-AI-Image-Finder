@@ -367,7 +367,7 @@ namespace TiefseeFilterApp
                 {
                     if (todo.Count > 0)
                     {
-                        todo.Sort((a, b) => b.mtime.CompareTo(a.mtime)); // 最新的先算
+                        todo.Sort((a, b) => DisplayTimeOf(b).CompareTo(DisplayTimeOf(a))); // 最新的先算
                         LogInfo("相似图索引：开始在后台给当前图库的 " + todo.Count + " 张图算指纹（已有 " + _simDone + " 张）");
                         int done = RunHashWorkers(my, todo.Count, i =>
                         {
@@ -493,7 +493,7 @@ namespace TiefseeFilterApp
                 int c = a.Value.CompareTo(b.Value);
                 if (c != 0) return c;
                 c = dd[a.Key].CompareTo(dd[b.Key]);
-                return c != 0 ? c : b.Key.mtime.CompareTo(a.Key.mtime);
+                return c != 0 ? c : DisplayTimeOf(b.Key).CompareTo(DisplayTimeOf(a.Key));
             });
             return res;
         }

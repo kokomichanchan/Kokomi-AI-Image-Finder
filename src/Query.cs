@@ -51,6 +51,143 @@ namespace TiefseeFilterApp
             return DateTime.SpecifyKind(d, DateTimeKind.Local).ToUniversalTime().Ticks;
         }
 
+        private static readonly long MinValidChatTimeTicks = new DateTime(2015, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks;
+        private static readonly long MaxValidChatTimeTicks = new DateTime(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks;
+        private static readonly long UnixEpochUtcTicks = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks;
+
+        private static bool IsValidChatTimeTicks(long ticks)
+        {
+            return ticks >= MinValidChatTimeTicks && ticks <= MaxValidChatTimeTicks;
+        }
+
+        private static long ClampUtcTicks(long ticks)
+        {
+            if (ticks < UnixEpochUtcTicks) return UnixEpochUtcTicks;
+            if (ticks > DateTime.MaxValue.Ticks - TimeSpan.TicksPerDay) return DateTime.MaxValue.Ticks - TimeSpan.TicksPerDay;
+            return ticks;
+        }
+
+        private static bool IsPathSep(char c) { return c == '/' || c == '\\'; }
+
+        private static bool SegmentEqualsIgnoreCase(string s, int start, int len, string target)
+        {
+            return len == target.Length && string.Compare(s, start, target, 0, len, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+
+        private static bool TryParseYearMonthSpan(string s, int start, int len, out int year, out int month)
+        {
+            year = 0; month = 0;
+            if (len != 7 || s[start + 4] != '-') return false;
+            for (int i = 0; i < 7; i++)
+            {
+                if (i == 4) continue;
+                char ch = s[start + i];
+                if (ch < '0' || ch > '9') return false;
+            }
+            year = (s[start] - '0') * 1000 + (s[start + 1] - '0') * 100 + (s[start + 2] - '0') * 10 + (s[start + 3] - '0');
+            month = (s[start + 5] - '0') * 10 + (s[start + 6] - '0');
+            return year >= 2015 && year <= 2099 && month >= 1 && month <= 12;
+        }
+
+        private static void PrevSegment(string path, int beforeIdx, out int start, out int len)
+        {
+            int end = beforeIdx;
+            while (end > 0 && IsPathSep(path[end - 1])) end--;
+            if (end <= 0) { start = -1; len = 0; return; }
+            int s = end;
+            while (s > 0 && !IsPathSep(path[s - 1])) s--;
+            start = s;
+            len = end - s;
+        }
+
+        /// <summary>识别 QQ 月份目录（.../nt_data/Pic/YYYY-MM/... 或 .../YYYY-MM/(Ori|Thumb|Tmp)/...），从内层目录向外找。</summary>
+        private static bool TryParseQqMonthFolder(string filePath, out int year, out int month)
+        {
+            year = 0; month = 0;
+            if (string.IsNullOrEmpty(filePath)) return false;
+            int slash = Math.Max(filePath.LastIndexOf('/'), filePath.LastIndexOf('\\'));
+            if (slash <= 0) return false;
+            int nextStart = -1, nextLen = 0;
+            int cursor = slash;
+            while (cursor > 0)
+            {
+                int segStart, segLen;
+                PrevSegment(filePath, cursor, out segStart, out segLen);
+                if (segStart < 0) break;
+                int y, m;
+                if (TryParseYearMonthSpan(filePath, segStart, segLen, out y, out m))
+                {
+                    bool hasQqChild = nextStart >= 0 && (
+                        SegmentEqualsIgnoreCase(filePath, nextStart, nextLen, "Ori") ||
+                        SegmentEqualsIgnoreCase(filePath, nextStart, nextLen, "Thumb") ||
+                        SegmentEqualsIgnoreCase(filePath, nextStart, nextLen, "Tmp"));
+                    if (hasQqChild) { year = y; month = m; return true; }
+                    int p1Start, p1Len, p2Start, p2Len;
+                    PrevSegment(filePath, segStart, out p1Start, out p1Len);
+                    if (p1Start >= 0 && SegmentEqualsIgnoreCase(filePath, p1Start, p1Len, "Pic"))
+                    {
+                        PrevSegment(filePath, p1Start, out p2Start, out p2Len);
+                        if (p2Start >= 0 && SegmentEqualsIgnoreCase(filePath, p2Start, p2Len, "nt_data"))
+                        {
+                            year = y; month = m; return true;
+                        }
+                    }
+                }
+                nextStart = segStart;
+                nextLen = segLen;
+                cursor = segStart;
+            }
+            return false;
+        }
+
+        private static bool TryResolveQqMonthDisplayTicks(string path, long fileMtimeUtcTicks, out long resolvedUtcTicks)
+        {
+            resolvedUtcTicks = 0;
+            int targetYear, targetMonth;
+            if (!TryParseQqMonthFolder(path, out targetYear, out targetMonth)) return false;
+            long safeTicks = ClampUtcTicks(fileMtimeUtcTicks);
+            DateTime local = new DateTime(safeTicks, DateTimeKind.Utc).ToLocalTime();
+            if (local.Year == targetYear && local.Month == targetMonth) return false;
+            int ymLocal = local.Year * 12 + local.Month;
+            int ymTarget = targetYear * 12 + targetMonth;
+            DateTime resolvedLocal;
+            if (ymLocal > ymTarget)
+            {
+                int maxDay = DateTime.DaysInMonth(targetYear, targetMonth);
+                resolvedLocal = new DateTime(targetYear, targetMonth, maxDay, 23, 59, 59, DateTimeKind.Local);
+            }
+            else
+            {
+                resolvedLocal = new DateTime(targetYear, targetMonth, 1, 0, 0, 0, DateTimeKind.Local);
+            }
+            resolvedUtcTicks = resolvedLocal.ToUniversalTime().Ticks;
+            return true;
+        }
+
+        private static string TimeSourceOf(ImageRecord r)
+        {
+            if (r != null && IsValidChatTimeTicks(r.chat_time)) return "chat";
+            long qqTicks;
+            if (r != null && TryResolveQqMonthDisplayTicks(r.path, r.mtime, out qqTicks)) return "qq_month";
+            return "mtime";
+        }
+
+        private static long ResolveDisplayTime(ImageRecord r)
+        {
+            if (r == null) return 0;
+            if (IsValidChatTimeTicks(r.chat_time)) return r.chat_time;
+            long qqTicks;
+            if (TryResolveQqMonthDisplayTicks(r.path, r.mtime, out qqTicks)) return qqTicks;
+            return r.mtime;
+        }
+
+        private static long DisplayTimeOf(ImageRecord r)
+        {
+            if (r == null) return 0;
+            if (IsValidChatTimeTicks(r.chat_time)) return r.chat_time;
+            return r.display_time > 0 ? r.display_time : ResolveDisplayTime(r);
+        }
+
         private static List<int> GetBodyIntList(Dictionary<string, object> d, string k)
         {
             var res = new List<int>();
@@ -130,7 +267,7 @@ namespace TiefseeFilterApp
             {
                 // 先按群过滤（在该群出现过），再走其余条件
                 var inGroup = new List<ImageRecord>();
-                lock (_srcLock) { EnsureSourcesLoadedLocked(); foreach (var r in snapshot) if (ImageSeenInGroupLocked(r.md5, groupFilter)) inGroup.Add(r); }
+                lock (_srcLock) { EnsureSourcesLoadedLocked(); foreach (var r in snapshot) if (ImageSeenInGroupForRecordLocked(r.md5, r.content_md5, r.size, r.path, groupFilter)) inGroup.Add(r); }
                 snapshot = inGroup;
             }
             var matched = new List<ImageRecord>();
@@ -160,8 +297,9 @@ namespace TiefseeFilterApp
                     else if (familyPrefix != null) { if (!FamilyInGroup(ModelFamilyOf(r), familyPrefix)) continue; }
                     else if (ModelFamilyOf(r) != family) continue;
                 }
-                if (fromTicks >= 0 && r.mtime < fromTicks) continue;
-                if (toTicks >= 0 && r.mtime >= toTicks) continue;
+                long displayTicks = DisplayTimeOf(r);
+                if (fromTicks >= 0 && displayTicks < fromTicks) continue;
+                if (toTicks >= 0 && displayTicks >= toTicks) continue;
                 if (stars != null && !stars.Contains(StarKeyOf(r)) && (keepIds == null || !keepIds.Contains(r.id))) continue;
                 if (spec.fav_only && (string.IsNullOrEmpty(r.sender_qq) || !favSet.Contains(r.sender_qq))) continue;
                 if (qqTargets.Count > 0 && (string.IsNullOrEmpty(r.sender_qq) || !qqTargets.Contains(r.sender_qq))) continue;
@@ -257,15 +395,15 @@ namespace TiefseeFilterApp
                 var times = GetStarTimesSnapshot(true); // 含这次运行里刚取消的星标：只看星标时取消了也留在原来的位置
                 Func<ImageRecord, long> st = r => { long v; return times.TryGetValue(StarKeyOf(r), out v) ? v : long.MinValue; };
                 return sort == "star_new"
-                    ? list.OrderByDescending(st).ThenByDescending(r => r.mtime).ToList()
-                    : list.OrderBy(r => st(r) == long.MinValue ? 1 : 0).ThenBy(st).ThenByDescending(r => r.mtime).ToList();
+                    ? list.OrderByDescending(st).ThenByDescending(DisplayTimeOf).ToList()
+                    : list.OrderBy(r => st(r) == long.MinValue ? 1 : 0).ThenBy(st).ThenByDescending(DisplayTimeOf).ToList();
             }
             switch (sort ?? "new")
             {
-                case "old": return list.OrderBy(r => r.mtime).ToList();
-                case "size_desc": return list.OrderByDescending(r => r.size).ThenByDescending(r => r.mtime).ToList();
-                case "size_asc": return list.OrderBy(r => r.size).ThenByDescending(r => r.mtime).ToList();
-                default: return list.OrderByDescending(r => r.mtime).ToList(); // 稳定排序，新图在前
+                case "old": return list.OrderBy(DisplayTimeOf).ToList();
+                case "size_desc": return list.OrderByDescending(r => r.size).ThenByDescending(DisplayTimeOf).ToList();
+                case "size_asc": return list.OrderBy(r => r.size).ThenByDescending(DisplayTimeOf).ToList();
+                default: return list.OrderByDescending(DisplayTimeOf).ToList(); // 稳定排序，新图在前
             }
         }
 
@@ -313,7 +451,8 @@ namespace TiefseeFilterApp
                 {
                     for (int i = 0; i < total; i++)
                     {
-                        if (newFirst ? matched[i].mtime < dayEnd : matched[i].mtime >= dayStart) { jumpedIndex = i; break; }
+                        long dt = DisplayTimeOf(matched[i]);
+                        if (newFirst ? dt < dayEnd : dt >= dayStart) { jumpedIndex = i; break; }
                     }
                     if (jumpedIndex < 0) jumpedIndex = total - 1;
                 }
@@ -380,6 +519,8 @@ namespace TiefseeFilterApp
 
         private static Dictionary<string, object> ItemJsonCoreLocked(ImageRecord r, HashSet<string> starSnap)
         {
+            long displayTicks = DisplayTimeOf(r);
+            long safeDisplayTicks = ClampUtcTicks(displayTicks);
             return new Dictionary<string, object>
             {
                 { "id", r.id }, { "name", r.name }, { "path", r.path },
@@ -388,8 +529,9 @@ namespace TiefseeFilterApp
                 { "group_name", r.group_id >= 0 ? GroupNameLocked(r.group_id) : "" },
                 // 列表只带提示词开头一小段（悬停提示 / 有无判断用），完整文本由 /api/prompt_detail 按需取（审查 P6：每页 500 张时以前要传好几 MB）
                 { "origin_tag", r.origin_tag }, { "prompt", PromptPreview(r.prompt) }, { "prompt_len", (r.prompt ?? "").Length },
-                { "mtime", r.mtime.ToString() }, { "size", r.size },
-                { "date", new DateTime(r.mtime, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm") },
+                { "mtime", r.mtime.ToString() }, { "file_mtime", r.mtime.ToString() }, { "display_time", displayTicks.ToString() }, { "size", r.size },
+                { "date", new DateTime(safeDisplayTicks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm") },
+                { "time_source", TimeSourceOf(r) },
                 { "starred", starSnap != null && starSnap.Contains(StarKeyOf(r)) }
             };
         }
@@ -542,8 +684,8 @@ namespace TiefseeFilterApp
                 var seen = new HashSet<long>();
                 foreach (var r in snapshot)
                 {
-                    List<Sighting> list;
-                    if (string.IsNullOrEmpty(r.md5) || !_srcByMd5.TryGetValue(r.md5, out list) || list.Count == 0) { unknown++; continue; }
+                    var list = GetMatchingSightingsForRecordLocked(r.md5, r.content_md5, r.size, r.path);
+                    if (list == null || list.Count == 0) { unknown++; continue; }
                     seen.Clear();
                     foreach (var s in list) if (seen.Add(s.Group)) { int c; counts.TryGetValue(s.Group, out c); counts[s.Group] = c + 1; }
                 }

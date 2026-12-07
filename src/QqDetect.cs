@@ -18,9 +18,12 @@ namespace TiefseeFilterApp
         private static readonly Regex QqAccountDirRe = new Regex(@"^[1-9]\d{4,11}$", RegexOptions.Compiled);
         private static readonly Regex TencentFilesInTextRe = new Regex(@"([A-Za-z]:(?:\\\\|\\|/)[^""'\r\n<>|*?]*?Tencent Files)(?=\\\\|\\|/|""|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+        private static string NtDataDirOf(string root, string qq) { return Path.Combine(root, qq, "nt_qq", "nt_data"); }
         private static string PicDirOf(string root, string qq) { return Path.Combine(root, qq, "nt_qq", "nt_data", "Pic"); }
+        private static string FileDirOf(string root, string qq) { return Path.Combine(root, qq, "nt_qq", "nt_data", "File"); }
+        private static string DatalineDirOf(string root, string qq) { return Path.Combine(root, qq, "nt_qq", "nt_data", "dataline"); }
 
-        /// <summary>数据文件夹里有图片的 QQ 号（文件夹名是 QQ 号，且有 nt_qq\nt_data\Pic）。</summary>
+        /// <summary>数据文件夹里有聊天图片/文件图片的 QQ 号（文件夹名是 QQ 号，且有 nt_qq\nt_data\Pic|File|dataline）。</summary>
         private static List<string> QqAccountsUnder(string root)
         {
             var res = new List<string>();
@@ -30,30 +33,33 @@ namespace TiefseeFilterApp
                 foreach (string d in Directory.GetDirectories(root))
                 {
                     string name = Path.GetFileName(d);
-                    if (QqAccountDirRe.IsMatch(name) && Directory.Exists(PicDirOf(root, name))) res.Add(name);
+                    if (QqAccountDirRe.IsMatch(name) && (Directory.Exists(PicDirOf(root, name)) || Directory.Exists(FileDirOf(root, name)) || Directory.Exists(DatalineDirOf(root, name))))
+                        res.Add(name);
                 }
             }
             catch { }
             return res;
         }
 
-        /// <summary>把用户选的或日志里找到的路径规范成数据文件夹：可以是 Tencent Files 本身、它下面的 QQ 号 / Pic / 月份文件夹，或它的上一级。</summary>
+        /// <summary>把用户选的或日志里找到的路径规范成数据文件夹：可以是 Tencent Files 本身、它下面的 QQ 号 / nt_data / Pic / File / dataline / 月份文件夹，或它的上一级。</summary>
         private static string NormalizeQqRoot(string path)
         {
             if (string.IsNullOrEmpty(path)) return null;
             try
             {
                 string p = Path.GetFullPath(path.Trim().Trim('"')).TrimEnd('\\', '/');
-                if (QqAccountsUnder(p).Count > 0) return p;
+                string cur = p;
+                for (int depth = 0; depth < 6 && !string.IsNullOrEmpty(cur); depth++)
+                {
+                    if (QqAccountsUnder(cur).Count > 0) return cur;
+                    cur = Path.GetDirectoryName(cur);
+                }
                 int i = p.IndexOf("\\Tencent Files", StringComparison.OrdinalIgnoreCase);
                 if (i >= 0)
                 {
                     string root = p.Substring(0, i + "\\Tencent Files".Length);
                     if (QqAccountsUnder(root).Count > 0) return root;
                 }
-                // 选了 QQ 号文件夹：上一级就是数据文件夹
-                string parent = Path.GetDirectoryName(p);
-                if (QqAccountDirRe.IsMatch(Path.GetFileName(p)) && parent != null && QqAccountsUnder(parent).Count > 0) return parent;
                 string inside = Path.Combine(p, "Tencent Files");
                 if (QqAccountsUnder(inside).Count > 0) return inside;
             }
@@ -160,19 +166,30 @@ namespace TiefseeFilterApp
             foreach (string qq in QqAccountsUnder(root))
             {
                 string pic = PicDirOf(root, qq);
+                string fileDir = FileDirOf(root, qq);
+                string datalineDir = DatalineDirOf(root, qq);
+                string ntData = NtDataDirOf(root, qq);
                 var months = new List<string>();
                 DateTime last = DateTime.MinValue;
                 try
                 {
-                    foreach (string d in Directory.GetDirectories(pic))
-                        if (PicMonthRe.IsMatch(Path.GetFileName(d))) { months.Add(Path.GetFileName(d)); var t = Directory.GetLastWriteTime(d); if (t > last) last = t; }
+                    if (Directory.Exists(pic))
+                    {
+                        foreach (string d in Directory.GetDirectories(pic))
+                            if (PicMonthRe.IsMatch(Path.GetFileName(d))) { months.Add(Path.GetFileName(d)); var t = Directory.GetLastWriteTime(d); if (t > last) last = t; }
+                    }
+                    foreach (string extraDir in new[] { fileDir, Path.Combine(fileDir, "Ori"), Path.Combine(fileDir, "Thumb"), datalineDir })
+                    {
+                        if (Directory.Exists(extraDir)) { var t = Directory.GetLastWriteTime(extraDir); if (t > last) last = t; }
+                    }
                 }
                 catch { }
                 months.Sort(StringComparer.Ordinal);
                 string nick = QqNickOf(qq);
+                bool hasPic = Directory.Exists(pic);
                 res.Add(new Dictionary<string, object>
                 {
-                    { "qq", qq }, { "nick", nick }, { "pic", pic }, { "month_count", months.Count },
+                    { "qq", qq }, { "nick", nick }, { "pic", hasPic ? pic : ntData }, { "nt_data", ntData }, { "month_count", months.Count },
                     { "first_month", months.Count > 0 ? months[0] : "" }, { "latest_month", months.Count > 0 ? months[months.Count - 1] : "" },
                     { "last_used", last == DateTime.MinValue ? "" : last.ToString("yyyy-MM-dd") }
                 });
@@ -185,9 +202,17 @@ namespace TiefseeFilterApp
         private static Dictionary<string, object> DescribeQqMonths(string pic)
         {
             var months = new List<object>();
-            if (string.IsNullOrEmpty(pic) || !Directory.Exists(pic)) return new Dictionary<string, object> { { "error", "找不到这个 QQ 号的图片文件夹：" + pic } };
+            string trimmed = (pic ?? "").Trim().TrimEnd('\\', '/');
+            if (string.IsNullOrEmpty(trimmed) || !Directory.Exists(trimmed)) return new Dictionary<string, object> { { "error", "找不到这个 QQ 号的图片文件夹：" + pic } };
+            string tail = Path.GetFileName(trimmed);
+            string ntData = string.Equals(tail, "nt_data", StringComparison.OrdinalIgnoreCase) ? trimmed : (Path.GetDirectoryName(trimmed) ?? trimmed);
+            string picDir = string.Equals(tail, "Pic", StringComparison.OrdinalIgnoreCase) ? trimmed : Path.Combine(ntData, "Pic");
+            bool hasPic = Directory.Exists(picDir);
+            bool hasExtra = Directory.Exists(Path.Combine(ntData, "File")) || Directory.Exists(Path.Combine(ntData, "dataline"));
+            string allPath = (hasExtra || !hasPic) && Directory.Exists(ntData) ? ntData : picDir;
+
             var indexed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            string prefix = pic.TrimEnd('\\') + "\\";
+            string prefix = picDir.TrimEnd('\\') + "\\";
             lock (_cacheFileLock)
             {
                 foreach (var key in EnsureCacheLoadedLocked().Keys)
@@ -202,27 +227,31 @@ namespace TiefseeFilterApp
             long total = 0;
             try
             {
-                foreach (string d in Directory.GetDirectories(pic).OrderByDescending(x => x, StringComparer.OrdinalIgnoreCase))
+                if (hasPic)
                 {
-                    string name = Path.GetFileName(d);
-                    if (!PicMonthRe.IsMatch(name)) continue;
-                    int files = 0;
-                    foreach (string sub in new[] { "Ori", "Thumb" })
+                    foreach (string d in Directory.GetDirectories(picDir).OrderByDescending(x => x, StringComparer.OrdinalIgnoreCase))
                     {
-                        string sd = Path.Combine(d, sub);
-                        try { if (Directory.Exists(sd)) files += Directory.EnumerateFiles(sd).Count(); } catch { }
+                        string name = Path.GetFileName(d);
+                        if (!PicMonthRe.IsMatch(name)) continue;
+                        int files = 0;
+                        foreach (string sub in new[] { "Ori", "Thumb" })
+                        {
+                            string sd = Path.Combine(d, sub);
+                            try { if (Directory.Exists(sd)) files += Directory.EnumerateFiles(sd).Count(); } catch { }
+                        }
+                        int idx; indexed.TryGetValue(name, out idx);
+                        total += files;
+                        months.Add(new Dictionary<string, object> { { "name", name }, { "path", d }, { "files", files }, { "indexed", idx } });
                     }
-                    int idx; indexed.TryGetValue(name, out idx);
-                    total += files;
-                    months.Add(new Dictionary<string, object> { { "name", name }, { "path", d }, { "files", files }, { "indexed", idx } });
                 }
             }
             catch (Exception ex) { return new Dictionary<string, object> { { "error", "读取月份失败：" + ex.Message } }; }
-            return new Dictionary<string, object> { { "ok", true }, { "pic", pic }, { "months", months }, { "total_files", total } };
+            return new Dictionary<string, object> { { "ok", true }, { "pic", trimmed }, { "all_path", allPath }, { "months", months }, { "total_files", total } };
         }
 
         // ===== 图库收藏（顶栏路径框右边的下拉）=====
         private static readonly Regex QqPicPathRe = new Regex(@"\\([1-9]\d{4,11})\\nt_qq\\nt_data\\Pic(?:\\(\d{4}-\d{2}))?\\?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex QqDataPathRe = new Regex(@"\\([1-9]\d{4,11})\\nt_qq\\nt_data(?:\\(Pic|File|dataline))?\\?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         /// <summary>是不是「QQ号\nt_qq\nt_data\Pic」或其下某个月份；是的话给出 QQ 号与月份（全部月份时 month = ""）。</summary>
         private static bool ParseQqPicPath(string path, out string qq, out string month)
@@ -232,6 +261,16 @@ namespace TiefseeFilterApp
             var m = QqPicPathRe.Match(path.Trim());
             if (!m.Success) return false;
             qq = m.Groups[1].Value; month = m.Groups[2].Success ? m.Groups[2].Value : "";
+            return true;
+        }
+
+        private static bool ParseQqDataPath(string path, out string qq, out string scope)
+        {
+            qq = ""; scope = "";
+            if (string.IsNullOrEmpty(path)) return false;
+            var m = QqDataPathRe.Match(path.Trim());
+            if (!m.Success) return false;
+            qq = m.Groups[1].Value; scope = m.Groups[2].Success ? m.Groups[2].Value : "all";
             return true;
         }
 
@@ -259,6 +298,14 @@ namespace TiefseeFilterApp
             {
                 string nick = QqNickOf(qq);
                 return new FolderFav { path = p, kind = "qq", qq = qq, name = (nick.Length > 0 ? nick + "（" + qq + "）" : "QQ " + qq) + " · " + (month.Length > 0 ? month : "全部月份") };
+            }
+            string scope;
+            if (ParseQqDataPath(p, out qq, out scope))
+            {
+                string nick = QqNickOf(qq);
+                string scopeLabel = string.Equals(scope, "File", StringComparison.OrdinalIgnoreCase) ? "群/好友文件"
+                    : (string.Equals(scope, "dataline", StringComparison.OrdinalIgnoreCase) ? "数据线" : "全部聊天图片与文件");
+                return new FolderFav { path = p, kind = "qq", qq = qq, name = (nick.Length > 0 ? nick + "（" + qq + "）" : "QQ " + qq) + " · " + scopeLabel };
             }
             string name = Path.GetFileName(p);
             if (string.IsNullOrEmpty(name)) name = p;
