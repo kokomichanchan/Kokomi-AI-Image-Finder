@@ -22,123 +22,600 @@ namespace TiefseeFilterApp
 {
     internal static partial class Program
     {
+        private sealed class JsonStreamScanner
+        {
+            private readonly TextReader _sr;
+            private readonly char[] _buf = new char[65536];
+            private int _pos;
+            private int _len;
+            private bool _eof;
+
+            public JsonStreamScanner(TextReader sr) { _sr = sr; }
+
+            public int Peek()
+            {
+                if (_pos < _len) return _buf[_pos];
+                if (_eof) return -1;
+                _len = _sr.Read(_buf, 0, _buf.Length);
+                _pos = 0;
+                if (_len <= 0) { _eof = true; return -1; }
+                return _buf[0];
+            }
+
+            public int Read()
+            {
+                int c = Peek();
+                if (c >= 0) _pos++;
+                return c;
+            }
+
+            public void SkipWs()
+            {
+                while (true)
+                {
+                    int c = Peek();
+                    if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0xFEFF) { _pos++; continue; }
+                    break;
+                }
+            }
+
+            private static bool IsHexDigit(int c)
+            {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            }
+
+            private static int HexVal(int c)
+            {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                return c - 'A' + 10;
+            }
+
+            public string ReadString()
+            {
+                if (Read() != '"') throw new InvalidDataException("JSON 字符串缺少起始引号");
+                var sb = new StringBuilder(32);
+                while (true)
+                {
+                    int c = Read();
+                    if (c < 0) throw new InvalidDataException("JSON 字符串未闭合（文件可能被截断）");
+                    if (c == '"') return sb.ToString();
+                    if (c < 0x20) throw new InvalidDataException("JSON 字符串包含未转义控制字符");
+                    if (c == '\\')
+                    {
+                        int esc = Read();
+                        if (esc < 0) throw new InvalidDataException("JSON 转义序列未闭合");
+                        switch (esc)
+                        {
+                            case '"': sb.Append('"'); break;
+                            case '\\': sb.Append('\\'); break;
+                            case '/': sb.Append('/'); break;
+                            case 'b': sb.Append('\b'); break;
+                            case 'f': sb.Append('\f'); break;
+                            case 'n': sb.Append('\n'); break;
+                            case 'r': sb.Append('\r'); break;
+                            case 't': sb.Append('\t'); break;
+                            case 'u':
+                                int cp = 0;
+                                for (int i = 0; i < 4; i++)
+                                {
+                                    int h = Read();
+                                    if (h < 0 || !IsHexDigit(h)) throw new InvalidDataException("JSON \\u 转义格式无效");
+                                    cp = (cp << 4) | HexVal(h);
+                                }
+                                sb.Append((char)cp);
+                                break;
+                            default:
+                                throw new InvalidDataException("JSON 转义字符无效");
+                        }
+                    }
+                    else
+                    {
+                        sb.Append((char)c);
+                    }
+                }
+            }
+
+            private void CopyOrSkipString(StringBuilder sb)
+            {
+                if (Read() != '"') throw new InvalidDataException("JSON 字符串缺少起始引号");
+                if (sb != null) sb.Append('"');
+                while (true)
+                {
+                    int c = Read();
+                    if (c < 0) throw new InvalidDataException("JSON 字符串未闭合（文件可能被截断）");
+                    if (sb != null) sb.Append((char)c);
+                    if (c == '"') return;
+                    if (c < 0x20) throw new InvalidDataException("JSON 字符串包含未转义控制字符");
+                    if (c == '\\')
+                    {
+                        int esc = Read();
+                        if (esc < 0) throw new InvalidDataException("JSON 转义序列未闭合");
+                        if (sb != null) sb.Append((char)esc);
+                        if (esc == '"' || esc == '\\' || esc == '/' || esc == 'b' || esc == 'f' || esc == 'n' || esc == 'r' || esc == 't') continue;
+                        if (esc == 'u')
+                        {
+                            for (int i = 0; i < 4; i++)
+                            {
+                                int h = Read();
+                                if (h < 0 || !IsHexDigit(h)) throw new InvalidDataException("JSON \\u 转义格式无效");
+                                if (sb != null) sb.Append((char)h);
+                            }
+                        }
+                        else throw new InvalidDataException("JSON 转义字符无效");
+                    }
+                }
+            }
+
+            private void CopyOrSkipLiteral(StringBuilder sb, string expected)
+            {
+                for (int i = 0; i < expected.Length; i++)
+                {
+                    int c = Read();
+                    if (c != expected[i]) throw new InvalidDataException("JSON 字面量无效");
+                    if (sb != null) sb.Append((char)c);
+                }
+            }
+
+            private void CopyOrSkipNumber(StringBuilder sb)
+            {
+                int first = Peek();
+                bool anyDigit = false;
+                if (first == '-') { Read(); if (sb != null) sb.Append('-'); }
+                int c = Peek();
+                if (c == '0') { Read(); if (sb != null) sb.Append('0'); anyDigit = true; }
+                else if (c >= '1' && c <= '9')
+                {
+                    anyDigit = true;
+                    while ((c = Peek()) >= '0' && c <= '9') { Read(); if (sb != null) sb.Append((char)c); }
+                }
+                if (!anyDigit) throw new InvalidDataException("JSON 数字格式无效");
+                if (Peek() == '.')
+                {
+                    Read(); if (sb != null) sb.Append('.');
+                    int frac = 0;
+                    while ((c = Peek()) >= '0' && c <= '9') { Read(); if (sb != null) sb.Append((char)c); frac++; }
+                    if (frac == 0) throw new InvalidDataException("JSON 小数部分缺失");
+                }
+                c = Peek();
+                if (c == 'e' || c == 'E')
+                {
+                    Read(); if (sb != null) sb.Append((char)c);
+                    c = Peek();
+                    if (c == '+' || c == '-') { Read(); if (sb != null) sb.Append((char)c); }
+                    int expDigits = 0;
+                    while ((c = Peek()) >= '0' && c <= '9') { Read(); if (sb != null) sb.Append((char)c); expDigits++; }
+                    if (expDigits == 0) throw new InvalidDataException("JSON 指数部分缺失");
+                }
+            }
+
+            private void ProcessValue(StringBuilder sb)
+            {
+                SkipWs();
+                int first = Peek();
+                if (first < 0) throw new InvalidDataException("JSON 内容意外结束");
+                if (first != '{' && first != '[')
+                {
+                    if (first == '"') { CopyOrSkipString(sb); return; }
+                    if (first == 't') { CopyOrSkipLiteral(sb, "true"); return; }
+                    if (first == 'f') { CopyOrSkipLiteral(sb, "false"); return; }
+                    if (first == 'n') { CopyOrSkipLiteral(sb, "null"); return; }
+                    CopyOrSkipNumber(sb);
+                    return;
+                }
+
+                // 显式栈跟踪嵌套容器，避免深层 JSON 引发递归爆栈
+                // 状态值：0=空容器刚开，1=期望逗号或闭合，2=期望下一个元素/属性名
+                var containers = new List<char>(16);
+                var states = new List<int>(16);
+                Read();
+                if (sb != null) sb.Append((char)first);
+                containers.Add((char)first);
+                states.Add(0);
+
+                while (containers.Count > 0)
+                {
+                    SkipWs();
+                    int top = containers.Count - 1;
+                    char kind = containers[top];
+                    int st = states[top];
+                    int c = Peek();
+                    if (c < 0) throw new InvalidDataException("JSON 容器未闭合（文件可能被截断）");
+
+                    if (st == 1)
+                    {
+                        if ((kind == '{' && c == '}') || (kind == '[' && c == ']'))
+                        {
+                            Read(); if (sb != null) sb.Append((char)c);
+                            containers.RemoveAt(top);
+                            states.RemoveAt(top);
+                            if (containers.Count > 0) states[containers.Count - 1] = 1;
+                            continue;
+                        }
+                        if (c == ',')
+                        {
+                            Read(); if (sb != null) sb.Append(',');
+                            states[top] = 2;
+                            continue;
+                        }
+                        throw new InvalidDataException("JSON 缺少逗号或闭合括号");
+                    }
+
+                    if (st == 0 && ((kind == '{' && c == '}') || (kind == '[' && c == ']')))
+                    {
+                        Read(); if (sb != null) sb.Append((char)c);
+                        containers.RemoveAt(top);
+                        states.RemoveAt(top);
+                        if (containers.Count > 0) states[containers.Count - 1] = 1;
+                        continue;
+                    }
+
+                    if (kind == '{')
+                    {
+                        if (c != '"') throw new InvalidDataException("JSON 对象属性名必须是字符串");
+                        CopyOrSkipString(sb);
+                        SkipWs();
+                        if (Read() != ':') throw new InvalidDataException("JSON 对象属性缺少冒号");
+                        if (sb != null) sb.Append(':');
+                        SkipWs();
+                        c = Peek();
+                        if (c < 0) throw new InvalidDataException("JSON 属性值缺失（文件可能被截断）");
+                    }
+
+                    if (c == '{' || c == '[')
+                    {
+                        if (containers.Count >= 512) throw new InvalidDataException("JSON 嵌套层级过深");
+                        Read(); if (sb != null) sb.Append((char)c);
+                        containers.Add((char)c);
+                        states.Add(0);
+                    }
+                    else
+                    {
+                        if (c == '"') CopyOrSkipString(sb);
+                        else if (c == 't') CopyOrSkipLiteral(sb, "true");
+                        else if (c == 'f') CopyOrSkipLiteral(sb, "false");
+                        else if (c == 'n') CopyOrSkipLiteral(sb, "null");
+                        else CopyOrSkipNumber(sb);
+                        states[top] = 1;
+                    }
+                }
+            }
+
+            public string ReadRawValue()
+            {
+                var sb = new StringBuilder(512);
+                ProcessValue(sb);
+                return sb.ToString();
+            }
+
+            public void SkipValue()
+            {
+                ProcessValue(null);
+            }
+        }
+
+        private static bool IsSingleMessageRootKey(string key)
+        {
+            return key == "id" || key == "timestamp" || key == "time" ||
+                   key == "selfUin" || key == "self_uin" ||
+                   key == "sender" || key == "content" || key == "elements" || key == "resources";
+        }
+
         private static void ParseQqJsonExport(string filePath, Dictionary<string, string> extracted)
         {
-            // QCE 导出是「每条消息一行」：逐行按 JSON 解析（不整体反序列化大文件），
-            // 同时写入旧映射（qq_map）和图片来源档案。引用里的图片按 senderUin 归属原发送者。
-            if (ParseQqJsonByLines(filePath, extracted)) return;
-            var fi = new FileInfo(filePath);
-            if (fi.Length <= 25 * 1024 * 1024)
+            var info = new FileInfo(filePath);
+            if (!info.Exists || info.Length <= 0) throw new InvalidDataException("空的 JSON 导出文件");
+            var source = BeginSourceImport(filePath);
+            var jss = NewJson();
+            bool structured = false;
+            using (var sr = OpenReaderAutoEncoding(filePath))
             {
-                try { WalkQqJson(NewJson().DeserializeObject(ReadFileAutoEncoding(filePath)), "", extracted); return; } catch { }
+                var sc = new JsonStreamScanner(sr);
+                sc.SkipWs();
+                int first = sc.Peek();
+                if (first < 0) throw new InvalidDataException("空的 JSON 导出文件");
+                if (first == '[')
+                {
+                    sc.Read();
+                    structured = true;
+                    sc.SkipWs();
+                    if (sc.Peek() == ']') sc.Read();
+                    else
+                    {
+                        while (true)
+                        {
+                            sc.SkipWs();
+                            string itemRaw = sc.ReadRawValue();
+                            if (itemRaw != "null")
+                            {
+                                var msgDict = jss.DeserializeObject(itemRaw) as IDictionary<string, object>;
+                                if (msgDict == null) throw new InvalidDataException("消息数组元素必须是 JSON 对象");
+                                SourceImportMessage(source, msgDict, 0, null, 0);
+                            }
+                            sc.SkipWs();
+                            int sep = sc.Peek();
+                            if (sep == ',')
+                            {
+                                sc.Read();
+                                sc.SkipWs();
+                                if (sc.Peek() == ']') throw new InvalidDataException("JSON 数组存在多余逗号");
+                                continue;
+                            }
+                            if (sep == ']') { sc.Read(); break; }
+                            throw new InvalidDataException("JSON 数组未正常闭合或格式错误");
+                        }
+                    }
+                }
+                else if (first == '{')
+                {
+                    sc.Read();
+                    bool seenProp = false;
+                    bool isWrapper = false;
+                    Dictionary<string, object> singleMsg = null;
+                    while (true)
+                    {
+                        sc.SkipWs();
+                        int c = sc.Peek();
+                        if (c == '}') { sc.Read(); break; }
+                        if (seenProp)
+                        {
+                            if (c != ',') throw new InvalidDataException("JSON 对象缺少逗号或未正常闭合");
+                            sc.Read();
+                            sc.SkipWs();
+                            if (sc.Peek() == '}') throw new InvalidDataException("JSON 对象存在多余逗号");
+                        }
+                        seenProp = true;
+                        if (sc.Peek() != '"') throw new InvalidDataException("JSON 对象属性名必须是字符串");
+                        string key = sc.ReadString();
+                        sc.SkipWs();
+                        if (sc.Read() != ':') throw new InvalidDataException("JSON 对象属性缺少冒号");
+                        sc.SkipWs();
+
+                        if (key == "chatInfo")
+                        {
+                            isWrapper = true;
+                            structured = true;
+                            singleMsg = null;
+                            if (sc.Peek() == 'n') sc.SkipValue();
+                            else
+                            {
+                                var chatDict = jss.DeserializeObject(sc.ReadRawValue()) as IDictionary<string, object>;
+                                if (chatDict == null) throw new InvalidDataException("chatInfo 必须是 JSON 对象");
+                                SourceImportChatInfo(source, chatDict);
+                            }
+                        }
+                        else if (key == "selfUin" || key == "self_uin" || key == "account")
+                        {
+                            string raw = sc.ReadRawValue();
+                            object val = jss.DeserializeObject(raw);
+                            SourceImportSetSelfUin(source, ToInvariantString(val));
+                            if (!isWrapper && key != "account")
+                            {
+                                if (singleMsg == null) singleMsg = new Dictionary<string, object>();
+                                singleMsg[key] = val;
+                            }
+                        }
+                        else if (key == "messages")
+                        {
+                            isWrapper = true;
+                            structured = true;
+                            singleMsg = null;
+                            if (sc.Peek() == 'n') sc.SkipValue();
+                            else if (sc.Peek() == '[')
+                            {
+                                sc.Read();
+                                sc.SkipWs();
+                                if (sc.Peek() == ']') sc.Read();
+                                else
+                                {
+                                    while (true)
+                                    {
+                                        sc.SkipWs();
+                                        string msgRaw = sc.ReadRawValue();
+                                        if (msgRaw != "null")
+                                        {
+                                            var msgDict = jss.DeserializeObject(msgRaw) as IDictionary<string, object>;
+                                            if (msgDict == null) throw new InvalidDataException("messages 数组元素必须是 JSON 对象");
+                                            SourceImportMessage(source, msgDict, 0, null, 0);
+                                        }
+                                        sc.SkipWs();
+                                        int sep = sc.Peek();
+                                        if (sep == ',')
+                                        {
+                                            sc.Read();
+                                            sc.SkipWs();
+                                            if (sc.Peek() == ']') throw new InvalidDataException("messages 数组存在多余逗号");
+                                            continue;
+                                        }
+                                        if (sep == ']') { sc.Read(); break; }
+                                        throw new InvalidDataException("messages 数组未正常闭合或格式错误");
+                                    }
+                                }
+                            }
+                            else throw new InvalidDataException("messages 字段必须是 JSON 数组");
+                        }
+                        else if (!isWrapper && IsSingleMessageRootKey(key))
+                        {
+                            if (key == "sender" || key == "content" || key == "elements" || key == "resources") structured = true;
+                            if (singleMsg == null) singleMsg = new Dictionary<string, object>();
+                            singleMsg[key] = jss.DeserializeObject(sc.ReadRawValue());
+                        }
+                        else
+                        {
+                            sc.SkipValue();
+                        }
+                    }
+                    if (!isWrapper && singleMsg != null &&
+                        (singleMsg.ContainsKey("sender") || singleMsg.ContainsKey("content") || singleMsg.ContainsKey("elements") || singleMsg.ContainsKey("resources")))
+                    {
+                        SourceImportMessage(source, singleMsg, 0, null, 0);
+                    }
+                }
+                else
+                {
+                    throw new InvalidDataException("未识别到有效的 QCE JSON 结构");
+                }
+                sc.SkipWs();
+                if (sc.Peek() >= 0) throw new InvalidDataException("JSON 文件末尾存在多余内容");
             }
-            ParseQqTextOrHtmlExport(filePath, extracted);
+            if (!structured) throw new InvalidDataException("未识别到有效的 QCE JSON 结构");
+            CommitSourceImport(source, filePath, extracted);
+        }
+
+        private static int CompareNaturalNames(string a, string b)
+        {
+            if (a == null) a = "";
+            if (b == null) b = "";
+            int ia = 0, ib = 0;
+            while (ia < a.Length && ib < b.Length)
+            {
+                char ca = a[ia], cb = b[ib];
+                if (char.IsDigit(ca) && char.IsDigit(cb))
+                {
+                    while (ia < a.Length && a[ia] == '0') ia++;
+                    while (ib < b.Length && b[ib] == '0') ib++;
+                    int sa = ia, sb = ib;
+                    while (ia < a.Length && char.IsDigit(a[ia])) ia++;
+                    while (ib < b.Length && char.IsDigit(b[ib])) ib++;
+                    int lenCmp = (ia - sa).CompareTo(ib - sb);
+                    if (lenCmp != 0) return lenCmp;
+                    for (int k = 0; k < ia - sa; k++)
+                    {
+                        int d = a[sa + k].CompareTo(b[sb + k]);
+                        if (d != 0) return d;
+                    }
+                }
+                else
+                {
+                    int c = char.ToLowerInvariant(ca).CompareTo(char.ToLowerInvariant(cb));
+                    if (c != 0) return c;
+                    ia++; ib++;
+                }
+            }
+            return a.Length.CompareTo(b.Length);
+        }
+
+        private static void ParseQqBundleExport(string bundleDir, Dictionary<string, string> extracted)
+        {
+            string fullBundle = Path.GetFullPath(bundleDir).TrimEnd('\\', '/');
+            string bundlePrefix = fullBundle + Path.DirectorySeparatorChar;
+            string manifestPath = Path.Combine(fullBundle, "manifest.json");
+            if (!File.Exists(manifestPath)) throw new FileNotFoundException("导出包缺少 manifest.json", manifestPath);
+            var manifest = NewJson().DeserializeObject(ReadFileAutoEncoding(manifestPath)) as IDictionary<string, object>;
+            if (manifest == null) throw new InvalidDataException("manifest.json 格式无效");
+            var chatInfo = JGet(manifest, "chatInfo") as IDictionary<string, object>;
+            var chunksObj = JGet(manifest, "chunks") as IList;
+            if (chatInfo == null && chunksObj == null) throw new InvalidDataException("manifest.json 缺少 chatInfo 或 chunks");
+            var source = BeginSourceImport(fullBundle);
+            if (chatInfo != null) SourceImportChatInfo(source, chatInfo);
+            SourceImportSetSelfUin(source, FirstNonEmpty(JStr(manifest, "selfUin"), JStr(manifest, "self_uin"), JStr(manifest, "account")));
+            var chunkFiles = new List<string>();
+            if (chunksObj != null)
+            {
+                foreach (object item in chunksObj)
+                {
+                    string rel = item as string;
+                    if (string.IsNullOrEmpty(rel))
+                    {
+                        var dict = item as IDictionary<string, object>;
+                        if (dict != null) rel = FirstNonEmpty(JStr(dict, "path"), JStr(dict, "file"), JStr(dict, "filename"), JStr(dict, "fileName"), JStr(dict, "name"));
+                    }
+                    if (string.IsNullOrEmpty(rel)) throw new InvalidDataException("manifest chunks 包含空路径");
+                    string normRel = rel.Trim().Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+                    if (Path.IsPathRooted(normRel)) throw new InvalidDataException("manifest 分片路径不能为绝对路径");
+                    string cand = Path.GetFullPath(Path.Combine(fullBundle, normRel));
+                    if (!cand.StartsWith(bundlePrefix, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("manifest 分片路径越界：" + rel);
+                    if (!File.Exists(cand) && normRel.IndexOf(Path.DirectorySeparatorChar) < 0)
+                    {
+                        string subCand = Path.GetFullPath(Path.Combine(fullBundle, "chunks", normRel));
+                        if (subCand.StartsWith(bundlePrefix, StringComparison.OrdinalIgnoreCase) && File.Exists(subCand)) cand = subCand;
+                    }
+                    if (!File.Exists(cand)) throw new FileNotFoundException("缺失分片文件：" + rel, cand);
+                    chunkFiles.Add(cand);
+                }
+            }
+            else
+            {
+                string chunksDir = Path.Combine(fullBundle, "chunks");
+                if (!Directory.Exists(chunksDir)) throw new DirectoryNotFoundException("导出包缺少 chunks 目录");
+                foreach (string f in Directory.GetFiles(chunksDir, "*.jsonl"))
+                {
+                    string fn = Path.GetFileName(f);
+                    if (!string.IsNullOrEmpty(fn) && !fn.StartsWith(".", StringComparison.Ordinal)) chunkFiles.Add(f);
+                }
+                chunkFiles.Sort(CompareNaturalNames);
+            }
+            foreach (string cf in chunkFiles)
+                ParseQqJsonlIntoImport(cf, source, true);
+            CommitSourceImport(source, fullBundle, extracted);
+        }
+
+        private static void ImportQceJson(SourceImport source, object document)
+        {
+            var wrapper = document as IDictionary<string, object>;
+            SourceImportChatInfo(source, JGet(wrapper, "chatInfo") as IDictionary<string, object>);
+            SourceImportSetSelfUin(source, FirstNonEmpty(JStr(wrapper, "selfUin"), JStr(wrapper, "self_uin"), JStr(wrapper, "account")));
+            var messages = (document as IList) ?? (JGet(wrapper, "messages") as IList);
+            if (messages != null)
+            {
+                foreach (object message in messages) SourceImportMessage(source, message as IDictionary<string, object>, 0, null, 0);
+            }
+            else if (wrapper != null && (wrapper.ContainsKey("sender") || wrapper.ContainsKey("content") || wrapper.ContainsKey("elements") || wrapper.ContainsKey("resources")))
+            {
+                SourceImportMessage(source, wrapper, 0, null, 0);
+            }
+        }
+
+        private static bool ParseQqJsonlIntoImport(string filePath, SourceImport src, bool allowEmptyFile)
+        {
+            var jss = NewJson();
+            int parsed = 0;
+            bool hasChatInfo = false;
+            using (var sr = OpenReaderAutoEncoding(filePath))
+            {
+                string line;
+                while ((line = sr.ReadLine()) != null)
+                {
+                    string t = line.Trim().TrimStart('\uFEFF');
+                    if (t.Length == 0) continue;
+                    if (t.StartsWith("\"chatInfo\"", StringComparison.Ordinal))
+                    {
+                        int brace = t.IndexOf('{');
+                        if (brace <= 0) throw new InvalidDataException("无效的 chatInfo 行");
+                        SourceImportChatInfo(src, jss.DeserializeObject(t.Substring(brace)) as IDictionary<string, object>);
+                        hasChatInfo = true;
+                        continue;
+                    }
+                    if (t.EndsWith(",")) t = t.Substring(0, t.Length - 1).TrimEnd();
+                    if (t.Length < 2 || t[0] != '{' || t[t.Length - 1] != '}')
+                        throw new InvalidDataException("无效的 JSONL 行");
+                    object obj = jss.DeserializeObject(t);
+                    var dict = obj as IDictionary<string, object>;
+                    if (dict == null) throw new InvalidDataException("JSONL 行必须是 JSON 对象");
+                    if (dict.ContainsKey("chatInfo")) hasChatInfo = true;
+                    ImportQceJson(src, obj);
+                    parsed++;
+                }
+            }
+            if (!allowEmptyFile && parsed == 0 && !hasChatInfo)
+                throw new InvalidDataException("JSONL 文件没有有效的 QCE 记录");
+            return parsed > 0 || hasChatInfo;
         }
 
         /// <summary>逐行解析「一行一个 JSON 对象」的导出文件（行尾逗号会被忽略）。返回是否至少解析出一行。</summary>
         private static bool ParseQqJsonByLines(string filePath, Dictionary<string, string> extracted)
         {
-            var jss = NewJson();
-            int parsed = 0, failed = 0;
             var src = BeginSourceImport(filePath);
-            using (var sr = OpenReaderAutoEncoding(filePath))
-            {
-                string line;
-                while ((line = sr.ReadLine()) != null)
-                {
-                    string t = line.Trim();
-                    if (t.EndsWith(",")) t = t.Substring(0, t.Length - 1).TrimEnd();
-                    if (t.StartsWith("\"chatInfo\"", StringComparison.Ordinal))
-                    {
-                        int brace = t.IndexOf('{');
-                        if (brace > 0) { try { SourceImportChatInfo(src, jss.DeserializeObject(t.Substring(brace)) as IDictionary<string, object>); } catch { } }
-                        continue;
-                    }
-                    if (t.Length < 2 || t[0] != '{' || t[t.Length - 1] != '}') continue;
-                    parsed++;
-                    if (!LineMayContainImageKey(t)) continue;
-                    try
-                    {
-                        object obj = jss.DeserializeObject(t);
-                        WalkQqJson(obj, "", extracted);
-                        SourceImportMessage(src, obj as IDictionary<string, object>, 0, null, 0);
-                    }
-                    catch { failed++; parsed--; }
-                }
-            }
-            if (parsed > 0)
-            {
-                LogInfo("QQ 导出逐行解析 " + Path.GetFileName(filePath) + "：" + parsed + " 条消息" + (failed > 0 ? "，失败 " + failed : ""));
-                CommitSourceImport(src, filePath);
-            }
-            return parsed > 0;
+            bool ok = ParseQqJsonlIntoImport(filePath, src, false);
+            if (ok) CommitSourceImport(src, filePath, extracted);
+            return ok;
         }
 
         private static void ParseQqJsonlExport(string filePath, Dictionary<string, string> extracted)
         {
-            var jss = NewJson();
-            using (var sr = OpenReaderAutoEncoding(filePath))
-            {
-                string line;
-                while ((line = sr.ReadLine()) != null)
-                {
-                    string t = line.Trim();
-                    if (string.IsNullOrEmpty(t)) continue;
-                    bool parsed = false;
-                    if (t.StartsWith("{")) { try { WalkQqJson(jss.DeserializeObject(t), "", extracted); parsed = true; } catch { } }
-                    if (!parsed)
-                    {
-                        Match mKey = KeyQqRe.Match(t);
-                        if (mKey.Success && !IsLikelyDate(mKey.Groups[1].Value)) ExtractImageKeysFromString(t, mKey.Groups[1].Value, extracted);
-                    }
-                }
-            }
-        }
-
-        private static void WalkQqJson(object node, string currentQq, Dictionary<string, string> extracted)
-        {
-            if (node == null) return;
-            var dict = node as IDictionary<string, object>;
-            if (dict != null)
-            {
-                string localQq = TryExtractQqFromDict(dict);
-                if (string.IsNullOrEmpty(localQq)) localQq = currentQq;
-                if (!string.IsNullOrEmpty(localQq))
-                {
-                    foreach (var kv in dict)
-                    {
-                        string sv = kv.Value as string;
-                        if (string.IsNullOrEmpty(sv)) continue;
-                        string kl = kv.Key.ToLowerInvariant();
-                        if (kl.Contains("file") || kl.Contains("name") || kl.Contains("md5") || kl.Contains("hash") || kl.Contains("url") || kl.Contains("src") || kl.Contains("path") || kl.Contains("content") || kl.Contains("raw") || kl.Contains("text") || kl.Contains("image") || kl.Contains("pic"))
-                            ExtractImageKeysFromString(sv, localQq, extracted);
-                    }
-                }
-                foreach (var kv in dict) if (!(kv.Value is string)) WalkQqJson(kv.Value, localQq, extracted);
-                return;
-            }
-            var list = node as IEnumerable;
-            if (list != null && !(node is string)) foreach (object item in list) WalkQqJson(item, currentQq, extracted);
-        }
-
-        private static string TryExtractQqFromDict(IDictionary<string, object> dict)
-        {
-            string[] directKeys = new string[] { "sender_qq", "senderUin", "sender_uin", "user_id", "uin", "qq", "fromUin", "senderId", "sender_id" };
-            foreach (string k in directKeys)
-                foreach (var kv in dict)
-                    if (kv.Key.Equals(k, StringComparison.OrdinalIgnoreCase) && kv.Value != null)
-                    {
-                        string q = CleanQqCandidate(kv.Value.ToString());
-                        if (!string.IsNullOrEmpty(q)) return q;
-                    }
-            foreach (var kv in dict)
-                if (kv.Key.Equals("sender", StringComparison.OrdinalIgnoreCase) || kv.Key.Equals("author", StringComparison.OrdinalIgnoreCase) || kv.Key.Equals("user", StringComparison.OrdinalIgnoreCase))
-                {
-                    var sub = kv.Value as IDictionary<string, object>;
-                    string q = sub != null ? TryExtractQqFromDict(sub) : (kv.Value != null ? CleanQqCandidate(kv.Value.ToString()) : "");
-                    if (!string.IsNullOrEmpty(q)) return q;
-                }
-            return "";
+            if (!ParseQqJsonByLines(filePath, extracted))
+                throw new InvalidDataException("JSONL 文件没有有效的 QCE 记录");
         }
 
         private static void ParseQqTextOrHtmlExport(string filePath, Dictionary<string, string> extracted)
@@ -239,16 +716,6 @@ namespace TiefseeFilterApp
                 return need > back ? n - back : n;
             }
             return n;
-        }
-
-        /// <summary>快速预筛：一行里没有 32 位十六进制串、图片扩展名、CQ 图片码或 img 标签时，不可能提取出任何图片键，跳过 JSON 解析。</summary>
-        private static bool LineMayContainImageKey(string t)
-        {
-            return t.IndexOf(".png", StringComparison.OrdinalIgnoreCase) >= 0 || t.IndexOf(".jpg", StringComparison.OrdinalIgnoreCase) >= 0
-                || t.IndexOf(".jpeg", StringComparison.OrdinalIgnoreCase) >= 0 || t.IndexOf(".webp", StringComparison.OrdinalIgnoreCase) >= 0
-                || t.IndexOf(".gif", StringComparison.OrdinalIgnoreCase) >= 0 || t.IndexOf(".image", StringComparison.OrdinalIgnoreCase) >= 0
-                || t.IndexOf("[CQ:image", StringComparison.OrdinalIgnoreCase) >= 0 || t.IndexOf("<img", StringComparison.OrdinalIgnoreCase) >= 0
-                || Hex32Re.IsMatch(t);
         }
     }
 }

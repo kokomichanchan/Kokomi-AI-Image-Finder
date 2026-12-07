@@ -19,11 +19,16 @@ namespace TiefseeFilterApp
     {
         private struct Sighting
         {
-            public long Qq;     // 图片的发送者：直接发送 = 发消息的人；被引用 = 被引用消息的原发送者；合并转发 = 转发记录里的原作者
-            public long Group;  // 在哪个群里看到（私聊为 0）
-            public long Time;   // Unix 秒（被引用时为原消息时间）
-            public char Kind;   // 'd' 直接发送 / 'q' 被引用 / 'f' 出现在合并转发里
-            public long Actor;  // 引用者 / 转发者（直接发送为 0）
+            public long Qq;        // 图片的发送者：直接发送 = 发消息的人；被引用 = 被引用消息的原发送者；合并转发 = 转发记录里的原作者
+            public long Group;     // 在哪个群里看到（私聊为 0，好友私聊 <= -2）
+            public long Time;      // Unix 秒（被引用时为原消息时间）
+            public char Kind;      // 'd' 直接发送 / 'q' 被引用 / 'f' 出现在合并转发里
+            public long Actor;     // 引用者 / 转发者（直接发送为 0）
+            public string MsgId;   // 外层/内层消息 ID
+            public long FileSize;  // 仅 type == "file" 导出时记录的字节数（0 = 未指定）
+            public string FileExt; // 仅 type == "file" 导出时记录的扩展名（如 ".png"，空 = 不限制）
+            public long SelfUin;   // 本条记录所属当前登录账号 QQ（0 = 未知/旧数据）
+            public string ElemPath;// 消息元素路径（如 e0、e0/p0、e1/m0/e0）
         }
 
         private sealed class PersonInfo
@@ -42,7 +47,7 @@ namespace TiefseeFilterApp
         private static HashSet<long> _srcKeys;
         private static Dictionary<long, PersonInfo> _people;
         private static Dictionary<long, GroupInfo> _groups;
-        private static readonly Regex QceFileGroupRe = new Regex(@"^(group|friend|private|c2c)_.*_(\d{5,12})_\d{8}_\d+\.json$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex QceFileGroupRe = new Regex(@"^(group|friend|private|c2c)_(.*)_(\d{5,12})_\d{8}_\d+(?:\.(?:jsonl?|html?|txt|csv))?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly HashSet<string> ImageFileExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".jfif" };
 
         private static string SourcesTsvPath { get { return Path.Combine(AppDir, "image_sources.tsv"); } }
@@ -50,6 +55,10 @@ namespace TiefseeFilterApp
         private static string GroupsPath { get { return Path.Combine(AppDir, "qq_groups.json"); } }
 
         // ---------- 载入 ----------
+        private static void EnsureDirectoriesLoadedLocked() { EnsureSourcesLoadedLocked(); }
+        private static void EnsureSourceImportKeysLocked() { EnsureSourcesLoadedLocked(); }
+        private static void ReleaseSourceImportKeys() { }
+
         private static void EnsureSourcesLoadedLocked()
         {
             if (_srcByMd5 != null) return;
@@ -67,8 +76,32 @@ namespace TiefseeFilterApp
                         string[] c = line.Split('\t');
                         long qq, g, t, a;
                         if (c.Length < 7 || c[0].Length != 32 || c[4].Length != 1 || !long.TryParse(c[1], out qq) || !long.TryParse(c[2], out g) || !long.TryParse(c[3], out t) || !long.TryParse(c[5], out a)) { bad++; continue; }
-                        if (!keys.Add(SightingKey(c[0], c[6], c[4][0], qq, a))) continue;
-                        AddSightingToIndex(byMd5, c[0], new Sighting { Qq = qq, Group = g, Time = t, Kind = c[4][0], Actor = a });
+                        string md5 = c[0].ToLowerInvariant();
+                        char kind = c[4][0];
+                        string msgId = c[6] ?? "";
+                        long fileSize = 0;
+                        string fileExt = "";
+                        long selfUin = 0;
+                        string elemPath = "";
+                        if (c.Length >= 8) long.TryParse(c[7], out fileSize);
+                        if (c.Length >= 9 && !string.IsNullOrEmpty(c[8])) fileExt = c[8].Trim().ToLowerInvariant();
+                        if (c.Length >= 10) long.TryParse(c[9], out selfUin);
+                        if (c.Length >= 11 && !string.IsNullOrEmpty(c[10])) elemPath = c[10].Trim();
+                        var s = new Sighting
+                        {
+                            Qq = qq,
+                            Group = g,
+                            Time = t,
+                            Kind = kind,
+                            Actor = a,
+                            MsgId = msgId,
+                            FileSize = fileSize > 0 ? fileSize : 0,
+                            FileExt = fileExt,
+                            SelfUin = selfUin > 0 ? selfUin : 0,
+                            ElemPath = elemPath
+                        };
+                        if (!keys.Add(SightingKey(md5, g, msgId, kind, qq, a, s.SelfUin, elemPath))) continue;
+                        AddSightingToIndex(byMd5, md5, s);
                         rows++;
                     }
                 }
@@ -89,10 +122,10 @@ namespace TiefseeFilterApp
             list.Add(s);
         }
 
-        /// <summary>出现记录去重键（64 位 FNV-1a）：同一条消息里的同一张图、同一种出现方式只记一次。</summary>
-        private static long SightingKey(string md5, string msgId, char kind, long qq, long actor)
+        /// <summary>出现记录去重键（64 位 FNV-1a）：同一账号、同一群、同一消息路径下的同一张图只记一次。</summary>
+        private static long SightingKey(string md5, long group, string msgId, char kind, long qq, long actor, long selfUin, string elemPath)
         {
-            string s = md5 + "|" + msgId + "|" + kind + "|" + qq + "|" + actor;
+            string s = (md5 ?? "").ToLowerInvariant() + "|" + group.ToString(CultureInfo.InvariantCulture) + "|" + (msgId ?? "") + "|" + kind + "|" + qq.ToString(CultureInfo.InvariantCulture) + "|" + actor.ToString(CultureInfo.InvariantCulture) + "|" + selfUin.ToString(CultureInfo.InvariantCulture) + "|" + (elemPath ?? "");
             ulong h = 14695981039346656037UL;
             foreach (char ch in s) { h ^= ch; h *= 1099511628211UL; }
             return (long)h;
@@ -205,7 +238,7 @@ namespace TiefseeFilterApp
                 using (var sw = new StreamWriter(SourcesTsvPath, true, new UTF8Encoding(false)))
                 {
                     if (needNewline) sw.WriteLine();
-                    if (!exists) sw.WriteLine("#md5\tqq\tgroup\ttime\tkind(d=直接发送,q=被引用,f=合并转发)\tactor(引用者/转发者)\tmsg_id");
+                    if (!exists) sw.WriteLine("#md5\tqq\tgroup\ttime\tkind(d=直接发送,q=被引用,f=合并转发)\tactor(引用者/转发者)\tmsg_id\tfile_size\tfile_ext\tself_uin\telem_path");
                     foreach (string row in _srcPendingRows) sw.WriteLine(row);
                 }
                 if (_srcPendingRows.Count > newCount) LogInfo("来源档案补写成功：" + _srcPendingRows.Count + " 行");
@@ -240,14 +273,48 @@ namespace TiefseeFilterApp
             finally { if (got) System.Threading.Monitor.Exit(_srcLock); }
         }
 
-        // ---------- 导入（由逐行解析 QCE 导出时调用） ----------
+        // ---------- 导入（由流式 / 逐行解析 QCE 导出时调用） ----------
+        private struct BufferedPerson
+        {
+            public long Qq;
+            public string Name;
+            public string Nick;
+            public long Time;
+            public bool Weak;
+        }
+
+        private struct BufferedSighting
+        {
+            public string Md5;
+            public long Qq;
+            public long Time;
+            public char Kind;
+            public long Actor;
+            public string MsgId;
+            public long FileSize;
+            public string FileExt;
+            public long SelfUin;
+            public string ElemPath;
+        }
+
         private sealed class SourceImport
         {
             public long Group;
             public string GroupName = "";
             public bool IsGroup = true;
+            public long SelfUin;
             public readonly List<string> NewRows = new List<string>();
+            public readonly List<BufferedPerson> BufferedPeople = new List<BufferedPerson>();
+            public readonly List<BufferedSighting> BufferedSightings = new List<BufferedSighting>();
             public int Messages;
+            public int MsgSeq;
+        }
+
+        private static long DmPeerHashId(string uid)
+        {
+            ulong h = 2166136261U;
+            foreach (char ch in uid) { h ^= ch; h *= 16777619U; }
+            return -1000000000000L - (long)(h & 0x7FFFFFFFU);
         }
 
         private static SourceImport BeginSourceImport(string filePath)
@@ -257,7 +324,12 @@ namespace TiefseeFilterApp
             if (m.Success)
             {
                 ctx.IsGroup = m.Groups[1].Value.Equals("group", StringComparison.OrdinalIgnoreCase);
-                if (ctx.IsGroup) long.TryParse(m.Groups[2].Value, out ctx.Group);
+                long p;
+                if (long.TryParse(m.Groups[3].Value, out p))
+                {
+                    if (ctx.IsGroup && p > 0) { ctx.Group = p; ctx.GroupName = m.Groups[2].Value; }
+                    else if (!ctx.IsGroup && p >= 2) { ctx.Group = -p; ctx.GroupName = m.Groups[2].Value; }
+                }
             }
             return ctx;
         }
@@ -266,103 +338,321 @@ namespace TiefseeFilterApp
         private static void SourceImportChatInfo(SourceImport ctx, IDictionary<string, object> chatInfo)
         {
             if (ctx == null || chatInfo == null) return;
-            string type = JStr(chatInfo, "type");
-            if (type.Length > 0) ctx.IsGroup = type.Equals("group", StringComparison.OrdinalIgnoreCase);
-            long g;
-            if (ctx.IsGroup && long.TryParse(JStr(chatInfo, "peerUid"), out g) && g > 0) ctx.Group = g;
-            if (!ctx.IsGroup) ctx.Group = 0;
-            ctx.GroupName = JStr(chatInfo, "name");
+            SourceImportSetChatInfo(
+                ctx,
+                JStr(chatInfo, "type"),
+                JStr(chatInfo, "peerUid"),
+                JStr(chatInfo, "peerUin"),
+                JStr(chatInfo, "groupId"),
+                JStr(chatInfo, "groupCode"),
+                JStr(chatInfo, "uin"),
+                JStr(chatInfo, "name"),
+                JStr(chatInfo, "groupName"),
+                FirstNonEmpty(JStr(chatInfo, "selfUin"), JStr(chatInfo, "self_uin"), JStr(chatInfo, "account"))
+            );
         }
 
-        private static long ParseMsgTime(IDictionary<string, object> msg)
+        private static void SourceImportSetChatInfo(
+            SourceImport ctx,
+            string type,
+            string peerUid,
+            string peerUin,
+            string groupId,
+            string groupCode,
+            string uin,
+            string name,
+            string groupName,
+            string selfUinRaw)
+        {
+            if (ctx == null) return;
+            if (!string.IsNullOrEmpty(type)) ctx.IsGroup = type.Equals("group", StringComparison.OrdinalIgnoreCase);
+            if (ctx.IsGroup)
+            {
+                long g;
+                if (long.TryParse(FirstNonEmpty(peerUid ?? "", groupId ?? "", groupCode ?? "", peerUin ?? ""), out g) && g > 0)
+                    ctx.Group = g;
+            }
+            else
+            {
+                string rawUid = peerUid ?? "";
+                string rawUin = FirstNonEmpty(peerUin ?? "", uin ?? "", rawUid);
+                long p;
+                if (long.TryParse(rawUin, out p) && p >= 2) ctx.Group = -p;
+                else if (rawUid.Length > 0) ctx.Group = DmPeerHashId(rawUid);
+                else ctx.Group = 0;
+            }
+            ctx.GroupName = FirstNonEmpty(name ?? "", groupName ?? "", ctx.GroupName);
+            SourceImportSetSelfUin(ctx, selfUinRaw);
+        }
+
+        private static void SourceImportSetSelfUin(SourceImport ctx, string rawSelfUin)
+        {
+            if (ctx == null || string.IsNullOrEmpty(rawSelfUin)) return;
+            long su;
+            if (long.TryParse(rawSelfUin.Trim(), out su) && su > 0) ctx.SelfUin = su;
+        }
+
+        private static long ParseTimestampOrTime(string timestampRaw, string timeStr)
         {
             long t;
-            if (long.TryParse(ToInvariantString(JGet(msg, "timestamp")), out t) && t > 0) return t > 100000000000L ? t / 1000 : t;
+            if (!string.IsNullOrEmpty(timestampRaw) && long.TryParse(timestampRaw.Trim(), out t) && t > 0)
+                return t > 100000000000L ? t / 1000 : t;
             DateTime dt;
-            if (DateTime.TryParse(JStr(msg, "time"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out dt))
+            if (!string.IsNullOrEmpty(timeStr) && DateTime.TryParse(timeStr, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out dt))
                 return (long)(dt - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
             return 0;
         }
 
+        private static long ParseMsgTime(IDictionary<string, object> msg)
+        {
+            return ParseTimestampOrTime(ToInvariantString(JGet(msg, "timestamp")), JStr(msg, "time"));
+        }
+
+        private static bool IsAcceptableFileMimeType(string mime)
+        {
+            if (string.IsNullOrEmpty(mime)) return true;
+            string low = mime.Trim().ToLowerInvariant();
+            return low.StartsWith("image/", StringComparison.Ordinal) || low == "application/octet-stream";
+        }
+
+        private static string ResolveImageMd5(string name, string mime, string rawMd5, string rawFileSize, bool requireImageExt, out long fileSize, out string fileExt)
+        {
+            fileSize = 0;
+            fileExt = "";
+            string safeName = name ?? "";
+            string ext = (Path.GetExtension(safeName) ?? "").Trim().ToLowerInvariant();
+            if (requireImageExt)
+            {
+                if (!ImageFileExts.Contains(ext)) return "";
+                if (!IsAcceptableFileMimeType(mime)) return "";
+            }
+            string md5 = (rawMd5 ?? "").Trim().ToLowerInvariant();
+            if (!(md5.Length == 32 && Hex32Re.IsMatch(md5)))
+                md5 = ExtractNtqqMd5Key(safeName);
+            if (md5.Length != 32) return "";
+            if (requireImageExt)
+            {
+                fileExt = ext;
+                long sz;
+                if (!string.IsNullOrEmpty(rawFileSize) && long.TryParse(rawFileSize.Trim(), out sz) && sz > 0)
+                    fileSize = sz;
+            }
+            return md5;
+        }
+
         private static string ImageMd5Of(IDictionary<string, object> d, bool requireImageExt)
         {
+            long ignoredSize;
+            string ignoredExt;
+            return ImageMd5Of(d, requireImageExt, out ignoredSize, out ignoredExt);
+        }
+
+        private static string ImageMd5Of(IDictionary<string, object> d, bool requireImageExt, out long fileSize, out string fileExt)
+        {
+            fileSize = 0;
+            fileExt = "";
             if (d == null) return "";
             string name = FirstNonEmpty(JStr(d, "filename"), JStr(d, "fileName"), JStr(d, "name"));
-            if (requireImageExt && !ImageFileExts.Contains(Path.GetExtension(name) ?? "")) return "";
-            string md5 = JStr(d, "md5").ToLowerInvariant();
-            if (md5.Length == 32 && Hex32Re.IsMatch(md5)) return md5;
-            string fromName = ExtractNtqqMd5Key(name);
-            return fromName;
+            string mime = FirstNonEmpty(JStr(d, "mimeType"), JStr(d, "mime"));
+            string md5 = FirstNonEmpty(JStr(d, "md5"), JStr(d, "fileMd5"), JStr(d, "file_md5"));
+            string sizeStr = FirstNonEmpty(JStr(d, "fileSize"), JStr(d, "file_size"), JStr(d, "size"));
+            return ResolveImageMd5(name, mime, md5, sizeStr, requireImageExt, out fileSize, out fileExt);
+        }
+
+        private static string SanitizeTsvField(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            if (s.IndexOf('\t') < 0 && s.IndexOf('\r') < 0 && s.IndexOf('\n') < 0) return s;
+            return s.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+        }
+
+        private static string ResolveElementMd5WithEnrichment(
+            string name, string mime, string rawMd5, string rawFileSize,
+            string elemId, string resId, bool isFile, bool allowNameEnrich,
+            IList resList, out long fileSize, out string fileExt)
+        {
+            string md5 = ResolveImageMd5(name, mime, rawMd5, rawFileSize, isFile, out fileSize, out fileExt);
+            if (resList == null || resList.Count == 0) return md5;
+
+            IDictionary<string, object> matchedRes = null;
+            if (!string.IsNullOrEmpty(elemId) || !string.IsNullOrEmpty(resId))
+            {
+                for (int i = 0; i < resList.Count; i++)
+                {
+                    var rd = resList[i] as IDictionary<string, object>;
+                    if (rd == null) continue;
+                    string rEid = FirstNonEmpty(JStr(rd, "elementId"), JStr(rd, "id"));
+                    string rRid = JStr(rd, "resourceId");
+                    if ((!string.IsNullOrEmpty(elemId) && string.Equals(elemId, rEid, StringComparison.Ordinal)) ||
+                        (!string.IsNullOrEmpty(resId) && string.Equals(resId, rRid, StringComparison.Ordinal)))
+                    {
+                        matchedRes = rd;
+                        break;
+                    }
+                }
+            }
+            if (matchedRes == null && md5.Length == 32)
+            {
+                for (int i = 0; i < resList.Count; i++)
+                {
+                    var rd = resList[i] as IDictionary<string, object>;
+                    if (rd == null) continue;
+                    string rMd5 = FirstNonEmpty(JStr(rd, "md5"), JStr(rd, "fileMd5"), JStr(rd, "file_md5")).ToLowerInvariant();
+                    if (string.Equals(rMd5, md5, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedRes = rd;
+                        break;
+                    }
+                }
+            }
+            if (matchedRes == null && md5.Length != 32 && allowNameEnrich && !string.IsNullOrEmpty(name))
+            {
+                int hits = 0;
+                for (int i = 0; i < resList.Count; i++)
+                {
+                    var rd = resList[i] as IDictionary<string, object>;
+                    if (rd == null) continue;
+                    string rName = FirstNonEmpty(JStr(rd, "filename"), JStr(rd, "fileName"), JStr(rd, "name"));
+                    if (string.Equals(rName, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedRes = rd;
+                        hits++;
+                    }
+                }
+                if (hits != 1) matchedRes = null;
+            }
+            if (matchedRes == null) return md5;
+
+            string eName = FirstNonEmpty(name, JStr(matchedRes, "filename"), JStr(matchedRes, "fileName"), JStr(matchedRes, "name"));
+            string eMime = FirstNonEmpty(mime, JStr(matchedRes, "mimeType"), JStr(matchedRes, "mime"));
+            string eMd5 = FirstNonEmpty(rawMd5, JStr(matchedRes, "md5"), JStr(matchedRes, "fileMd5"), JStr(matchedRes, "file_md5"));
+            string eSize = FirstNonEmpty(rawFileSize, JStr(matchedRes, "fileSize"), JStr(matchedRes, "file_size"), JStr(matchedRes, "size"));
+            return ResolveImageMd5(eName, eMime, eMd5, eSize, isFile, out fileSize, out fileExt);
         }
 
         /// <summary>导入一条 QCE 消息（含嵌套的合并转发）。forwarder > 0 表示这是合并转发记录里的消息。</summary>
-        private static void SourceImportMessage(SourceImport ctx, IDictionary<string, object> msg, long forwarder, string outerMsgId, int depth)
+        private static void SourceImportMessage(SourceImport ctx, IDictionary<string, object> msg, long forwarder, string outerMsgId, int depth, string parentElemPath = "")
         {
             if (ctx == null || msg == null || depth > 6) return;
             var sender = JGet(msg, "sender") as IDictionary<string, object>;
             long uin;
             if (!long.TryParse(JStr(sender, "uin"), out uin) || uin <= 0) return;
             long t = ParseMsgTime(msg);
-            string msgId = (outerMsgId != null ? outerMsgId + "/" : "") + JStr(msg, "id");
+            long msgSelfUin = 0;
+            long.TryParse(FirstNonEmpty(JStr(msg, "selfUin"), JStr(msg, "self_uin")), out msgSelfUin);
+            string rawId = JStr(msg, "id");
+            if (string.IsNullOrEmpty(rawId) && forwarder == 0)
+                rawId = "anon-" + uin.ToString(CultureInfo.InvariantCulture) + "-" + t.ToString(CultureInfo.InvariantCulture) + "-" + (++ctx.MsgSeq).ToString(CultureInfo.InvariantCulture);
+            string msgId = (outerMsgId != null ? outerMsgId + "/" : "") + rawId;
             if (forwarder == 0) ctx.Messages++;
             string nick = JStr(sender, "nickname"), name = JStr(sender, "name");
-            UpdatePerson(uin, ctx.Group, name, nick, t, nick.Length == 0);
+            SourceImportAddPerson(ctx, uin, name, nick, t, nick.Length == 0);
 
             var content = JGet(msg, "content") as IDictionary<string, object>;
-            var els = JGet(content, "elements") as IList;
+            var els = (JGet(content, "elements") ?? JGet(msg, "elements")) as IList;
+            var res = JGet(msg, "resources") as IList;
+            bool hasReplyOrForward = false;
             if (els != null)
-                foreach (object elObj in els)
+            {
+                for (int i = 0; i < els.Count; i++)
                 {
-                    var el = elObj as IDictionary<string, object>;
+                    var el = els[i] as IDictionary<string, object>;
+                    if (el == null) continue;
+                    string type = JStr(el, "type");
+                    if (string.Equals(type, "reply", StringComparison.OrdinalIgnoreCase) || string.Equals(type, "forward", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasReplyOrForward = true;
+                        break;
+                    }
+                }
+                for (int i = 0; i < els.Count; i++)
+                {
+                    var el = els[i] as IDictionary<string, object>;
+                    if (el == null) continue;
                     string type = JStr(el, "type");
                     var data = JGet(el, "data") as IDictionary<string, object>;
                     if (data == null) continue;
-                    if (type == "reply")
+                    string elemPath = string.IsNullOrEmpty(parentElemPath)
+                        ? "e" + i.ToString(CultureInfo.InvariantCulture)
+                        : parentElemPath + "/e" + i.ToString(CultureInfo.InvariantCulture);
+                    if (string.Equals(type, "reply", StringComparison.OrdinalIgnoreCase))
                     {
                         long orig; long.TryParse(JStr(data, "senderUin"), out orig);
-                        long origTime; if (!long.TryParse(JStr(data, "timestamp"), out origTime) || origTime <= 0) origTime = t; else if (origTime > 100000000000L) origTime /= 1000;
-                        if (orig > 0) UpdatePerson(orig, ctx.Group, JStr(data, "senderName"), "", origTime, true);
+                        long origTime = ParseTimestampOrTime(ToInvariantString(JGet(data, "timestamp")), JStr(data, "time"));
+                        if (orig > 0) SourceImportAddPerson(ctx, orig, JStr(data, "senderName"), "", origTime, true);
                         var pes = JGet(data, "previewElements") as IList;
                         if (orig > 0 && pes != null)
-                            foreach (object pe in pes)
+                            for (int j = 0; j < pes.Count; j++)
                             {
-                                string md5 = ImageMd5Of(pe as IDictionary<string, object>, false);
-                                if (md5.Length == 32) AddSighting(ctx, md5, orig, origTime, 'q', uin, msgId);
+                                var pe = pes[j] as IDictionary<string, object>;
+                                var peData = (JGet(pe, "data") as IDictionary<string, object>) ?? pe;
+                                bool isPeFile = string.Equals(JStr(pe, "type"), "file", StringComparison.OrdinalIgnoreCase);
+                                long psize; string pext;
+                                string md5 = ImageMd5Of(peData, isPeFile, out psize, out pext);
+                                if (md5.Length == 32)
+                                    AddSighting(ctx, md5, orig, origTime, 'q', uin, msgId, psize, pext, msgSelfUin, elemPath + "/p" + j.ToString(CultureInfo.InvariantCulture));
                             }
                     }
-                    else if (type == "forward")
+                    else if (string.Equals(type, "forward", StringComparison.OrdinalIgnoreCase))
                     {
                         var inner = JGet(data, "messages") as IList;
                         if (inner != null)
                         {
                             long fwd = forwarder > 0 ? forwarder : uin; // 多层转发时，转发者记最外层把记录发进群的人
-                            foreach (object im in inner) SourceImportMessage(ctx, im as IDictionary<string, object>, fwd, msgId, depth + 1);
+                            for (int j = 0; j < inner.Count; j++)
+                                SourceImportMessage(ctx, inner[j] as IDictionary<string, object>, fwd, msgId, depth + 1, elemPath + "/m" + j.ToString(CultureInfo.InvariantCulture));
                         }
                     }
-                    else if (type == "image" || type == "file")
+                    else if (string.Equals(type, "image", StringComparison.OrdinalIgnoreCase) || string.Equals(type, "file", StringComparison.OrdinalIgnoreCase))
                     {
-                        string md5 = ImageMd5Of(data, type == "file");
-                        if (md5.Length == 32) AddSighting(ctx, md5, uin, t, forwarder > 0 ? 'f' : 'd', forwarder, msgId);
+                        bool isFile = string.Equals(type, "file", StringComparison.OrdinalIgnoreCase);
+                        string elemId = FirstNonEmpty(JStr(el, "elementId"), JStr(el, "id"), JStr(data, "elementId"), JStr(data, "id"));
+                        string resId = JStr(data, "resourceId");
+                        string dName = FirstNonEmpty(JStr(data, "filename"), JStr(data, "fileName"), JStr(data, "name"));
+                        string dMime = FirstNonEmpty(JStr(data, "mimeType"), JStr(data, "mime"));
+                        string dMd5 = FirstNonEmpty(JStr(data, "md5"), JStr(data, "fileMd5"), JStr(data, "file_md5"));
+                        string dSize = FirstNonEmpty(JStr(data, "fileSize"), JStr(data, "file_size"), JStr(data, "size"));
+                        long fsize; string fext;
+                        string md5 = ResolveElementMd5WithEnrichment(dName, dMime, dMd5, dSize, elemId, resId, isFile, !hasReplyOrForward, res, out fsize, out fext);
+                        if (md5.Length == 32)
+                            AddSighting(ctx, md5, uin, t, forwarder > 0 ? 'f' : 'd', forwarder, msgId, fsize, fext, msgSelfUin, elemPath);
                     }
                 }
-            var res = JGet(msg, "resources") as IList;
-            if (res != null)
-                foreach (object r in res)
+            }
+            if (els == null && !hasReplyOrForward && forwarder == 0 && res != null)
+                for (int i = 0; i < res.Count; i++)
                 {
-                    string md5 = ImageMd5Of(r as IDictionary<string, object>, false);
-                    if (md5.Length == 32) AddSighting(ctx, md5, uin, t, forwarder > 0 ? 'f' : 'd', forwarder, msgId);
+                    var rDict = res[i] as IDictionary<string, object>;
+                    bool isFileRes = rDict != null && string.Equals(JStr(rDict, "type"), "file", StringComparison.OrdinalIgnoreCase);
+                    long fsize; string fext;
+                    string md5 = ImageMd5Of(rDict, isFileRes, out fsize, out fext);
+                    if (md5.Length == 32)
+                        AddSighting(ctx, md5, uin, t, 'd', 0, msgId, fsize, fext, msgSelfUin, "r" + i.ToString(CultureInfo.InvariantCulture));
                 }
         }
 
-        private static void AddSighting(SourceImport ctx, string md5, long qq, long time, char kind, long actor, string msgId)
+        private static void SourceImportAddPerson(SourceImport ctx, long qq, string name, string nick, long time, bool weak)
         {
-            lock (_srcLock)
+            if (ctx == null || qq <= 0) return;
+            ctx.BufferedPeople.Add(new BufferedPerson { Qq = qq, Name = name ?? "", Nick = nick ?? "", Time = time, Weak = weak });
+        }
+
+        private static void AddSighting(SourceImport ctx, string md5, long qq, long time, char kind, long actor, string msgId, long fileSize = 0, string fileExt = "", long selfUin = 0, string elemPath = "")
+        {
+            if (ctx == null || string.IsNullOrEmpty(md5) || md5.Length != 32 || qq <= 0) return;
+            ctx.BufferedSightings.Add(new BufferedSighting
             {
-                EnsureSourcesLoadedLocked();
-                if (!_srcKeys.Add(SightingKey(md5, msgId, kind, qq, actor))) return;
-                AddSightingToIndex(_srcByMd5, md5, new Sighting { Qq = qq, Group = ctx.Group, Time = time, Kind = kind, Actor = actor });
-                ctx.NewRows.Add(md5 + "\t" + qq + "\t" + ctx.Group + "\t" + time + "\t" + kind + "\t" + actor + "\t" + msgId);
-            }
+                Md5 = md5.ToLowerInvariant(),
+                Qq = qq,
+                Time = time,
+                Kind = kind,
+                Actor = actor,
+                MsgId = msgId ?? "",
+                FileSize = fileSize > 0 ? fileSize : 0,
+                FileExt = !string.IsNullOrEmpty(fileExt) ? fileExt.Trim().ToLowerInvariant() : "",
+                SelfUin = selfUin > 0 ? selfUin : 0,
+                ElemPath = elemPath ?? ""
+            });
         }
 
         /// <summary>
@@ -370,51 +660,118 @@ namespace TiefseeFilterApp
         /// weak = 只拿到一个不确定是名片还是昵称的名字（引用 / 转发里的 senderName），仅在没有任何昵称时兜底。
         /// 以消息时间判断新旧，较新的名字覆盖较旧的。
         /// </summary>
-        private static void UpdatePerson(long qq, long group, string name, string nickname, long time, bool weak)
+        private static void UpdatePersonLocked(long qq, long group, string name, string nickname, long time, bool weak)
         {
-            lock (_srcLock)
+            PersonInfo p;
+            if (!_people.TryGetValue(qq, out p)) _people[qq] = p = new PersonInfo();
+            if (p.First == 0 || (time > 0 && time < p.First)) p.First = time;
+            bool newer = time >= p.Last;
+            if (newer) p.Last = time;
+            if (weak)
             {
-                EnsureSourcesLoadedLocked();
-                PersonInfo p;
-                if (!_people.TryGetValue(qq, out p)) _people[qq] = p = new PersonInfo();
-                if (p.First == 0 || (time > 0 && time < p.First)) p.First = time;
-                bool newer = time >= p.Last;
-                if (newer) p.Last = time;
-                if (weak)
-                {
-                    if (p.Nick.Length == 0 && !string.IsNullOrEmpty(name)) p.Nick = name;
-                    return;
-                }
-                if (!string.IsNullOrEmpty(nickname) && (newer || p.Nick.Length == 0)) p.Nick = nickname;
-                if (group > 0 && (newer || !p.Cards.ContainsKey(group)))
-                {
-                    if (!string.IsNullOrEmpty(name) && name != nickname) p.Cards[group] = name;
-                    else if (newer) p.Cards.Remove(group); // 最新消息里名片等于昵称：说明已清除群名片
-                }
+                if (p.Nick.Length == 0 && !string.IsNullOrEmpty(name)) p.Nick = name;
+                return;
             }
+            if (!string.IsNullOrEmpty(nickname) && (newer || p.Nick.Length == 0)) p.Nick = nickname;
+            if (group > 0 && (newer || !p.Cards.ContainsKey(group)))
+            {
+                if (!string.IsNullOrEmpty(name) && name != nickname) p.Cards[group] = name;
+                else if (newer) p.Cards.Remove(group); // 最新消息里名片等于昵称：说明已清除群名片
+            }
+        }
+
+        private struct ExtractedWinner
+        {
+            public long Qq;
+            public int Rank;
+            public long Time;
         }
 
         /// <summary>一份导出解析完后：追加新的出现记录、更新群名录并保存名录。返回新增出现记录数。</summary>
         private static int CommitSourceImport(SourceImport ctx, string filePath)
         {
+            return CommitSourceImport(ctx, filePath, null);
+        }
+
+        private static int CommitSourceImport(SourceImport ctx, string filePath, Dictionary<string, string> extracted)
+        {
             if (ctx == null) return 0;
+            Dictionary<string, ExtractedWinner> winners = extracted != null
+                ? new Dictionary<string, ExtractedWinner>(StringComparer.OrdinalIgnoreCase)
+                : null;
             lock (_srcLock)
             {
                 EnsureSourcesLoadedLocked();
-                if (ctx.IsGroup && ctx.Group > 0)
+                if ((ctx.IsGroup && ctx.Group > 0) || (!ctx.IsGroup && ctx.Group <= -2))
                 {
                     GroupInfo gi;
                     if (!_groups.TryGetValue(ctx.Group, out gi)) _groups[ctx.Group] = gi = new GroupInfo();
                     if (ctx.GroupName.Length > 0) gi.Name = ctx.GroupName;
                     gi.Last = Math.Max(gi.Last, (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds);
                 }
+                for (int i = 0; i < ctx.BufferedPeople.Count; i++)
+                {
+                    var bp = ctx.BufferedPeople[i];
+                    UpdatePersonLocked(bp.Qq, ctx.Group, bp.Name, bp.Nick, bp.Time, bp.Weak);
+                }
+                if (ctx.BufferedSightings.Count > 0)
+                {
+                    for (int i = 0; i < ctx.BufferedSightings.Count; i++)
+                    {
+                        var bs = ctx.BufferedSightings[i];
+                        if (winners != null)
+                        {
+                            int rank = bs.Kind == 'd' ? 0 : (bs.Kind == 'f' ? 1 : 2);
+                            long normT = NormalizeChatUnixTime(bs.Time);
+                            long cmpT = IsValidChatUnixTime(normT) ? normT : long.MaxValue - 1;
+                            ExtractedWinner prev;
+                            if (!winners.TryGetValue(bs.Md5, out prev) || rank < prev.Rank || (rank == prev.Rank && cmpT < prev.Time))
+                                winners[bs.Md5] = new ExtractedWinner { Qq = bs.Qq, Rank = rank, Time = cmpT };
+                        }
+                        long effSelf = bs.SelfUin > 0 ? bs.SelfUin : ctx.SelfUin;
+                        string safeMsgId = SanitizeTsvField(bs.MsgId);
+                        string safeExt = SanitizeTsvField(bs.FileExt);
+                        string safeElem = SanitizeTsvField(bs.ElemPath);
+                        if (!_srcKeys.Add(SightingKey(bs.Md5, ctx.Group, safeMsgId, bs.Kind, bs.Qq, bs.Actor, effSelf, safeElem))) continue;
+                        AddSightingToIndex(_srcByMd5, bs.Md5, new Sighting
+                        {
+                            Qq = bs.Qq, Group = ctx.Group, Time = bs.Time, Kind = bs.Kind, Actor = bs.Actor,
+                            MsgId = safeMsgId, FileSize = bs.FileSize, FileExt = safeExt,
+                            SelfUin = effSelf, ElemPath = safeElem
+                        });
+                        string row = bs.Md5 + "\t" + bs.Qq + "\t" + ctx.Group + "\t" + bs.Time + "\t" + bs.Kind + "\t" + bs.Actor + "\t" + safeMsgId;
+                        if (effSelf > 0 || safeElem.Length > 0)
+                            row += "\t" + bs.FileSize + "\t" + safeExt + "\t" + effSelf + "\t" + safeElem;
+                        else if (bs.FileSize > 0 || safeExt.Length > 0)
+                            row += "\t" + bs.FileSize + "\t" + safeExt;
+                        ctx.NewRows.Add(row);
+                    }
+                }
                 AppendSourceRowsLocked(ctx.NewRows);
                 _directoriesDirty = true;
                 if ((DateTime.UtcNow - _directoriesSavedAt).TotalSeconds >= 30) SaveDirectoriesLocked();
             }
+            if (winners != null && extracted != null)
+            {
+                foreach (var kv in winners)
+                    extracted[kv.Key] = kv.Value.Qq.ToString(CultureInfo.InvariantCulture);
+            }
             RecordSyncFile(filePath, ctx.Messages, ctx.NewRows.Count, SourcePendingRowCount() > 0 ? "来源记录暂时没写进磁盘（会自动重试）" : null, false);
-            if (ctx.NewRows.Count > 0) LogInfo("来源档案导入 " + Path.GetFileName(filePath) + "：新增 " + ctx.NewRows.Count + " 条出现记录（" + ctx.Messages + " 条含图消息）");
+            if (ctx.NewRows.Count > 0) LogInfo("来源档案导入 " + QceLogFile(filePath) + "：新增 " + ctx.NewRows.Count + " 条出现记录（" + ctx.Messages + " 条含图消息）");
             return ctx.NewRows.Count;
+        }
+
+        private const long MinValidChatUnixSeconds = 1420070400L; // 2015-01-01T00:00:00Z
+        private const long MaxValidChatUnixSeconds = 4102444800L; // 2100-01-01T00:00:00Z
+
+        private static long NormalizeChatUnixTime(long rawTime)
+        {
+            return rawTime > 100000000000L ? rawTime / 1000 : rawTime;
+        }
+
+        private static bool IsValidChatUnixTime(long unixSeconds)
+        {
+            return unixSeconds >= MinValidChatUnixSeconds && unixSeconds <= MaxValidChatUnixSeconds;
         }
 
         // ---------- 解析：每张图显示谁 ----------
@@ -429,7 +786,8 @@ namespace TiefseeFilterApp
             {
                 var s = list[i];
                 int rank = s.Kind == 'd' ? 0 : (s.Kind == 'f' ? 1 : 2);
-                long time = s.Time > 0 ? s.Time : long.MaxValue - 1;
+                long normTime = NormalizeChatUnixTime(s.Time);
+                long time = IsValidChatUnixTime(normTime) ? normTime : long.MaxValue - 1;
                 if (rank < bestRank || (rank == bestRank && time < bestTime)) { best = i; bestRank = rank; bestTime = time; }
             }
             primary = list[best];
@@ -448,8 +806,15 @@ namespace TiefseeFilterApp
         private static string GroupNameLocked(long group)
         {
             if (group == 0) return "私聊";
-            GroupInfo g;
-            return _groups != null && _groups.TryGetValue(group, out g) && g.Name.Length > 0 ? g.Name : "群 " + group;
+            GroupInfo g = null;
+            bool has = _groups != null && _groups.TryGetValue(group, out g) && g.Name.Length > 0;
+            if (group <= -2)
+            {
+                if (has) return g.Name.StartsWith("私聊 · ", StringComparison.Ordinal) ? g.Name : "私聊 · " + g.Name;
+                long abs = -group;
+                return abs < 1000000000000L ? "私聊 · " + abs : "私聊";
+            }
+            return has ? g.Name : "群 " + group;
         }
 
         /// <summary>按来源档案给记录补上发送者 / 昵称 / 群；档案里没有的图保留旧映射的 QQ 并标记为 legacy。</summary>
@@ -505,6 +870,52 @@ namespace TiefseeFilterApp
         }
 
         // ---------- 筛选辅助 ----------
+        private static bool RecordMatchesSenderQqLocked(ImageRecord r, HashSet<string> targetQqs)
+        {
+            if (r == null || targetQqs == null || targetQqs.Count == 0) return false;
+            if (!string.IsNullOrEmpty(r.sender_qq) && targetQqs.Contains(r.sender_qq)) return true;
+            string md5 = string.IsNullOrEmpty(r.md5) ? ExtractNtqqMd5Key(r.path) : r.md5;
+            List<Sighting> list;
+            if (!string.IsNullOrEmpty(md5) && _srcByMd5 != null && _srcByMd5.TryGetValue(md5, out list) && list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i].Kind == 'q') continue;
+                    string sq = list[i].Qq.ToString(CultureInfo.InvariantCulture);
+                    if (targetQqs.Contains(sq)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static void AccumulateRecordFavMatchesLocked(ImageRecord r, HashSet<string> favSet, Dictionary<string, int> counts)
+        {
+            if (r == null || favSet == null || favSet.Count == 0) return;
+            string matchedSingle = null;
+            HashSet<string> matchedMulti = null;
+            if (!string.IsNullOrEmpty(r.sender_qq) && favSet.Contains(r.sender_qq))
+                matchedSingle = r.sender_qq;
+            string md5 = string.IsNullOrEmpty(r.md5) ? ExtractNtqqMd5Key(r.path) : r.md5;
+            List<Sighting> list;
+            if (!string.IsNullOrEmpty(md5) && _srcByMd5 != null && _srcByMd5.TryGetValue(md5, out list) && list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i].Kind == 'q') continue;
+                    string sq = list[i].Qq.ToString(CultureInfo.InvariantCulture);
+                    if (!favSet.Contains(sq)) continue;
+                    if (matchedSingle == null) matchedSingle = sq;
+                    else if (!string.Equals(matchedSingle, sq, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (matchedMulti == null) { matchedMulti = new HashSet<string>(StringComparer.OrdinalIgnoreCase); matchedMulti.Add(matchedSingle); }
+                        matchedMulti.Add(sq);
+                    }
+                }
+            }
+            if (matchedMulti != null) { foreach (string k in matchedMulti) counts[k] = counts[k] + 1; }
+            else if (matchedSingle != null) counts[matchedSingle] = counts[matchedSingle] + 1;
+        }
+
         /// <summary>图片是否在某个群里出现过（任意方式）。group = -1 表示「来源未知」（档案里没有记录）。</summary>
         private static bool ImageSeenInGroupLocked(string md5, long group)
         {
@@ -550,10 +961,10 @@ namespace TiefseeFilterApp
                     };
                 }
                 Sighting pri; TryGetPrimarySourceLocked(md5, out pri);
-                Func<long, string> ts = t => t > 0 ? new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(t).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "";
+                Func<long, string> ts = t => { long sec = NormalizeChatUnixTime(t); return IsValidChatUnixTime(sec) ? new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(sec).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : ""; };
                 var groups = list.GroupBy(s => s.Group).Select(g => (object)new Dictionary<string, object> { { "id", g.Key.ToString(CultureInfo.InvariantCulture) }, { "name", GroupNameLocked(g.Key) }, { "count", g.Count() } }).ToList();
-                var senders = list.Where(s => s.Kind != 'q').GroupBy(s => s.Qq).OrderBy(g => g.Min(s => s.Time))
-                    .Select(g => (object)new Dictionary<string, object> { { "qq", g.Key.ToString(CultureInfo.InvariantCulture) }, { "name", DisplayNameLocked(g.Key, g.First().Group) }, { "count", g.Count() }, { "first", ts(g.Min(s => s.Time)) } }).ToList();
+                var senders = list.Where(s => s.Kind != 'q').GroupBy(s => s.Qq).OrderBy(g => g.Min(s => { long nt = NormalizeChatUnixTime(s.Time); return IsValidChatUnixTime(nt) ? nt : long.MaxValue; }))
+                    .Select(g => (object)new Dictionary<string, object> { { "qq", g.Key.ToString(CultureInfo.InvariantCulture) }, { "name", DisplayNameLocked(g.Key, g.First().Group) }, { "count", g.Count() }, { "first", ts(g.Min(s => { long nt = NormalizeChatUnixTime(s.Time); return IsValidChatUnixTime(nt) ? nt : long.MaxValue; })) } }).ToList();
                 var quotes = list.Where(s => s.Kind == 'q').OrderBy(s => s.Time).Take(30)
                     .Select(s => (object)new Dictionary<string, object> { { "by_qq", s.Actor.ToString(CultureInfo.InvariantCulture) }, { "by_name", DisplayNameLocked(s.Actor, s.Group) }, { "group", GroupNameLocked(s.Group) }, { "orig_time", ts(s.Time) } }).ToList();
                 var forwards = list.Where(s => s.Kind == 'f').OrderBy(s => s.Time).Take(30)

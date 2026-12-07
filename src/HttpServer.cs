@@ -431,7 +431,27 @@ namespace TiefseeFilterApp
                     SendJson(ns, new Dictionary<string, object> { { "ok", true } });
                     return;
                 }
-                if (path == "/api/import_qq_export") { SendJson(ns, ImportQqExportFiles()); return; }
+                if (path == "/api/import_qq_export")
+                {
+                    var selected = JGet(body, "paths") as System.Collections.IList;
+                    if (selected != null && selected.Count > 0)
+                    {
+                        var list = new List<string>(selected.Count);
+                        foreach (object o in selected)
+                        {
+                            string file = o as string;
+                            if (file == null || !Path.IsPathRooted(file) ||
+                                !((File.Exists(file) && ExportExts.Contains(Path.GetExtension(file))) ||
+                                  (Directory.Exists(file) && IsQceStreamingBundleDir(file))))
+                            { SendJson(ns, new Dictionary<string, object> { { "error", "请选择本机可读取的 QQ 聊天记录导出文件。" } }); return; }
+                            list.Add(file);
+                        }
+                        SendJson(ns, ImportQqExportFiles(list.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()));
+                        return;
+                    }
+                    SendJson(ns, ImportQqExportFiles());
+                    return;
+                }
                 if (path == "/api/thumb_cache_clear") { SendJson(ns, ClearThumbCache()); return; }
                 if (path == "/api/star") { SendJson(ns, SetStars(GetBodyIntList(body, "ids"), GetBodyBool(body, "starred", true))); return; }
                 if (path == "/api/copy_image" || path == "/api/copy_tomato")

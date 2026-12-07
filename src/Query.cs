@@ -133,6 +133,22 @@ namespace TiefseeFilterApp
                 lock (_srcLock) { EnsureSourcesLoadedLocked(); foreach (var r in snapshot) if (ImageSeenInGroupLocked(r.md5, groupFilter)) inGroup.Add(r); }
                 snapshot = inGroup;
             }
+            if (spec.fav_only || qqTargets.Count > 0)
+            {
+                if (spec.fav_only && favSet.Count == 0) return new List<ImageRecord>();
+                var senderMatched = new List<ImageRecord>();
+                lock (_srcLock)
+                {
+                    EnsureSourcesLoadedLocked();
+                    foreach (var r in snapshot)
+                    {
+                        if (spec.fav_only && !RecordMatchesSenderQqLocked(r, favSet)) continue;
+                        if (qqTargets.Count > 0 && !RecordMatchesSenderQqLocked(r, qqTargets)) continue;
+                        senderMatched.Add(r);
+                    }
+                }
+                snapshot = senderMatched;
+            }
             var matched = new List<ImageRecord>();
             bool phOn = _config.ph_filter;
             foreach (var r in snapshot)
@@ -163,8 +179,6 @@ namespace TiefseeFilterApp
                 if (fromTicks >= 0 && r.mtime < fromTicks) continue;
                 if (toTicks >= 0 && r.mtime >= toTicks) continue;
                 if (stars != null && !stars.Contains(StarKeyOf(r)) && (keepIds == null || !keepIds.Contains(r.id))) continue;
-                if (spec.fav_only && (string.IsNullOrEmpty(r.sender_qq) || !favSet.Contains(r.sender_qq))) continue;
-                if (qqTargets.Count > 0 && (string.IsNullOrEmpty(r.sender_qq) || !qqTargets.Contains(r.sender_qq))) continue;
                 if (hasTextFilter)
                 {
                     int from, to;
@@ -385,7 +399,7 @@ namespace TiefseeFilterApp
                 { "id", r.id }, { "name", r.name }, { "path", r.path },
                 { "source", r.source }, { "model", r.model }, { "family", ModelFamilyOf(r) }, { "sender_qq", r.sender_qq },
                 { "sender_name", r.sender_name ?? "" }, { "source_kind", r.source_kind ?? "" },
-                { "group_name", r.group_id >= 0 ? GroupNameLocked(r.group_id) : "" },
+                { "group_name", r.group_id != -1 ? GroupNameLocked(r.group_id) : "" },
                 // 列表只带提示词开头一小段（悬停提示 / 有无判断用），完整文本由 /api/prompt_detail 按需取（审查 P6：每页 500 张时以前要传好几 MB）
                 { "origin_tag", r.origin_tag }, { "prompt", PromptPreview(r.prompt) }, { "prompt_len", (r.prompt ?? "").Length },
                 { "mtime", r.mtime.ToString() }, { "size", r.size },

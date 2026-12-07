@@ -65,8 +65,10 @@ namespace TiefseeFilterApp
         private static readonly Regex LogTencentQqRe = new Regex(@"(Tencent Files[\\/])\d{5,12}(?=[\\/])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex LogNapcatQqRe = new Regex(@"(napcat_)\d{5,12}", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         // 「QQ 号码」后面可以跟空格 / 标点；括号里的号码必须紧接着右括号（以前「（1755658 字节」这种大小也被当成 QQ 号打了码）
-        private static readonly Regex LogQqWordRe = new Regex(@"(QQ ?)\d{5,12}(?=[）\)\s·:：,，]|$)|(?<=[（\(])\d{5,12}(?=[）\)])", RegexOptions.Compiled);
+        private static readonly Regex LogQqWordRe = new Regex(@"(QQ[ =:：]?|群[ =:：]?)\d{5,12}(?=[）\)\s·:：,，]|$)|(?<=[（\(])\d{5,12}(?=[）\)])", RegexOptions.Compiled);
         private static string _logProfile;
+        private static string QceLogFile(string path) { return Path.GetFileName(path); }
+        private static void LogQceFileError(string context, string file, Exception ex) { LogError(context + " " + file, ex); }
 
         private static string RedactLog(string msg)
         {
