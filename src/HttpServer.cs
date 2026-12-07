@@ -186,7 +186,7 @@ namespace TiefseeFilterApp
                         { "run_id", RunId }, { "pid", Process.GetCurrentProcess().Id }, { "version", AppVersionText }, { "build", KokomiBuild.BuildInfo.BuiltAt }, { "app_dir", AppDir }, { "handle_noinherit", _listenerNoInherit }, { "tiefsee_exe", _config.tiefsee_exe ?? "" }, { "use_tiefsee", _config.use_tiefsee },
                         { "page_size", ClampPageSize(_config.page_size) }, { "grid_cols", ClampGridCols(_config.grid_cols) },
                         { "last_folder", _config.last_folder ?? "" }, { "qq_map_path", _config.qq_map_path ?? "" },
-                        { "qce_export_dir", _config.qce_export_dir ?? DefaultQceExportsDir }, { "qce_launcher_path", _config.qce_launcher_path ?? "" }, { "qce_dir", _config.qce_dir ?? "" },
+                        { "qce_export_dir", _config.qce_export_dir ?? DefaultQceExportsDir }, { "qce_launcher_path", _config.qce_launcher_path ?? "" }, { "qce_dir", _config.qce_dir ?? "" }, { "qce_include_friends", _config.qce_include_friends },
                         { "auto_sync_qce", _config.auto_sync_qce }, { "auto_watch_images", _config.auto_watch_images },
                         { "fast_alpha_only", _config.fast_alpha_only }, { "dedupe_ori_thumb", _config.dedupe_ori_thumb },
                         { "fav_qqs", favSnap }, { "fav_counts", GetFavCounts() },
@@ -201,8 +201,8 @@ namespace TiefseeFilterApp
                 if (path == "/api/update_status") { SendJson(ns, GetUpdateStatus()); return; }
                 if (path == "/api/tiefsee_detect") { SendJson(ns, DetectTiefseeForUi()); return; }
                 if (path == "/api/qce/find") { SendJson(ns, FindQceForUi()); return; }
-                if (path == "/api/qce/status") { SendJson(ns, GetQceStatus()); return; }
-                if (path == "/api/qce/groups") { SendJson(ns, GetQceGroupsForUi()); return; }
+                if (path == "/api/qce/status") { SendJson(ns, GetQceStatus(ParseQueryStr(query, "account_uin", ""))); return; }
+                if (path == "/api/qce/groups") { SendJson(ns, GetQceGroupsForUi(ParseQueryInt(query, "include_friends", 0) == 1, ParseQueryStr(query, "account_uin", ""))); return; }
                 if (path == "/api/image_sources") { SendJson(ns, GetImageSources(GetRecordById(ParseQueryInt(query, "id", -1)))); return; }
                 if (path == "/api/export_meta_png")
                 {
@@ -262,6 +262,7 @@ namespace TiefseeFilterApp
                             { "fast_alpha", _currentFastAlpha }, { "dedupe", _currentDedupe },
                             { "scan_error", _scanError ?? "" },
                             { "qq_library", _isQqLibrary },   // 不是 QQ 缓存图库时网页隐藏 QQ 专属功能
+                            { "unmatched_ai_count", _unmatchedAiCount },
                             // 监控造成的变化：前端据此显示「有 N 张新图」提示条，而不是直接重排页面
                             { "watch_version", _watchVersion }, { "watch_added", _watchAddedTotal },
                             { "tomato_version", _tomatoVersion },   // 后台新认出了小番茄混淆图：网页刷新这一页的缩略图和标注
@@ -386,7 +387,10 @@ namespace TiefseeFilterApp
                     var groups = new List<string>();
                     var arr = JGet(body, "groups") as System.Collections.IList;
                     if (arr != null) foreach (object o in arr) { string g = ToInvariantString(o); if (PureQqRe.IsMatch(g)) groups.Add(g); }
-                    SendJson(ns, StartQceUpdate(GetBodyBool(body, "close_qq", false), GetBodyBool(body, "keep_qq", false), groups));
+                    var friends = new List<string>();
+                    var farr = JGet(body, "friends") as System.Collections.IList;
+                    if (farr != null) foreach (object o in farr) { string f = ToInvariantString(o).Trim(); if (f.Length > 0 && !friends.Contains(f)) friends.Add(f); }
+                    SendJson(ns, StartQceUpdate(GetBodyBool(body, "close_qq", false), GetBodyBool(body, "keep_qq", false), groups, friends, GetBodyStr(body, "mode", ""), GetBodyStr(body, "account_uin", ""), GetBodyStr(body, "quick_login_uin", ""), GetBodyStr(body, "expected_account_uin", ""), GetBodyLong(body, "recleanse_start", 0), GetBodyInt(body, "recleanse_days", 0), GetBodyBool(body, "use_new_group_days", false)));
                     return;
                 }
                 if (path == "/api/qce/cancel") { SendJson(ns, CancelQceUpdate()); return; }
@@ -524,6 +528,17 @@ namespace TiefseeFilterApp
         private static string GetBodyStr(Dictionary<string, object> d, string k, string def) { object v; return (d.TryGetValue(k, out v) && v != null) ? v.ToString() : def; }
         private static bool GetBodyBool(Dictionary<string, object> d, string k, bool def) { object v; if (!d.TryGetValue(k, out v) || v == null) return def; if (v is bool) return (bool)v; bool b; return bool.TryParse(v.ToString(), out b) ? b : def; }
         private static int GetBodyInt(Dictionary<string, object> d, string k, int def) { object v; if (!d.TryGetValue(k, out v) || v == null) return def; int n; return int.TryParse(v.ToString(), out n) ? n : def; }
+        private static long GetBodyLong(Dictionary<string, object> d, string k, long def) { object v; if (!d.TryGetValue(k, out v) || v == null) return def; long n; return long.TryParse(v.ToString(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out n) ? n : def; }
+        private static string ParseQueryStr(string query, string key, string def)
+        {
+            if (string.IsNullOrEmpty(query)) return def;
+            foreach (string part in query.Split('&'))
+            {
+                int eq = part.IndexOf('=');
+                if (eq > 0 && part.Substring(0, eq) == key) return Uri.UnescapeDataString(part.Substring(eq + 1));
+            }
+            return def;
+        }
         private static int ParseQueryInt(string query, string key, int def)
         {
             if (string.IsNullOrEmpty(query)) return def;

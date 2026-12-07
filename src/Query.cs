@@ -385,7 +385,7 @@ namespace TiefseeFilterApp
                 { "id", r.id }, { "name", r.name }, { "path", r.path },
                 { "source", r.source }, { "model", r.model }, { "family", ModelFamilyOf(r) }, { "sender_qq", r.sender_qq },
                 { "sender_name", r.sender_name ?? "" }, { "source_kind", r.source_kind ?? "" },
-                { "group_name", r.group_id >= 0 ? GroupNameLocked(r.group_id) : "" },
+                { "group_name", r.group_id != -1 ? GroupNameLocked(r.group_id) : "" },
                 // 列表只带提示词开头一小段（悬停提示 / 有无判断用），完整文本由 /api/prompt_detail 按需取（审查 P6：每页 500 张时以前要传好几 MB）
                 { "origin_tag", r.origin_tag }, { "prompt", PromptPreview(r.prompt) }, { "prompt_len", (r.prompt ?? "").Length },
                 { "mtime", r.mtime.ToString() }, { "size", r.size },

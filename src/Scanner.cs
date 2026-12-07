@@ -63,7 +63,7 @@ namespace TiefseeFilterApp
                 }
                 else
                 {
-                    _scanning = true; _dedupedCount = 0;
+                    _scanning = true; _dedupedCount = 0; _unmatchedAiCount = 0;
                     _records = new List<ImageRecord>();
                     _recordsById = new Dictionary<int, ImageRecord>();
                     _qqCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -727,7 +727,7 @@ namespace TiefseeFilterApp
         {
             var stats = NewEmptyStats();
             var qqCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            int ntqq = 0;
+            int ntqq = 0, unmatched = 0;
             foreach (var r in _records)
             {
                 stats["all"] = stats["all"] + 1;
@@ -735,8 +735,9 @@ namespace TiefseeFilterApp
                 stats.TryGetValue(r.source, out c); stats[r.source] = c + 1;
                 if (!string.IsNullOrEmpty(r.sender_qq)) { qqCounts.TryGetValue(r.sender_qq, out c); qqCounts[r.sender_qq] = c + 1; }
                 if (!string.IsNullOrEmpty(r.origin_tag) || !string.IsNullOrEmpty(r.md5)) ntqq++;
+                if (IsUnmatchedAiRecord(r)) unmatched++;
             }
-            _stats = stats; _qqCounts = qqCounts;
+            _stats = stats; _qqCounts = qqCounts; _unmatchedAiCount = unmatched;
             _isQqLibrary = IsQqLibraryFolder(_currentFolder) || (_records.Count > 0 && ntqq * 10 >= _records.Count * 3);
         }
 

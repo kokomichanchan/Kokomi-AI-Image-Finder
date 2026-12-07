@@ -163,6 +163,451 @@ namespace TiefseeFilterApp
             catch (Exception ex) { LogError("保存 QCE 同步记录失败", ex); }
         }
 
+        private static string QceStatePath { get { return Path.Combine(AppDir, "qce_export_state.json"); } }
+        private static readonly object _qceStateLock = new object();
+
+        private sealed class QceAccountStateBucket
+        {
+            public readonly Dictionary<string, Dictionary<string, object>> Groups = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            public readonly Dictionary<string, Dictionary<string, object>> Friends = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private sealed class QceExportStateData
+        {
+            public int Version = 2;
+            public string LastSelfUin = "";
+            public readonly Dictionary<string, QceAccountStateBucket> Accounts = new Dictionary<string, QceAccountStateBucket>(StringComparer.Ordinal);
+            public readonly QceAccountStateBucket Unclaimed = new QceAccountStateBucket();
+
+            public QceAccountStateBucket GetAccountBucket(string selfUin, bool create)
+            {
+                if (string.IsNullOrEmpty(selfUin)) return Unclaimed;
+                QceAccountStateBucket bucket;
+                if (!Accounts.TryGetValue(selfUin, out bucket))
+                {
+                    if (!create) return null;
+                    bucket = new QceAccountStateBucket();
+                    Accounts[selfUin] = bucket;
+                }
+                return bucket;
+            }
+
+            public Dictionary<string, Dictionary<string, object>> GetGroupsMap(string selfUin, bool create)
+            {
+                var b = GetAccountBucket(selfUin, create);
+                return b != null ? b.Groups : new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            }
+
+            public Dictionary<string, Dictionary<string, object>> GetFriendsMap(string selfUin, bool create)
+            {
+                var b = GetAccountBucket(selfUin, create);
+                return b != null ? b.Friends : new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        private static void NormalizeMigratedCheckpointDict(Dictionary<string, object> d, bool fromV1)
+        {
+            if (d == null || !fromV1) return;
+            bool verified = GetStateBool(d, "history_complete_verified", false);
+            if (GetStateBool(d, "history_complete", false) && !verified)
+            {
+                d["history_complete"] = false;
+                d["history_complete_verified"] = false;
+            }
+            if (GetStateBool(d, "gap_prior_complete", false) && !verified)
+                d["gap_prior_complete"] = false;
+        }
+
+        private static Dictionary<string, object> MergeFriendCheckpointDicts(Dictionary<string, object> a, Dictionary<string, object> b, string selfUin, string canonicalKey, string uidHint, string uinHint, string nameHint)
+        {
+            if (a == null && b == null) return null;
+            if (a == null) a = b;
+            if (b == null || ReferenceEquals(a, b))
+            {
+                var single = new Dictionary<string, object>(a, StringComparer.Ordinal);
+                if (!string.IsNullOrEmpty(selfUin)) single["self_uin"] = selfUin;
+                if (!string.IsNullOrEmpty(uidHint)) single["uid"] = uidHint;
+                if (!string.IsNullOrEmpty(uinHint)) single["uin"] = uinHint;
+                if (!string.IsNullOrEmpty(nameHint)) single["name"] = nameHint;
+                return single;
+            }
+            long aLatest = GetStateLatestDone(a);
+            long bLatest = GetStateLatestDone(b);
+            var newer = bLatest >= aLatest ? b : a;
+            var older = ReferenceEquals(newer, b) ? a : b;
+            long nEarliest = GetStateLong(newer, "earliest_done", 0);
+            long nLatest = GetStateLatestDone(newer);
+            long oEarliest = GetStateLong(older, "earliest_done", 0);
+            long oLatest = GetStateLatestDone(older);
+
+            long earliest = nEarliest;
+            long latest = nLatest;
+            long gapStart = GetStateLong(newer, "pending_gap_start", 0);
+            long gapEnd = GetStateLong(newer, "pending_gap_end", 0);
+            long tailEnd = GetStateLong(newer, "pending_tail_end", 0);
+            bool gapPriorComplete = GetStateBool(newer, "gap_prior_complete", false);
+            bool olderVerifiedComplete = GetStateBool(older, "history_complete", false) && GetStateBool(older, "history_complete_verified", false);
+            bool newerVerifiedComplete = GetStateBool(newer, "history_complete", false) && GetStateBool(newer, "history_complete_verified", false);
+            bool complete = newerVerifiedComplete;
+            string lastErr = JStr(newer, "last_error");
+
+            if (oLatest <= 0)
+            {
+                if (oEarliest > 0 && (earliest == 0 || oEarliest < earliest)) earliest = oEarliest;
+            }
+            else if (nLatest <= 0)
+            {
+                earliest = oEarliest;
+                latest = oLatest;
+                gapStart = GetStateLong(older, "pending_gap_start", 0);
+                gapEnd = GetStateLong(older, "pending_gap_end", 0);
+                tailEnd = GetStateLong(older, "pending_tail_end", 0);
+                gapPriorComplete = GetStateBool(older, "gap_prior_complete", false);
+                complete = olderVerifiedComplete;
+                lastErr = JStr(older, "last_error");
+            }
+            else if (oLatest >= nEarliest || nEarliest == 0)
+            {
+                earliest = (oEarliest > 0 && nEarliest > 0) ? Math.Min(oEarliest, nEarliest) : (oEarliest > 0 ? oEarliest : nEarliest);
+                latest = Math.Max(oLatest, nLatest);
+                complete = olderVerifiedComplete || newerVerifiedComplete;
+                if (gapEnd > gapStart && oEarliest > 0 && oEarliest <= gapStart && oLatest >= gapEnd)
+                {
+                    gapStart = 0; gapEnd = 0; tailEnd = 0;
+                }
+                if (gapEnd > gapStart) complete = false;
+                if (complete) lastErr = "";
+                else if (string.IsNullOrEmpty(lastErr)) lastErr = JStr(older, "last_error");
+            }
+            else
+            {
+                earliest = oEarliest;
+                latest = oLatest;
+                gapStart = oLatest;
+                gapEnd = nEarliest;
+                tailEnd = Math.Max(nLatest, tailEnd);
+                gapPriorComplete = olderVerifiedComplete;
+                complete = false;
+                if (string.IsNullOrEmpty(lastErr)) lastErr = JStr(older, "last_error");
+            }
+
+            bool hasGap = gapEnd > 0 && gapEnd > gapStart;
+            if (hasGap) complete = false;
+            var merged = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                { "name", FirstNonEmpty(nameHint, JStr(newer, "name"), JStr(older, "name"), canonicalKey) },
+                { "earliest_done", earliest },
+                { "latest_done", latest },
+                { "last_end", latest },
+                { "history_complete", complete },
+                { "history_complete_verified", complete },
+                { "last_error", lastErr ?? "" },
+                { "last_export", Math.Max(GetStateLong(a, "last_export", 0), GetStateLong(b, "last_export", 0)) },
+                { "messages", Math.Max(GetStateInt(a, "messages", 0), GetStateInt(b, "messages", 0)) },
+                { "file", FirstNonEmpty(JStr(newer, "file"), JStr(older, "file")) }
+            };
+            string resolvedUid = FirstNonEmpty(uidHint, JStr(newer, "uid"), JStr(older, "uid"));
+            string resolvedUin = FirstNonEmpty(uinHint, JStr(newer, "uin"), JStr(older, "uin"), PureQqRe.IsMatch(canonicalKey) ? canonicalKey : "");
+            if (!string.IsNullOrEmpty(resolvedUid)) merged["uid"] = resolvedUid;
+            if (!string.IsNullOrEmpty(resolvedUin)) merged["uin"] = resolvedUin;
+            if (!string.IsNullOrEmpty(selfUin)) merged["self_uin"] = selfUin;
+            if (hasGap)
+            {
+                merged["pending_gap_start"] = gapStart;
+                merged["pending_gap_end"] = gapEnd;
+                merged["pending_tail_end"] = tailEnd > gapEnd ? tailEnd : gapEnd;
+                merged["gap_prior_complete"] = gapPriorComplete;
+            }
+            return merged;
+        }
+
+        private static void ReadBucketDicts(IDictionary<string, object> rawBucket, QceAccountStateBucket targetBucket, string selfUin, bool fromV1)
+        {
+            if (rawBucket == null || targetBucket == null) return;
+            var groups = JGet(rawBucket, "groups") as IDictionary<string, object>;
+            if (groups != null)
+            {
+                foreach (var kv in groups)
+                {
+                    var d = kv.Value as Dictionary<string, object>;
+                    if (d == null) continue;
+                    NormalizeMigratedCheckpointDict(d, fromV1);
+                    targetBucket.Groups[kv.Key] = d;
+                }
+            }
+            var friends = JGet(rawBucket, "friends") as IDictionary<string, object>;
+            if (friends != null)
+            {
+                foreach (var kv in friends)
+                {
+                    var d = kv.Value as Dictionary<string, object>;
+                    if (d == null) continue;
+                    NormalizeMigratedCheckpointDict(d, fromV1);
+                    string peerKey = kv.Key;
+                    int colon = peerKey.IndexOf(':');
+                    if (colon > 0 && PureQqRe.IsMatch(peerKey.Substring(0, colon)))
+                        peerKey = peerKey.Substring(colon + 1);
+                    string uin = JStr(d, "uin");
+                    string canon = PureQqRe.IsMatch(uin) ? uin : peerKey;
+                    if (PureQqRe.IsMatch(peerKey) && string.IsNullOrEmpty(uin)) d["uin"] = peerKey;
+                    else if (!PureQqRe.IsMatch(peerKey) && string.IsNullOrEmpty(JStr(d, "uid"))) d["uid"] = peerKey;
+                    Dictionary<string, object> existing;
+                    if (targetBucket.Friends.TryGetValue(canon, out existing))
+                        targetBucket.Friends[canon] = MergeFriendCheckpointDicts(existing, d, selfUin, canon, "", "", "");
+                    else
+                        targetBucket.Friends[canon] = d;
+                }
+            }
+        }
+
+        private static void SaveQceExportStateLocked(QceExportStateData state)
+        {
+            try
+            {
+                var acctsObj = new Dictionary<string, object>(StringComparer.Ordinal);
+                foreach (var kv in state.Accounts)
+                {
+                    acctsObj[kv.Key] = new Dictionary<string, object>
+                    {
+                        { "groups", kv.Value.Groups },
+                        { "friends", kv.Value.Friends }
+                    };
+                }
+                var uncObj = new Dictionary<string, object>
+                {
+                    { "groups", state.Unclaimed.Groups },
+                    { "friends", state.Unclaimed.Friends }
+                };
+                var payload = new Dictionary<string, object>
+                {
+                    { "version", 2 },
+                    { "last_self_uin", state.LastSelfUin ?? "" },
+                    { "accounts", acctsObj },
+                    { "unclaimed", uncObj }
+                };
+                WriteFileAtomic(QceStatePath, NewJson().Serialize(payload));
+            }
+            catch (Exception ex) { LogError("保存 QCE 导出进度失败", ex); }
+        }
+
+        private static QceExportStateData LoadQceExportStateAll()
+        {
+            lock (_qceStateLock)
+            {
+                var res = new QceExportStateData();
+                bool migratedFromV1 = false;
+                int rc = LoadDataFile(QceStatePath, "QCE 导出进度", delegate(string text)
+                {
+                    string clean = (text ?? "").TrimStart('\uFEFF');
+                    var root = NewJson().DeserializeObject(clean) as IDictionary<string, object>;
+                    if (root == null) return false;
+                    res.LastSelfUin = JStr(root, "last_self_uin");
+                    res.Accounts.Clear();
+                    res.Unclaimed.Groups.Clear();
+                    res.Unclaimed.Friends.Clear();
+                    int ver = GetStateInt(root, "version", 1);
+                    bool hasV2 = root.ContainsKey("accounts") || ver >= 2;
+                    if (hasV2)
+                    {
+                        var accts = JGet(root, "accounts") as IDictionary<string, object>;
+                        if (accts != null)
+                        {
+                            foreach (var akv in accts)
+                            {
+                                var ad = akv.Value as IDictionary<string, object>;
+                                if (string.IsNullOrEmpty(akv.Key) || ad == null) continue;
+                                var bucket = res.GetAccountBucket(akv.Key, true);
+                                ReadBucketDicts(ad, bucket, akv.Key, false);
+                            }
+                        }
+                        var unc = JGet(root, "unclaimed") as IDictionary<string, object>;
+                        if (unc != null)
+                            ReadBucketDicts(unc, res.Unclaimed, "", false);
+                    }
+                    else
+                    {
+                        migratedFromV1 = true;
+                        var groups = JGet(root, "groups") as IDictionary<string, object>;
+                        if (groups != null)
+                        {
+                            foreach (var kv in groups)
+                            {
+                                var d = kv.Value as Dictionary<string, object>;
+                                if (d == null) continue;
+                                NormalizeMigratedCheckpointDict(d, true);
+                                string owner = JStr(d, "self_uin");
+                                if (!string.IsNullOrEmpty(owner) && PureQqRe.IsMatch(owner))
+                                    res.GetGroupsMap(owner, true)[kv.Key] = d;
+                                else
+                                    res.Unclaimed.Groups[kv.Key] = d;
+                            }
+                        }
+                        var friends = JGet(root, "friends") as IDictionary<string, object>;
+                        if (friends != null)
+                        {
+                            foreach (var kv in friends)
+                            {
+                                var d = kv.Value as Dictionary<string, object>;
+                                if (d == null) continue;
+                                NormalizeMigratedCheckpointDict(d, true);
+                                string owner = "", peerKey = kv.Key;
+                                int colon = kv.Key.IndexOf(':');
+                                if (colon > 0)
+                                {
+                                    string left = kv.Key.Substring(0, colon);
+                                    if (PureQqRe.IsMatch(left))
+                                    {
+                                        owner = left;
+                                        peerKey = kv.Key.Substring(colon + 1);
+                                    }
+                                }
+                                if (string.IsNullOrEmpty(owner))
+                                {
+                                    string sOwner = JStr(d, "self_uin");
+                                    if (PureQqRe.IsMatch(sOwner)) owner = sOwner;
+                                }
+                                string uin = JStr(d, "uin");
+                                string canonPeer = PureQqRe.IsMatch(uin) ? uin : peerKey;
+                                if (PureQqRe.IsMatch(peerKey) && string.IsNullOrEmpty(uin)) d["uin"] = peerKey;
+                                else if (!PureQqRe.IsMatch(peerKey) && string.IsNullOrEmpty(JStr(d, "uid"))) d["uid"] = peerKey;
+                                var targetMap = !string.IsNullOrEmpty(owner) ? res.GetFriendsMap(owner, true) : res.Unclaimed.Friends;
+                                Dictionary<string, object> existing;
+                                if (targetMap.TryGetValue(canonPeer, out existing))
+                                    targetMap[canonPeer] = MergeFriendCheckpointDicts(existing, d, owner, canonPeer, "", "", "");
+                                else
+                                    targetMap[canonPeer] = d;
+                            }
+                        }
+                    }
+                    return true;
+                });
+                if (migratedFromV1 && (rc == LoadOk || rc == LoadRecovered))
+                    SaveQceExportStateLocked(res);
+                return res;
+            }
+        }
+
+        private static Dictionary<string, Dictionary<string, object>> LoadQceExportState()
+        {
+            var s = LoadQceExportStateAll();
+            return s.GetGroupsMap(s.LastSelfUin, false);
+        }
+
+        private static int _qceBatchDepth = 0;
+        private static Dictionary<string, string> _qceBatchQqMap = null;
+        private static int _qceBatchFiles = 0;
+
+        private static void BeginQceQqMapBatch()
+        {
+            lock (_qceSyncLock)
+            {
+                if (_qceBatchDepth == 0 && _qceBatchQqMap == null)
+                    _qceBatchQqMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                _qceBatchDepth++;
+            }
+        }
+
+        private static void EndQceQqMapBatch()
+        {
+            Dictionary<string, string> pending = null;
+            int batchFiles = 0;
+            lock (_qceSyncLock)
+            {
+                if (_qceBatchDepth > 0) _qceBatchDepth--;
+                if (_qceBatchDepth > 0) return;
+                pending = _qceBatchQqMap;
+                _qceBatchQqMap = null;
+                batchFiles = _qceBatchFiles;
+                _qceBatchFiles = 0;
+                if (pending != null && pending.Count > 0)
+                {
+                    int added, changed, totalMap;
+                    MergeAndSaveQqMap(pending, out added, out changed, out totalMap);
+                    if (_qqMapWriteFailed) _qqMapNeedsRebuild = true;
+                    else if (totalMap > 0 || pending.Count == 0) _qqMapNeedsRebuild = false;
+                    int updatedImgs = ApplyQqMapToLoadedRecords();
+                    if (updatedImgs > 0) lock (_stateLock) { _dataVersion++; }
+                    if (added > 0 || changed > 0)
+                        LogInfo(string.Format("QCE 批量汇总写入 qq_map.json（{0} 个分片：新增 {1} 条，改正 {2} 条，总计 {3} 条）", batchFiles, added, changed, totalMap));
+                }
+            }
+        }
+
+        private static bool SyncSingleQceFile(string filePath, bool deferQqMapWrite = false, bool requireValidMessages = false)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return false;
+            lock (_qceSyncLock)
+            {
+                try
+                {
+                    var fi = new FileInfo(filePath);
+                    if (!fi.Exists || fi.Length <= 0) return false;
+                    string ext = Path.GetExtension(fi.FullName);
+                    if (string.IsNullOrEmpty(ext) || !ExportExts.Contains(ext)) return false;
+                    var syncedState = LoadQceSyncedState();
+                    if (syncedState == null) return false;
+                    string sig = fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
+                    string oldSig;
+                    if (syncedState.TryGetValue(fi.FullName, out oldSig) && oldSig == sig) return true;
+
+                    var extracted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    ParseAnyQqExportFile(fi.FullName, extracted);
+                    RecordSyncFile(fi.FullName, 0, 0, null, true);
+                    bool pendingSaved = SourcePendingRowCount() == 0;
+                    if (pendingSaved) syncedState[fi.FullName] = sig;
+                    FlushDirectoriesIfDirty(true);
+
+                    bool writeMapNow = !deferQqMapWrite && _qceBatchDepth == 0;
+                    if (writeMapNow)
+                    {
+                        if (extracted.Count > 0)
+                        {
+                            int added, changed, totalMap;
+                            MergeAndSaveQqMap(extracted, out added, out changed, out totalMap);
+                            if (totalMap > 0 || extracted.Count == 0) _qqMapNeedsRebuild = false;
+                        }
+                    }
+                    else if (extracted.Count > 0)
+                    {
+                        if (_qceBatchQqMap == null) _qceBatchQqMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var kv in extracted) _qceBatchQqMap[kv.Key] = kv.Value;
+                        _qceBatchFiles++;
+                    }
+                    if (!writeMapNow || !_qqMapWriteFailed) SaveQceSyncedState(syncedState);
+
+                    int updatedImgs = (writeMapNow && extracted.Count > 0) ? ApplyQqMapToLoadedRecords() : 0;
+                    int srcUpdated = ApplySourceArchiveToLoaded();
+                    if (updatedImgs > 0 || srcUpdated > 0) lock (_stateLock) { _dataVersion++; }
+                    return pendingSaved;
+                }
+                catch (Exception ex) { LogError("即时同步 QCE 导出失败 " + Path.GetFileName(filePath), ex); return false; }
+            }
+        }
+
+        private static bool StageSingleQceFileForRecleanse(string filePath, RecleanseStaging staging, bool requireValidMessages = false)
+        {
+            if (string.IsNullOrEmpty(filePath) || staging == null || !File.Exists(filePath)) return false;
+            try
+            {
+                int beforeMsgs = staging.Messages;
+                string ext = (Path.GetExtension(filePath) ?? "").ToLowerInvariant();
+                if (ext == ".json") ParseQqJsonExport(filePath, null, staging);
+                else if (ext == ".jsonl") ParseQqJsonlExport(filePath, null, staging);
+                else return false;
+                if (requireValidMessages && staging.Messages <= beforeMsgs)
+                {
+                    LogWarn("重洗暂存解析 QCE 导出无有效消息：" + Path.GetFileName(filePath));
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LogError("重洗暂存解析 QCE 导出失败 " + Path.GetFileName(filePath), ex);
+                return false;
+            }
+        }
+
         private static void ParseAnyQqExportFile(string filePath, Dictionary<string, string> extracted)
         {
             string ext = (Path.GetExtension(filePath) ?? "").ToLowerInvariant();

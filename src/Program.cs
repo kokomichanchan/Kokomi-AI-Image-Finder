@@ -94,6 +94,12 @@ namespace TiefseeFilterApp
         }
 
         private static Dictionary<string, int> _stats = NewEmptyStats();
+        private static int _unmatchedAiCount = 0;
+
+        private static bool IsUnmatchedAiRecord(ImageRecord r)
+        {
+            return r != null && !string.Equals(r.source, "none", StringComparison.Ordinal) && r.group_id == -1 && string.IsNullOrEmpty(r.sender_qq);
+        }
         private static readonly HashSet<string> _createdViewRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private static FileSystemWatcher _imgWatcher;
@@ -457,7 +463,22 @@ namespace TiefseeFilterApp
             if (string.IsNullOrEmpty(_config.qce_export_dir))
                 _config.qce_export_dir = DefaultQceExportsDir;
             if (_config.qce_export_groups == null) _config.qce_export_groups = new List<string>();
+            if (_config.qce_export_friends == null) _config.qce_export_friends = new List<string>();
             if (_config.qce_new_group_days < 0) _config.qce_new_group_days = 30;
+            if (_config.qce_quick_login_uin == null) _config.qce_quick_login_uin = "";
+            if (_config.qce_accounts == null) _config.qce_accounts = new Dictionary<string, QceAccountConfig>();
+            foreach (var kv in _config.qce_accounts.ToList())
+            {
+                if (string.IsNullOrEmpty(kv.Key) || kv.Value == null)
+                {
+                    _config.qce_accounts.Remove(kv.Key);
+                    continue;
+                }
+                if (kv.Value.groups == null) kv.Value.groups = new List<string>();
+                if (kv.Value.friends == null) kv.Value.friends = new List<string>();
+                if (kv.Value.new_group_days < 0) kv.Value.new_group_days = 30;
+                if (kv.Value.quick_login_uin == null) kv.Value.quick_login_uin = "";
+            }
             // 旧配置只有 qce_launcher_path：按它（或正在运行的 QCE 进程）推测 QCE 目录，下次保存配置时写入
             if (string.IsNullOrEmpty(_config.qce_dir))
             {

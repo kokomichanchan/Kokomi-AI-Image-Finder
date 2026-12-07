@@ -35,6 +35,16 @@ namespace TiefseeFilterApp
         public string qq = "";
     }
 
+    public class QceAccountConfig
+    {
+        public List<string> groups = new List<string>();
+        public bool groups_set = false;
+        public bool include_friends = false;
+        public List<string> friends = new List<string>();
+        public int new_group_days = 30;
+        public string quick_login_uin = "";
+    }
+
     public class AppConfig
     {
         public string tiefsee_exe = "";
@@ -57,7 +67,11 @@ namespace TiefseeFilterApp
         public string qce_dir = "";                                   // QCE 所在目录（自动识别 Framework / Shell 版）
         public List<string> qce_export_groups = new List<string>();   // 「一键更新」要导出的群号
         public bool qce_groups_set = false;                           // 用户在设置里保存过群列表；false 时默认用来源档案里已知的群
+        public bool qce_include_friends = false;                      // 是否在导出列表与一键更新中包含好友私聊（默认关闭）
+        public List<string> qce_export_friends = new List<string>();  // 「一键更新」要导出的好友 QQ 号 / peerUid
         public int qce_new_group_days = 30;                           // 从未导出过的群首次导出最近多少天（0 = 全部历史）
+        public string qce_quick_login_uin = "";                       // 可选：快速登录 QQ 号
+        public Dictionary<string, QceAccountConfig> qce_accounts = new Dictionary<string, QceAccountConfig>(); // 按 self_uin 隔离的多账号 QCE 配置
         public bool qce_auto_close = false;                           // 一键更新完成后自动关闭 QCE（Framework 版会恢复普通 QQ）
         // 实验功能（v3.1，审查 A1）：让检索器自动开关 QCE / 一键更新（会结束并重启 QQ）。null = 旧配置：载入时按「之前设置过 QCE 目录」决定，之后固定
         public bool? qce_auto_control = null;

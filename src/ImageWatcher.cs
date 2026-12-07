@@ -234,7 +234,13 @@ namespace TiefseeFilterApp
                         }
                         else
                         {
-                            if (string.IsNullOrEmpty(old.sender_qq) && !string.IsNullOrEmpty(nr.sender_qq)) { old.sender_qq = nr.sender_qq; AdjustQqCountLocked(nr.sender_qq, 1); }
+                            if (string.IsNullOrEmpty(old.sender_qq) && !string.IsNullOrEmpty(nr.sender_qq))
+                            {
+                                bool wasUnmatched = IsUnmatchedAiRecord(old);
+                                old.sender_qq = nr.sender_qq;
+                                AdjustQqCountLocked(nr.sender_qq, 1);
+                                if (wasUnmatched && !IsUnmatchedAiRecord(old)) _unmatchedAiCount = Math.Max(0, _unmatchedAiCount - 1);
+                            }
                             if (!wasKnown) _dedupedCount++;
                         }
                         continue;
@@ -311,6 +317,7 @@ namespace TiefseeFilterApp
             stats.TryGetValue("all", out c); stats["all"] = Math.Max(0, c + delta);
             stats.TryGetValue(r.source ?? "none", out c); stats[r.source ?? "none"] = Math.Max(0, c + delta);
             _stats = stats; // 换新对象：/api/scan_status 序列化时拿到的是不会再被修改的字典
+            if (IsUnmatchedAiRecord(r)) _unmatchedAiCount = Math.Max(0, _unmatchedAiCount + delta);
             if (!string.IsNullOrEmpty(r.sender_qq)) AdjustQqCountLocked(r.sender_qq, delta);
         }
 

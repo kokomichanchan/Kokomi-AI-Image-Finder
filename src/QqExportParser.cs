@@ -22,11 +22,12 @@ namespace TiefseeFilterApp
 {
     internal static partial class Program
     {
-        private static void ParseQqJsonExport(string filePath, Dictionary<string, string> extracted)
+        private static void ParseQqJsonExport(string filePath, Dictionary<string, string> extracted, RecleanseStaging staging = null)
         {
             // QCE 导出是「每条消息一行」：逐行按 JSON 解析（不整体反序列化大文件），
             // 同时写入旧映射（qq_map）和图片来源档案。引用里的图片按 senderUin 归属原发送者。
-            if (ParseQqJsonByLines(filePath, extracted)) return;
+            if (ParseQqJsonByLines(filePath, extracted, staging)) return;
+            if (staging != null) return;
             var fi = new FileInfo(filePath);
             if (fi.Length <= 25 * 1024 * 1024)
             {
@@ -36,11 +37,11 @@ namespace TiefseeFilterApp
         }
 
         /// <summary>逐行解析「一行一个 JSON 对象」的导出文件（行尾逗号会被忽略）。返回是否至少解析出一行。</summary>
-        private static bool ParseQqJsonByLines(string filePath, Dictionary<string, string> extracted)
+        private static bool ParseQqJsonByLines(string filePath, Dictionary<string, string> extracted, RecleanseStaging staging = null)
         {
             var jss = NewJson();
             int parsed = 0, failed = 0;
-            var src = BeginSourceImport(filePath);
+            var src = BeginSourceImport(filePath, staging != null);
             using (var sr = OpenReaderAutoEncoding(filePath))
             {
                 string line;
@@ -60,7 +61,7 @@ namespace TiefseeFilterApp
                     try
                     {
                         object obj = jss.DeserializeObject(t);
-                        WalkQqJson(obj, "", extracted);
+                        if (extracted != null) WalkQqJson(obj, "", extracted);
                         SourceImportMessage(src, obj as IDictionary<string, object>, 0, null, 0);
                     }
                     catch { failed++; parsed--; }
@@ -68,14 +69,27 @@ namespace TiefseeFilterApp
             }
             if (parsed > 0)
             {
-                LogInfo("QQ 导出逐行解析 " + Path.GetFileName(filePath) + "：" + parsed + " 条消息" + (failed > 0 ? "，失败 " + failed : ""));
-                CommitSourceImport(src, filePath);
+                if (staging != null)
+                {
+                    if (src.Messages <= 0) src.Messages = parsed;
+                    staging.Append(src);
+                }
+                else
+                {
+                    LogInfo("QQ 导出逐行解析 " + Path.GetFileName(filePath) + "：" + parsed + " 条消息" + (failed > 0 ? "，失败 " + failed : ""));
+                    CommitSourceImport(src, filePath);
+                }
             }
             return parsed > 0;
         }
 
-        private static void ParseQqJsonlExport(string filePath, Dictionary<string, string> extracted)
+        private static void ParseQqJsonlExport(string filePath, Dictionary<string, string> extracted, RecleanseStaging staging = null)
         {
+            if (staging != null)
+            {
+                ParseQqJsonByLines(filePath, extracted, staging);
+                return;
+            }
             var jss = NewJson();
             using (var sr = OpenReaderAutoEncoding(filePath))
             {
