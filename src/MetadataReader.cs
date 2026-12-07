@@ -32,7 +32,7 @@ namespace TiefseeFilterApp
             Dictionary<string, string> exifChunks = null;
             try
             {
-                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096))
+                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536, FileOptions.SequentialScan))
                 {
                     fileSize = fs.Length;
                     byte[] head = new byte[12];
@@ -115,40 +115,132 @@ namespace TiefseeFilterApp
             return fastAlphaOnly ? (colorType == 6) : (colorType == 6 || colorType == 2);
         }
 
-        private static Dictionary<string, string> ReadPngTextChunksFromStream(FileStream fs, out int w, out int h, out byte colorType)
+        private const int PngSeqReadBufBytes = 256 * 1024;
+        private const long PngSeqSkipLimitBytes = 2L * 1024 * 1024;
+        [ThreadStatic] private static byte[] _pngScanBuf;
+
+        private sealed class PngSeqReader
+        {
+            private readonly Stream _fs;
+            private readonly byte[] _buf;
+            private readonly long _fileLen;
+            private long _pos;
+            private int _bufPos;
+            private int _bufLen;
+
+            public PngSeqReader(Stream fs, byte[] buf, long fileLen)
+            {
+                _fs = fs;
+                _buf = buf;
+                _fileLen = fileLen;
+                _pos = fs.Position;
+                _bufPos = 0;
+                _bufLen = 0;
+            }
+
+            public long Remaining { get { return _fileLen - _pos; } }
+
+            public int ReadExact(byte[] dst, int offset, int count)
+            {
+                int t = 0;
+                while (t < count)
+                {
+                    int avail = _bufLen - _bufPos;
+                    if (avail > 0)
+                    {
+                        int take = Math.Min(avail, count - t);
+                        Buffer.BlockCopy(_buf, _bufPos, dst, offset + t, take);
+                        _bufPos += take;
+                        _pos += take;
+                        t += take;
+                        continue;
+                    }
+                    int n = _fs.Read(_buf, 0, _buf.Length);
+                    if (n <= 0) break;
+                    _bufPos = 0;
+                    _bufLen = n;
+                }
+                return t;
+            }
+
+            public bool Skip(long skip)
+            {
+                if (skip < 0 || skip > _fileLen - _pos) return false;
+                if (skip == 0) return true;
+                int avail = _bufLen - _bufPos;
+                if (skip <= avail)
+                {
+                    _bufPos += (int)skip;
+                    _pos += skip;
+                    return true;
+                }
+                if (skip <= PngSeqSkipLimitBytes)
+                {
+                    _pos += avail;
+                    long rem = skip - avail;
+                    _bufPos = 0;
+                    _bufLen = 0;
+                    while (rem > 0)
+                    {
+                        int n = _fs.Read(_buf, 0, _buf.Length);
+                        if (n <= 0) return false;
+                        if (rem <= n)
+                        {
+                            _bufPos = (int)rem;
+                            _bufLen = n;
+                            _pos += rem;
+                            return true;
+                        }
+                        rem -= n;
+                        _pos += n;
+                    }
+                    return true;
+                }
+                long target = _pos + skip;
+                _bufPos = 0;
+                _bufLen = 0;
+                if (_fs.Seek(target, SeekOrigin.Begin) != target) return false;
+                _pos = target;
+                return true;
+            }
+        }
+
+        private static Dictionary<string, string> ReadPngTextChunksFromStream(Stream fs, out int w, out int h, out byte colorType)
         {
             w = 0; h = 0; colorType = 0;
             var chunks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
+                byte[] buf = _pngScanBuf;
+                if (buf == null) _pngScanBuf = buf = new byte[PngSeqReadBufBytes];
+                var reader = new PngSeqReader(fs, buf, fs.Length);
                 byte[] hdr = new byte[8];
-                while (ReadExact(fs, hdr, 0, 8) == 8)
+                while (reader.ReadExact(hdr, 0, 8) == 8)
                 {
                     uint len = ((uint)hdr[0] << 24) | ((uint)hdr[1] << 16) | ((uint)hdr[2] << 8) | hdr[3];
                     string ctype = Encoding.ASCII.GetString(hdr, 4, 4);
-                    if (ctype == "IEND" || len > fs.Length - fs.Position) break;
+                    if (ctype == "IEND" || len > reader.Remaining) break;
                     if (ctype == "IHDR" && len == 13)
                     {
                         byte[] ihdr = new byte[13];
-                        if (ReadExact(fs, ihdr, 0, 13) == 13)
+                        if (reader.ReadExact(ihdr, 0, 13) == 13)
                         {
                             w = (ihdr[0] << 24) | (ihdr[1] << 16) | (ihdr[2] << 8) | ihdr[3];
                             h = (ihdr[4] << 24) | (ihdr[5] << 16) | (ihdr[6] << 8) | ihdr[7];
                             colorType = ihdr[9];
                         }
-                        if (fs.Position + 4 <= fs.Length) fs.Seek(4, SeekOrigin.Current);
+                        if (reader.Remaining >= 4 && !reader.Skip(4)) break;
                     }
                     else if ((ctype == "tEXt" || ctype == "iTXt" || ctype == "zTXt") && len < 8 * 1024 * 1024)
                     {
                         byte[] data = new byte[len];
-                        if (ReadExact(fs, data, 0, (int)len) == (int)len) ParsePngChunk(ctype, data, chunks);
-                        if (fs.Position + 4 <= fs.Length) fs.Seek(4, SeekOrigin.Current);
+                        if (reader.ReadExact(data, 0, (int)len) == (int)len) ParsePngChunk(ctype, data, chunks);
+                        if (reader.Remaining >= 4 && !reader.Skip(4)) break;
                     }
                     else
                     {
                         long skip = (long)len + 4;
-                        if (fs.Position + skip > fs.Length) break;
-                        fs.Seek(skip, SeekOrigin.Current);
+                        if (!reader.Skip(skip)) break;
                     }
                 }
             }
