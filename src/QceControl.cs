@@ -285,16 +285,168 @@ namespace TiefseeFilterApp
                     { "started_at", j.StartedAt }, { "finished_at", j.FinishedAt }, { "results", new List<object>(j.Results) }
                 };
             }
+            long jsonlBytes, resBytes;
+            bool jsonlWarn, resWarn;
+            int resFiles;
+            InspectQceStorage(out jsonlBytes, out jsonlWarn, out resFiles, out resBytes, out resWarn);
             return new Dictionary<string, object>
             {
                 { "configured", info.Exists && info.Edition != "unknown" }, { "dir", info.Dir }, { "edition", info.Edition },
                 { "qce_version", info.QceVersion }, { "napcat_version", info.NapcatVersion }, { "accounts", info.Accounts },
                 { "qq_path_known", info.QqPath.Length > 0 && File.Exists(info.QqPath) }, { "token_found", TryReadQceToken().Length > 0 },
                 { "port_up", portUp }, { "api_ok", apiOk }, { "api_error", apiError }, { "uin", uin }, { "nick", nick },
+                { "resources_jsonl_bytes", jsonlBytes },
+                { "resources_jsonl_warn", jsonlWarn },
+                { "resources_dir_files", resFiles },
+                { "resources_dir_bytes", resBytes },
+                { "resources_dir_warn", resWarn },
                 { "injected_qq", procs.Injected.Count }, { "plain_qq", procs.Plain.Count },
                 { "running", apiOk || procs.Injected.Count > 0 }, { "export_dir", _config.qce_export_dir ?? "" },
                 { "auto_close", _config.qce_auto_close }, { "new_group_days", _config.qce_new_group_days }, { "job", job }, { "auto_control", QceAutoControlOn }
             };
+        }
+
+        private const long ResourcesJsonlWarnBytes = 50L * 1024 * 1024;
+        private static readonly object _resourcesTrimLock = new object();
+        private static bool _resourcesTrimInProgress = false;
+
+        private static string ResolveSafeQceBaseDir()
+        {
+            if (string.IsNullOrEmpty(DefaultQceBaseDir) || !Directory.Exists(DefaultQceBaseDir)) return "";
+            if ((File.GetAttributes(DefaultQceBaseDir) & FileAttributes.ReparsePoint) != 0) return "";
+            return DefaultQceBaseDir;
+        }
+
+        private static void InspectQceStorage(out long jsonlBytes, out bool jsonlWarn, out int resFiles, out long resBytes, out bool resWarn)
+        {
+            jsonlBytes = 0; jsonlWarn = false; resFiles = 0; resBytes = 0; resWarn = false;
+            try
+            {
+                string baseDir = ResolveSafeQceBaseDir();
+                if (string.IsNullOrEmpty(baseDir)) return;
+                string jsonlPath = Path.Combine(baseDir, "resources.jsonl");
+                if (File.Exists(jsonlPath) && (File.GetAttributes(jsonlPath) & FileAttributes.ReparsePoint) == 0)
+                {
+                    jsonlBytes = new FileInfo(jsonlPath).Length;
+                    jsonlWarn = jsonlBytes > ResourcesJsonlWarnBytes;
+                }
+                string resDir = Path.Combine(baseDir, "resources");
+                if (Directory.Exists(resDir) && (File.GetAttributes(resDir) & FileAttributes.ReparsePoint) == 0)
+                {
+                    var stack = new Stack<string>();
+                    stack.Push(resDir);
+                    while (stack.Count > 0)
+                    {
+                        string cur = stack.Pop();
+                        foreach (string fp in Directory.GetFiles(cur))
+                        {
+                            var fi = new FileInfo(fp);
+                            if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                            resFiles++;
+                            resBytes += fi.Length;
+                        }
+                        foreach (string sub in Directory.GetDirectories(cur))
+                        {
+                            if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) continue;
+                            stack.Push(sub);
+                        }
+                    }
+                    resWarn = resFiles > 0 || resBytes > 0;
+                }
+            }
+            catch { }
+        }
+
+        private static Dictionary<string, object> TrimQceResourcesLog(Dictionary<string, object> body)
+        {
+            lock (_qceJobLock)
+            {
+                if (_qceJob.Running)
+                    return new Dictionary<string, object> { { "error", "正在导出聊天记录，请等任务结束后再清理日志。" } };
+                if (_resourcesTrimInProgress)
+                    return new Dictionary<string, object> { { "error", "正在清理 resources.jsonl，请稍候。" } };
+                _resourcesTrimInProgress = true;
+            }
+            try
+            {
+                lock (_resourcesTrimLock)
+                {
+                    long resBytes; bool resWarn; int resFiles;
+                    long dummyJsonlBytes; bool dummyJsonlWarn;
+                    InspectQceStorage(out dummyJsonlBytes, out dummyJsonlWarn, out resFiles, out resBytes, out resWarn);
+
+                    if (Directory.Exists(DefaultQceBaseDir) && (File.GetAttributes(DefaultQceBaseDir) & FileAttributes.ReparsePoint) != 0)
+                        return new Dictionary<string, object> { { "error", "QCE 数据目录为符号链接，已拒绝清理。" } };
+                    string baseDir = ResolveSafeQceBaseDir();
+                    if (string.IsNullOrEmpty(baseDir))
+                        return new Dictionary<string, object> { { "ok", true }, { "trimmed", false }, { "before_bytes", 0L }, { "after_bytes", 0L }, { "resources_dir_files", resFiles }, { "resources_dir_bytes", resBytes }, { "msg", "未找到 QCE 数据目录，无需清理。" } };
+                    string jsonlPath = Path.Combine(baseDir, "resources.jsonl");
+                    if (!File.Exists(jsonlPath))
+                        return new Dictionary<string, object> { { "ok", true }, { "trimmed", false }, { "before_bytes", 0L }, { "after_bytes", 0L }, { "resources_dir_files", resFiles }, { "resources_dir_bytes", resBytes }, { "msg", "resources.jsonl 不存在，无需清理。" } };
+                    if ((File.GetAttributes(jsonlPath) & FileAttributes.ReparsePoint) != 0)
+                        return new Dictionary<string, object> { { "error", "resources.jsonl 为符号链接，已拒绝清理。" } };
+
+                    long beforeBytes = new FileInfo(jsonlPath).Length;
+                    bool clearAll = GetBodyBool(body, "clear", false);
+                    int keepMb = clearAll ? 0 : Math.Max(0, Math.Min(20, GetBodyInt(body, "keep_mb", 5)));
+                    long keepBytes = (long)keepMb * 1024L * 1024L;
+                    if (!clearAll && beforeBytes <= keepBytes)
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "ok", true }, { "trimmed", false }, { "before_bytes", beforeBytes }, { "after_bytes", beforeBytes },
+                            { "resources_dir_files", resFiles }, { "resources_dir_bytes", resBytes },
+                            { "msg", "resources.jsonl 体积正常，无需清理。" }
+                        };
+                    }
+
+                    string tmp = jsonlPath + ".trim.tmp";
+                    try
+                    {
+                        using (var outFs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                        {
+                            if (keepBytes > 0)
+                            {
+                                using (var inFs = new FileStream(jsonlPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                                {
+                                    long startPos = Math.Max(0, beforeBytes - keepBytes);
+                                    inFs.Seek(startPos, SeekOrigin.Begin);
+                                    if (startPos > 0)
+                                    {
+                                        int b;
+                                        while ((b = inFs.ReadByte()) >= 0 && b != '\n') { }
+                                    }
+                                    byte[] buf = new byte[65536];
+                                    int read;
+                                    while ((read = inFs.Read(buf, 0, buf.Length)) > 0)
+                                        outFs.Write(buf, 0, read);
+                                }
+                            }
+                            outFs.Flush(true);
+                        }
+                        if ((File.GetAttributes(jsonlPath) & FileAttributes.ReparsePoint) != 0)
+                            throw new IOException("resources.jsonl 在写入前变成了符号链接");
+                        ReplaceFileAtomic(tmp, jsonlPath, false);
+                    }
+                    catch (Exception ex)
+                    {
+                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                        return new Dictionary<string, object> { { "error", "清理 resources.jsonl 失败：" + ex.Message } };
+                    }
+                    long afterBytes = File.Exists(jsonlPath) ? new FileInfo(jsonlPath).Length : 0;
+                    LogInfo(string.Format(CultureInfo.InvariantCulture, "清理 QCE resources.jsonl：{0} -> {1} 字节", beforeBytes, afterBytes));
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", true }, { "trimmed", true }, { "before_bytes", beforeBytes }, { "after_bytes", afterBytes },
+                        { "resources_dir_files", resFiles }, { "resources_dir_bytes", resBytes },
+                        { "msg", string.Format(CultureInfo.InvariantCulture, "已将 resources.jsonl 从 {0:F1} MB 裁剪至 {1:F1} MB。", beforeBytes / (1024.0 * 1024.0), afterBytes / (1024.0 * 1024.0)) }
+                    };
+                }
+            }
+            finally
+            {
+                lock (_qceJobLock) { _resourcesTrimInProgress = false; }
+            }
         }
 
         // ---------- 开关 ----------
@@ -544,44 +696,55 @@ namespace TiefseeFilterApp
                     if (lastEnd > 0) start = lastEnd - 600;
                     else if (arch > 0) start = arch - 600;
                     else if (_config.qce_new_group_days > 0) start = now - _config.qce_new_group_days * 86400L;
-                    result["range_from"] = start > 0 ? new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(start).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "全部历史";
+                    result["range_from"] = FormatQceRangeFrom(start);
 
-                    var filter = new Dictionary<string, object> { { "endTime", now }, { "includeRecalled", false } };
-                    if (start > 0) filter["startTime"] = start;
-                    var options = new Dictionary<string, object>
-                    {
-                        { "batchSize", 5000 }, { "includeResourceLinks", true }, { "includeSystemMessages", false }, { "filterPureImageMessages", false },
-                        { "prettyFormat", true }, { "exportAsZip", false }, { "embedAvatarsAsBase64", false }, { "embedResourcesAsDataUri", false },
-                        { "preferGroupMemberName", true }, { "debugExport", false }
-                    };
-                    if (outDir.Length > 0) options["outputDir"] = outDir;
-                    var body = new Dictionary<string, object>
-                    {
-                        { "peer", new Dictionary<string, object> { { "chatType", 2 }, { "peerUid", code }, { "peerUin", code }, { "guildId", "" } } },
-                        { "sessionName", name }, { "format", "JSON" }, { "filter", filter }, { "options", options }
-                    };
                     try
                     {
-                        var cr = QceApiCall("POST", "/api/messages/export", body, 30000);
-                        if (!QceOk(cr)) throw new Exception("创建导出任务失败：" + QceErr(cr));
-                        string taskId = JStr(JGet(cr, "data") as IDictionary<string, object>, "taskId");
-                        if (taskId.Length == 0) throw new Exception("QCE 没有返回任务编号");
-                        lock (_qceJobLock) { job.CurrentTaskId = taskId; }
-                        string status = "", fileName = ""; int msgCount = 0; var waitStart = DateTime.UtcNow;
-                        while (true)
+                        int msgCount; string fileName, taskErr;
+                        string status = RunSingleQceExport(job, code, name, outDir, start, now, out msgCount, out fileName, out taskErr);
+
+                        if ((status == "failed" || status == "error") && !job.Cancel && IsQceRetryLimitError(taskErr))
                         {
-                            Thread.Sleep(1500);
-                            if (job.Cancel) { try { QceApiCall("POST", "/api/tasks/" + Uri.EscapeDataString(taskId) + "/cancel", new Dictionary<string, object>(), 10000); } catch { } status = "cancelled"; break; }
-                            var tr = QceApiCall("GET", "/api/tasks/" + Uri.EscapeDataString(taskId), null, 15000);
-                            var td = (JGet(tr, "data") as IDictionary<string, object>) ?? tr;
-                            status = JStr(td, "status");
-                            int.TryParse(ToInvariantString(JGet(td, "messageCount")), out msgCount);
-                            fileName = FirstNonEmpty(JStr(td, "fileName"), Path.GetFileName(JStr(td, "filePath")));
-                            string prog = ToInvariantString(JGet(td, "progress")), tmsg = FirstNonEmpty(JStr(td, "message"), JStr(td, "progressMessage"));
-                            SetJob(job, null, "正在导出「" + name + "」（" + (job.Done + job.Failed + 1) + "/" + job.Total + "）" + (prog.Length > 0 ? " " + prog + "%" : "") + (tmsg.Length > 0 ? " · " + tmsg : ""));
-                            if (status == "completed" || status == "success" || status == "failed" || status == "cancelled" || status == "error") break;
-                            if ((DateTime.UtcNow - waitStart).TotalMinutes > 60) { status = "timeout"; break; }
+                            Thread.Sleep(_devMode ? 50 : 5000);
+                            if (!job.Cancel)
+                                status = RunSingleQceExport(job, code, name, outDir, start, now, out msgCount, out fileName, out taskErr);
                         }
+
+                        if ((status == "failed" || status == "error") && !job.Cancel && (IsQceNoMoreMsgError(taskErr) || IsQceRetryLimitError(taskErr)))
+                        {
+                            bool exhausted = true;
+                            foreach (long days in new long[] { 180, 90, 30, 7, 1 })
+                            {
+                                if (job.Cancel) { exhausted = false; break; }
+                                long candStart = now - days * 86400L;
+                                if (start > 0 && candStart <= start) continue;
+                                if (IsQceRetryLimitError(taskErr))
+                                {
+                                    Thread.Sleep(_devMode ? 50 : 3000);
+                                    if (job.Cancel) { exhausted = false; break; }
+                                }
+                                start = candStart;
+                                result["range_from"] = FormatQceRangeFrom(candStart);
+                                status = RunSingleQceExport(job, code, name, outDir, candStart, now, out msgCount, out fileName, out taskErr);
+                                if ((status == "failed" || status == "error") && !job.Cancel && IsQceRetryLimitError(taskErr))
+                                {
+                                    Thread.Sleep(_devMode ? 50 : 5000);
+                                    if (!job.Cancel)
+                                        status = RunSingleQceExport(job, code, name, outDir, candStart, now, out msgCount, out fileName, out taskErr);
+                                }
+                                if (status == "completed" || status == "success" || (!IsQceNoMoreMsgError(taskErr) && !IsQceRetryLimitError(taskErr)))
+                                {
+                                    exhausted = false;
+                                    break;
+                                }
+                            }
+                            if (exhausted && !job.Cancel && IsQceNoMoreMsgError(taskErr))
+                            {
+                                status = "skipped";
+                                taskErr = "该群近期无消息或建群时间较短（QCE 返回 no any more msg）";
+                            }
+                        }
+
                         result["status"] = status; result["messages"] = msgCount; result["file"] = fileName;
                         if (status == "completed" || status == "success")
                         {
@@ -589,9 +752,14 @@ namespace TiefseeFilterApp
                             SaveQceExportState(state);
                             lock (_qceJobLock) { job.Done++; job.Messages += msgCount; job.Results.Add(result); }
                         }
+                        else if (status == "skipped")
+                        {
+                            result["error"] = taskErr;
+                            lock (_qceJobLock) { job.Results.Add(result); }
+                        }
                         else
                         {
-                            result["error"] = status == "timeout" ? "等待超过 60 分钟" : "QCE 任务状态：" + status;
+                            result["error"] = status == "timeout" ? "等待超过 60 分钟" : (taskErr.Length > 0 ? taskErr : "QCE 任务状态：" + status);
                             lock (_qceJobLock) { job.Failed++; job.Results.Add(result); }
                         }
                     }
@@ -601,6 +769,7 @@ namespace TiefseeFilterApp
                         LogWarn("QCE 导出「" + name + "」失败：" + ex.Message);
                         lock (_qceJobLock) { job.Failed++; job.Results.Add(result); }
                     }
+                    if (!job.Cancel && !_devMode) Thread.Sleep(300);
                 }
 
                 SetJob(job, "syncing", "正在把新导出的记录同步进来源档案…");
@@ -628,6 +797,102 @@ namespace TiefseeFilterApp
             {
                 lock (_qceJobLock) { job.Running = false; job.FinishedAt = UnixNow(); job.Current = ""; }
             }
+        }
+
+        private static string FormatQceRangeFrom(long start)
+        {
+            return start > 0
+                ? new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(start).ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                : "全部历史";
+        }
+
+        private static bool IsQceNoMoreMsgError(string err)
+        {
+            return !string.IsNullOrEmpty(err) &&
+                (err.IndexOf("2004000", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 err.IndexOf("no any more msg", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        private static bool IsQceRetryLimitError(string err)
+        {
+            return !string.IsNullOrEmpty(err) &&
+                (err.IndexOf("2004007", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 err.IndexOf("reach max retry time limit", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        private static string RunSingleQceExport(QceJob job, string code, string name, string outDir, long start, long endTime,
+            out int msgCount, out string fileName, out string taskErr)
+        {
+            msgCount = 0; fileName = ""; taskErr = "";
+            var filter = new Dictionary<string, object> { { "endTime", endTime }, { "includeRecalled", false } };
+            if (start > 0) filter["startTime"] = start;
+            var options = new Dictionary<string, object>
+            {
+                { "batchSize", 5000 }, { "includeResourceLinks", true },
+                { "skipDownloadResourceTypes", new string[] { "image", "video", "audio", "file" } },
+                { "includeSystemMessages", false }, { "filterPureImageMessages", false },
+                { "prettyFormat", false }, { "exportAsZip", false },
+                { "embedAvatarsAsBase64", false }, { "embedResourcesAsDataUri", false },
+                { "preferGroupMemberName", true }, { "debugExport", false }
+            };
+            if (outDir.Length > 0) options["outputDir"] = outDir;
+            var body = new Dictionary<string, object>
+            {
+                { "peer", new Dictionary<string, object> { { "chatType", 2 }, { "peerUid", code }, { "peerUin", code }, { "guildId", "" } } },
+                { "sessionName", name }, { "format", "JSON" }, { "filter", filter }, { "options", options }
+            };
+
+            var cr = QceApiCall("POST", "/api/messages/export", body, 30000);
+            if (!QceOk(cr)) throw new Exception("创建导出任务失败：" + QceErr(cr));
+            string taskId = JStr(JGet(cr, "data") as IDictionary<string, object>, "taskId");
+            if (taskId.Length == 0) throw new Exception("QCE 没有返回任务编号");
+            lock (_qceJobLock) { job.CurrentTaskId = taskId; }
+
+            string status = ""; var waitStart = DateTime.UtcNow; int pollErrors = 0;
+            while (true)
+            {
+                Thread.Sleep(1500);
+                if (job.Cancel)
+                {
+                    try { QceApiCall("POST", "/api/tasks/" + Uri.EscapeDataString(taskId) + "/cancel", new Dictionary<string, object>(), 10000); } catch { }
+                    return "cancelled";
+                }
+                Dictionary<string, object> tr;
+                try
+                {
+                    tr = QceApiCall("GET", "/api/tasks/" + Uri.EscapeDataString(taskId), null, 15000);
+                    pollErrors = 0;
+                }
+                catch (Exception ex)
+                {
+                    if (!(ex is IOException || ex is WebException)) throw;
+                    pollErrors++;
+                    if (pollErrors <= 4 && !job.Cancel)
+                    {
+                        Thread.Sleep(_devMode ? 200 : 2000);
+                        continue;
+                    }
+                    try { QceApiCall("POST", "/api/tasks/" + Uri.EscapeDataString(taskId) + "/cancel", new Dictionary<string, object>(), 10000); } catch { }
+                    throw;
+                }
+
+                var td = (JGet(tr, "data") as IDictionary<string, object>) ?? tr;
+                status = JStr(td, "status");
+                int.TryParse(ToInvariantString(JGet(td, "messageCount")), out msgCount);
+                fileName = FirstNonEmpty(JStr(td, "fileName"), Path.GetFileName(JStr(td, "filePath")));
+                taskErr = FirstNonEmpty(JStr(td, "error"), JStr(td, "errorMessage"),
+                    JStr(JGet(td, "error") as IDictionary<string, object>, "message"));
+                string prog = ToInvariantString(JGet(td, "progress")), tmsg = FirstNonEmpty(JStr(td, "message"), JStr(td, "progressMessage"));
+                SetJob(job, null, "正在导出「" + name + "」（" + (job.Done + job.Failed + 1) + "/" + job.Total + "）" + (prog.Length > 0 ? " " + prog + "%" : "") + (tmsg.Length > 0 ? " · " + tmsg : ""));
+                if (status == "completed" || status == "success" || status == "failed" || status == "cancelled" || status == "error") break;
+                if ((DateTime.UtcNow - waitStart).TotalMinutes > 60)
+                {
+                    try { QceApiCall("POST", "/api/tasks/" + Uri.EscapeDataString(taskId) + "/cancel", new Dictionary<string, object>(), 10000); } catch { }
+                    taskErr = "等待超过 60 分钟";
+                    return "timeout";
+                }
+            }
+            return status;
         }
 
         private static Dictionary<string, object> CancelQceUpdate()

@@ -390,6 +390,7 @@ namespace TiefseeFilterApp
                     return;
                 }
                 if (path == "/api/qce/cancel") { SendJson(ns, CancelQceUpdate()); return; }
+                if (path == "/api/qce/trim_resources_log") { SendJson(ns, TrimQceResourcesLog(body)); return; }
                 if (path == "/api/sync_qce_now") { SendJson(ns, SyncQceExportDir(true)); return; }
                 if (path == "/api/save_favs")
                 {

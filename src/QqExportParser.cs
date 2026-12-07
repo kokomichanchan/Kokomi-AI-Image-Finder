@@ -24,15 +24,38 @@ namespace TiefseeFilterApp
     {
         private static void ParseQqJsonExport(string filePath, Dictionary<string, string> extracted)
         {
-            // QCE 导出是「每条消息一行」：逐行按 JSON 解析（不整体反序列化大文件），
-            // 同时写入旧映射（qq_map）和图片来源档案。引用里的图片按 senderUin 归属原发送者。
-            if (ParseQqJsonByLines(filePath, extracted)) return;
-            var fi = new FileInfo(filePath);
-            if (fi.Length <= 25 * 1024 * 1024)
+            // Compact QCE exports (prettyFormat: false) keep the document on a single line; parse bounded JSON documents first.
+            var info = new FileInfo(filePath);
+            if (info.Length <= 25 * 1024 * 1024)
             {
-                try { WalkQqJson(NewJson().DeserializeObject(ReadFileAutoEncoding(filePath)), "", extracted); return; } catch { }
+                object document = null;
+                try { document = NewJson().DeserializeObject(ReadFileAutoEncoding(filePath)); }
+                catch { }
+                if (document != null)
+                {
+                    var source = BeginSourceImport(filePath);
+                    WalkQqJson(document, "", extracted);
+                    ImportQceJson(source, document);
+                    CommitSourceImport(source, filePath);
+                    return;
+                }
             }
-            ParseQqTextOrHtmlExport(filePath, extracted);
+            if (!ParseQqJsonByLines(filePath, extracted)) ParseQqTextOrHtmlExport(filePath, extracted);
+        }
+
+        private static void ImportQceJson(SourceImport source, object document)
+        {
+            var wrapper = document as IDictionary<string, object>;
+            SourceImportChatInfo(source, JGet(wrapper, "chatInfo") as IDictionary<string, object>);
+            var messages = (document as IList) ?? (JGet(wrapper, "messages") as IList);
+            if (messages != null)
+            {
+                foreach (object message in messages) SourceImportMessage(source, message as IDictionary<string, object>, 0, null, 0);
+            }
+            else if (wrapper != null && (wrapper.ContainsKey("sender") || wrapper.ContainsKey("content") || wrapper.ContainsKey("elements") || wrapper.ContainsKey("resources")))
+            {
+                SourceImportMessage(source, wrapper, 0, null, 0);
+            }
         }
 
         /// <summary>逐行解析「一行一个 JSON 对象」的导出文件（行尾逗号会被忽略）。返回是否至少解析出一行。</summary>
@@ -61,7 +84,7 @@ namespace TiefseeFilterApp
                     {
                         object obj = jss.DeserializeObject(t);
                         WalkQqJson(obj, "", extracted);
-                        SourceImportMessage(src, obj as IDictionary<string, object>, 0, null, 0);
+                        ImportQceJson(src, obj);
                     }
                     catch { failed++; parsed--; }
                 }

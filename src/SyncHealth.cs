@@ -95,6 +95,19 @@ namespace TiefseeFilterApp
             var warnings = new List<string>();
             foreach (string w in GetDataWarnings()) warnings.Add(w);
             if (_qqMapWriteFailed) warnings.Add("QQ 映射表上次没有写成功（文件可能被占用），下次同步会重试");
+            long jsonlBytes, resBytes;
+            bool jsonlWarn, resWarn;
+            int resFiles;
+            InspectQceStorage(out jsonlBytes, out jsonlWarn, out resFiles, out resBytes, out resWarn);
+            res["resources_jsonl_bytes"] = jsonlBytes;
+            res["resources_jsonl_warn"] = jsonlWarn;
+            res["resources_dir_files"] = resFiles;
+            res["resources_dir_bytes"] = resBytes;
+            res["resources_dir_warn"] = resWarn;
+            if (jsonlWarn)
+                warnings.Add(string.Format(CultureInfo.InvariantCulture, "QCE 资源索引日志 resources.jsonl 已达到 {0:F1} MB（超过 50 MB 警戒线），建议在 QCE 设置中清理轮转。", jsonlBytes / (1024.0 * 1024.0)));
+            if (resWarn)
+                warnings.Add(string.Format(CultureInfo.InvariantCulture, "检测到 QCE resources 目录存在 {0} 个残留媒体文件（{1} 字节），请确认跳过下载资源开关。", resFiles, resBytes));
             res["warnings"] = warnings;
             return res;
         }

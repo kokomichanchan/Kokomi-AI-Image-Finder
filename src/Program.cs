@@ -50,18 +50,18 @@ namespace TiefseeFilterApp
         private static readonly HashSet<string> ImageExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".jfif", ".gif" };
         private static readonly HashSet<string> ExportExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".json", ".jsonl", ".html", ".htm", ".txt", ".csv" };
 
-        private static readonly Regex QqExplicitRe = new Regex(@"(?:qq[_\-]?|[\[\(])([1-9]\d{4,10})(?:[\]\)_\-\.])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        private static readonly Regex QqPrefixRe = new Regex(@"^([1-9]\d{4,10})[_\-\s]", RegexOptions.Compiled);
-        private static readonly Regex PureQqRe = new Regex(@"^[1-9]\d{4,10}$", RegexOptions.Compiled);
+        private static readonly Regex QqExplicitRe = new Regex(@"(?:qq[_\-]?|[\[\(])([1-9]\d{4,11})(?:[\]\)_\-\.])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex QqPrefixRe = new Regex(@"^([1-9]\d{4,11})[_\-\s]", RegexOptions.Compiled);
+        private static readonly Regex PureQqRe = new Regex(@"^[1-9]\d{4,11}$", RegexOptions.Compiled);
         private static readonly Regex Hex32Re = new Regex(@"(?<![0-9a-fA-F])([0-9a-fA-F]{32})(?![0-9a-fA-F])", RegexOptions.Compiled);
         private static readonly Regex LeadingHex32Re = new Regex(@"^([0-9a-fA-F]{32})(?:$|[^0-9a-fA-F])", RegexOptions.Compiled);
         private static readonly Regex ThumbSuffixNumRe = new Regex(@"^[0-9a-fA-F]{32}_(\d+)$", RegexOptions.Compiled);
         private static readonly Regex ImgFileRe = new Regex(@"([A-Za-z0-9_\-\{\}\.\u4e00-\u9fa5]+\.(?:png|jpg|jpeg|webp|gif|image))", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex CqImgRe = new Regex(@"\[CQ:image,[^\]]*?(?:file|url)=([^,\]\s]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex HtmlImgSrcRe = new Regex(@"<img[^>]+src=[""']([^""']+)[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        private static readonly Regex TxtHeaderQqRe = new Regex(@"\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?.*?[\(\<（]([1-9]\d{4,10})(?:@qq\.com)?[\)\>）]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        private static readonly Regex KeyQqRe = new Regex(@"(?:senderUin|sender_uin|sender_qq|user_id|fromUin|data-qq|data-uin|uin|qq)[""'\s:=]+([1-9]\d{4,10})\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        private static readonly Regex ParenQqRe = new Regex(@"[\(\<（]([1-9]\d{4,10})(?:@qq\.com)?[\)\>）]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex TxtHeaderQqRe = new Regex(@"\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?.*?[\(\<（]([1-9]\d{4,11})(?:@qq\.com)?[\)\>）]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex KeyQqRe = new Regex(@"(?:senderUin|sender_uin|sender_qq|user_id|fromUin|data-qq|data-uin|uin|qq)[""'\s:=]+([1-9]\d{4,11})\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex ParenQqRe = new Regex(@"[\(\<（]([1-9]\d{4,11})(?:@qq\.com)?[\)\>）]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static AppConfig _config = new AppConfig();
         private static readonly object _stateLock = new object();

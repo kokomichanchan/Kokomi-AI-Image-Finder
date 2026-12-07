@@ -208,15 +208,28 @@ namespace TiefseeFilterApp
                         {
                             foreach (string fp in Directory.GetFiles(cur))
                             {
+                                string fileName = Path.GetFileName(fp);
+                                if (string.IsNullOrEmpty(fileName) || fileName.StartsWith(".") || fileName.StartsWith("~") ||
+                                    fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
                                 string ext = Path.GetExtension(fp);
                                 if (string.IsNullOrEmpty(ext) || !ExportExts.Contains(ext)) continue;
                                 var fi = new FileInfo(fp);
+                                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                                 if (fi.Length <= 0 || fi.LastWriteTimeUtc > safeCutoff) continue;
                                 string sig = fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
                                 string oldSig;
                                 if (reparseAll || !syncedState.TryGetValue(fi.FullName, out oldSig) || oldSig != sig) toImport.Add(fi);
                             }
-                            foreach (string sub in Directory.GetDirectories(cur)) stack.Push(sub);
+                            foreach (string sub in Directory.GetDirectories(cur))
+                            {
+                                string subName = Path.GetFileName(sub);
+                                if (string.IsNullOrEmpty(subName) || subName.StartsWith(".") ||
+                                    subName.Equals("resources", StringComparison.OrdinalIgnoreCase) ||
+                                    subName.Equals("tmp", StringComparison.OrdinalIgnoreCase) ||
+                                    subName.Equals("temp", StringComparison.OrdinalIgnoreCase)) continue;
+                                if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) continue;
+                                stack.Push(sub);
+                            }
                         }
                         catch { }
                     }

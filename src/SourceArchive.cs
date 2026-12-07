@@ -42,7 +42,7 @@ namespace TiefseeFilterApp
         private static HashSet<long> _srcKeys;
         private static Dictionary<long, PersonInfo> _people;
         private static Dictionary<long, GroupInfo> _groups;
-        private static readonly Regex QceFileGroupRe = new Regex(@"^(group|friend|private|c2c)_.*_(\d{5,12})_\d{8}_\d+\.json$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex QceFileGroupRe = new Regex(@"^(group|friend|private|c2c)_.*_(\d{5,12})_\d{8}_\d+\.jsonl?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly HashSet<string> ImageFileExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".jfif" };
 
         private static string SourcesTsvPath { get { return Path.Combine(AppDir, "image_sources.tsv"); } }
@@ -262,16 +262,16 @@ namespace TiefseeFilterApp
             return ctx;
         }
 
-        /// <summary>QCE 导出头部的 "chatInfo":{...} 行：取群名、群号（peerUid）与会话类型。</summary>
+        /// <summary>QCE 导出头部的 "chatInfo":{...} 行：取群名、群号（peerUid/groupId/groupCode）与会话类型。</summary>
         private static void SourceImportChatInfo(SourceImport ctx, IDictionary<string, object> chatInfo)
         {
             if (ctx == null || chatInfo == null) return;
             string type = JStr(chatInfo, "type");
             if (type.Length > 0) ctx.IsGroup = type.Equals("group", StringComparison.OrdinalIgnoreCase);
             long g;
-            if (ctx.IsGroup && long.TryParse(JStr(chatInfo, "peerUid"), out g) && g > 0) ctx.Group = g;
+            if (ctx.IsGroup && long.TryParse(FirstNonEmpty(JStr(chatInfo, "peerUid"), JStr(chatInfo, "groupId"), JStr(chatInfo, "groupCode"), JStr(chatInfo, "peerUin")), out g) && g > 0) ctx.Group = g;
             if (!ctx.IsGroup) ctx.Group = 0;
-            ctx.GroupName = JStr(chatInfo, "name");
+            ctx.GroupName = FirstNonEmpty(JStr(chatInfo, "name"), JStr(chatInfo, "groupName"), ctx.GroupName);
         }
 
         private static long ParseMsgTime(IDictionary<string, object> msg)
