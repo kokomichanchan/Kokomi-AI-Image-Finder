@@ -42,7 +42,14 @@ namespace TiefseeFilterApp
             public List<object> Results = new List<object>();
         }
 
+        private const long MaxQceQrBytes = 2L * 1024 * 1024;
+        private static readonly TimeSpan QceExternalQrFreshWindow = TimeSpan.FromMinutes(5);
+        private static readonly DateTime QceUnixEpochUtc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         private static readonly object _qceJobLock = new object();
+        private static readonly object _qceQrLock = new object();
+        private static DateTime _qceStartedAtUtc = DateTime.MinValue;
+        private static string _qceLaunchDir = "";
+        private static Process _qceLauncherProc = null;
         private static QceJob _qceJob = new QceJob();
         private static readonly Dictionary<int, KeyValuePair<bool, DateTime>> _qqInjectCache = new Dictionary<int, KeyValuePair<bool, DateTime>>();
         private static readonly Regex QceReadmeVerRe = new Regex(@"QCE\s*版本\s*[:：]\s*v?([\w\.\-]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -251,10 +258,355 @@ namespace TiefseeFilterApp
             }
         }
 
+        private static bool IsQceOnline(Dictionary<string, object> r)
+        {
+            if (!QceOk(r)) return false;
+            var data = JGet(r, "data") as IDictionary<string, object>;
+            var napcat = JGet(data, "napcat") as IDictionary<string, object>;
+            if (napcat != null)
+            {
+                object onVal = JGet(napcat, "online");
+                if (onVal is bool) return (bool)onVal;
+                string uin = "", nick = "";
+                FindQceAccount(data, 0, ref uin, ref nick);
+                return uin.Length > 0;
+            }
+            object rootOn = JGet(data, "online");
+            if (rootOn is bool) return (bool)rootOn;
+            return true;
+        }
+
         private static bool QceApiReady(int timeoutMs)
         {
             if (!IsTcpPortOpen(QcePort, 200)) return false;
-            try { return QceOk(QceApiCall("GET", "/api/system/info", null, timeoutMs)); } catch { return false; }
+            try { return IsQceOnline(QceApiCall("GET", "/api/system/info", null, timeoutMs)); } catch { return false; }
+        }
+
+        private static void ClearQceLauncherProcLocked()
+        {
+            if (_qceLauncherProc != null)
+            {
+                try { _qceLauncherProc.Dispose(); } catch { }
+                _qceLauncherProc = null;
+            }
+        }
+
+        private static bool IsSameQceDir(string a, string b)
+        {
+            string na = NormalizeDirPrefix(a), nb = NormalizeDirPrefix(b);
+            if (na.Length == 0 || nb.Length == 0) return false;
+            StringComparison cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return string.Equals(na, nb, cmp);
+        }
+
+        private static bool IsQceLauncherAlive(string qceDir)
+        {
+            lock (_qceQrLock)
+            {
+                if (_qceLauncherProc == null) return false;
+                try
+                {
+                    if (!_qceLauncherProc.HasExited)
+                        return string.IsNullOrEmpty(qceDir) || IsSameQceDir(_qceLaunchDir, qceDir);
+                }
+                catch { }
+                ClearQceLauncherProcLocked();
+                return false;
+            }
+        }
+
+        private static string NormalizeDirPrefix(string dirPath)
+        {
+            if (string.IsNullOrWhiteSpace(dirPath)) return "";
+            string trimmed = dirPath.Trim();
+            if (trimmed.StartsWith("\\\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal)) return "";
+            if (!Path.IsPathRooted(trimmed)) return "";
+            try
+            {
+                string full = Path.GetFullPath(trimmed);
+                if (!Directory.Exists(full)) return "";
+                string sep = Path.DirectorySeparatorChar.ToString();
+                string alt = Path.AltDirectorySeparatorChar.ToString();
+                if (!full.EndsWith(sep, StringComparison.Ordinal) && !full.EndsWith(alt, StringComparison.Ordinal))
+                    full += sep;
+                return full;
+            }
+            catch { return ""; }
+        }
+
+        private static bool IsPathInsideDir(string filePath, string dirPath)
+        {
+            string prefix = NormalizeDirPrefix(dirPath);
+            if (prefix.Length == 0 || string.IsNullOrWhiteSpace(filePath)) return false;
+            try
+            {
+                string full = Path.GetFullPath(filePath.Trim());
+                StringComparison cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                return full.Length > prefix.Length && full.StartsWith(prefix, cmp);
+            }
+            catch { return false; }
+        }
+
+        private static bool HasQceRuntimeProcess(QceInfo info, out DateTime earliestStartUtc)
+        {
+            earliestStartUtc = DateTime.MinValue;
+            bool found = false;
+            string qceDir = info != null ? info.Dir : "";
+            if (IsQceLauncherAlive(qceDir))
+            {
+                found = true;
+                lock (_qceQrLock)
+                {
+                    if (_qceLauncherProc != null)
+                    {
+                        try
+                        {
+                            DateTime st = _qceLauncherProc.StartTime.ToUniversalTime();
+                            if (earliestStartUtc == DateTime.MinValue || st < earliestStartUtc) earliestStartUtc = st;
+                        }
+                        catch { }
+                    }
+                }
+            }
+            try
+            {
+                foreach (var t in NativeMethods.GetProcessTable())
+                {
+                    string n = t.Item3 ?? "";
+                    if (!(n.Equals("qce-server.exe", StringComparison.OrdinalIgnoreCase)
+                        || n.Equals("napimain.exe", StringComparison.OrdinalIgnoreCase)
+                        || n.Equals("NapCatWinBootMain.exe", StringComparison.OrdinalIgnoreCase))) continue;
+                    try
+                    {
+                        using (var p = Process.GetProcessById(t.Item1))
+                        {
+                            if (info.Exists && IsPathInsideDir(p.MainModule.FileName, info.Dir))
+                            {
+                                found = true;
+                                try
+                                {
+                                    DateTime st = p.StartTime.ToUniversalTime();
+                                    if (earliestStartUtc == DateTime.MinValue || st < earliestStartUtc) earliestStartUtc = st;
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return found;
+        }
+
+        private static DateTime GetEarliestProcessStartUtc(IEnumerable<int> pids)
+        {
+            DateTime earliest = DateTime.MinValue;
+            if (pids == null) return earliest;
+            foreach (int pid in pids)
+            {
+                try
+                {
+                    using (var p = Process.GetProcessById(pid))
+                    {
+                        DateTime st = p.StartTime.ToUniversalTime();
+                        if (earliest == DateTime.MinValue || st < earliest) earliest = st;
+                    }
+                }
+                catch { }
+            }
+            return earliest;
+        }
+
+        private static bool HasPngMagic(byte[] data, int len)
+        {
+            return data != null && len >= 4 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47;
+        }
+
+        private static long ToUnixMilliseconds(DateTime utc)
+        {
+            return (long)(utc.ToUniversalTime() - QceUnixEpochUtc).TotalMilliseconds;
+        }
+
+        private static string ResolveSafeQceQrCandidate(string dirPrefix, string candidatePath)
+        {
+            if (dirPrefix.Length == 0 || string.IsNullOrWhiteSpace(candidatePath)) return "";
+            try
+            {
+                string full = Path.GetFullPath(candidatePath);
+                if (!full.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return "";
+                StringComparison cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (full.Length <= dirPrefix.Length || !full.StartsWith(dirPrefix, cmp)) return "";
+                string cur = Path.GetDirectoryName(full);
+                while (!string.IsNullOrEmpty(cur) && cur.Length > dirPrefix.Length)
+                {
+                    var di = new DirectoryInfo(cur);
+                    if (!di.Exists || (di.Attributes & FileAttributes.ReparsePoint) != 0) return "";
+                    cur = Path.GetDirectoryName(cur);
+                }
+                var fi = new FileInfo(full);
+                if (!fi.Exists || (fi.Attributes & FileAttributes.ReparsePoint) != 0) return "";
+                if (fi.Length < 8 || fi.Length > MaxQceQrBytes) return "";
+                return full;
+            }
+            catch { return ""; }
+        }
+
+        private static string FindFreshQceQrPath(QceInfo info, bool qceRunning, bool online, DateTime earliestRuntimeStartUtc, out long qrMtimeMs)
+        {
+            qrMtimeMs = 0L;
+            if (!qceRunning || online || info == null || !info.Exists || info.Edition == "unknown") return "";
+            string dirPrefix = NormalizeDirPrefix(info.Dir);
+            if (dirPrefix.Length == 0) return "";
+
+            DateTime startedUtc = DateTime.MinValue;
+            DateTime nowUtc = DateTime.UtcNow;
+            lock (_qceQrLock)
+            {
+                if (_qceStartedAtUtc != DateTime.MinValue && (string.IsNullOrEmpty(_qceLaunchDir) || IsSameQceDir(_qceLaunchDir, info.Dir)))
+                    startedUtc = _qceStartedAtUtc;
+            }
+
+            DateTime freshCutoffUtc;
+            if (startedUtc != DateTime.MinValue)
+            {
+                freshCutoffUtc = startedUtc.AddSeconds(-1);
+            }
+            else
+            {
+                freshCutoffUtc = nowUtc - QceExternalQrFreshWindow;
+                if (earliestRuntimeStartUtc != DateTime.MinValue)
+                {
+                    DateTime procCutoff = earliestRuntimeStartUtc.AddSeconds(-5);
+                    if (procCutoff > freshCutoffUtc) freshCutoffUtc = procCutoff;
+                }
+            }
+
+            string[] relCandidates = new string[]
+            {
+                Path.Combine("cache", "qrcode.png"),
+                "qrcode.png",
+                Path.Combine("napcat", "cache", "qrcode.png")
+            };
+
+            string bestPath = "";
+            DateTime bestWriteUtc = DateTime.MinValue;
+            foreach (string rel in relCandidates)
+            {
+                string safePath = ResolveSafeQceQrCandidate(dirPrefix, Path.Combine(dirPrefix, rel));
+                if (safePath.Length == 0) continue;
+                try
+                {
+                    var fi = new FileInfo(safePath);
+                    if (!fi.Exists || (fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if (fi.Length < 8 || fi.Length > MaxQceQrBytes) continue;
+                    DateTime writeUtc = fi.LastWriteTimeUtc;
+                    if (writeUtc < freshCutoffUtc) continue;
+
+                    byte[] magic = new byte[4];
+                    using (var fs = new FileStream(safePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        int got = 0;
+                        while (got < 4)
+                        {
+                            int r = fs.Read(magic, got, 4 - got);
+                            if (r <= 0) break;
+                            got += r;
+                        }
+                        if (got < 4 || !HasPngMagic(magic, got)) continue;
+                    }
+
+                    if (bestPath.Length == 0 || writeUtc > bestWriteUtc)
+                    {
+                        bestPath = safePath;
+                        bestWriteUtc = writeUtc;
+                    }
+                }
+                catch { }
+            }
+
+            if (bestPath.Length == 0) return "";
+            long mtime = ToUnixMilliseconds(bestWriteUtc);
+            if (mtime <= 0L) return "";
+            qrMtimeMs = mtime;
+            return bestPath;
+        }
+
+        private static string ResolveActiveQceQrPath(QceInfo info, bool portUp, bool apiOk, bool online, QqProcState procs, out bool qceRunning, out long qrMtime)
+        {
+            qceRunning = apiOk || portUp || (procs != null && procs.Injected.Count > 0);
+            qrMtime = 0L;
+            if (info == null || !info.Exists || info.Edition == "unknown") return "";
+
+            if (online)
+            {
+                lock (_qceQrLock)
+                {
+                    _qceStartedAtUtc = DateTime.UtcNow;
+                    _qceLaunchDir = info.Dir;
+                }
+                return "";
+            }
+
+            DateTime runtimeStartUtc;
+            bool runtimeRunning = HasQceRuntimeProcess(info, out runtimeStartUtc);
+            qceRunning = qceRunning || runtimeRunning;
+            if (runtimeStartUtc == DateTime.MinValue && procs != null && procs.Injected.Count > 0)
+                runtimeStartUtc = GetEarliestProcessStartUtc(procs.Injected);
+
+            lock (_qceQrLock)
+            {
+                if (!qceRunning && _qceStartedAtUtc != DateTime.MinValue && (DateTime.UtcNow - _qceStartedAtUtc).TotalSeconds > 15)
+                {
+                    _qceStartedAtUtc = DateTime.MinValue;
+                    _qceLaunchDir = "";
+                }
+            }
+            return FindFreshQceQrPath(info, qceRunning, online, runtimeStartUtc, out qrMtime);
+        }
+
+        private static byte[] TryReadQceQrPng()
+        {
+            var info = DetectQce(_config.qce_dir);
+            if (!info.Exists || info.Edition == "unknown") return null;
+
+            bool portUp = IsTcpPortOpen(QcePort, 150), apiOk = false, online = false;
+            if (portUp)
+            {
+                try
+                {
+                    var r = QceApiCall("GET", "/api/system/info", null, 1500);
+                    apiOk = QceOk(r);
+                    online = apiOk && IsQceOnline(r);
+                }
+                catch { }
+            }
+            bool qceRunning; long dummyMtime;
+            string qrPath = ResolveActiveQceQrPath(info, portUp, apiOk, online, ScanQqProcesses(), out qceRunning, out dummyMtime);
+            if (qrPath.Length == 0) return null;
+
+            try
+            {
+                var fi = new FileInfo(qrPath);
+                if (!fi.Exists || (fi.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+                if (fi.Length < 8 || fi.Length > MaxQceQrBytes) return null;
+                using (var fs = new FileStream(qrPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var ms = new MemoryStream())
+                {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = fs.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        if (ms.Length + n > MaxQceQrBytes) return null;
+                        ms.Write(buf, 0, n);
+                    }
+                    byte[] data = ms.ToArray();
+                    if (data.Length < 8 || !HasPngMagic(data, data.Length)) return null;
+                    return data;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
 
         // ---------- 状态 ----------
@@ -262,7 +614,7 @@ namespace TiefseeFilterApp
         {
             var info = DetectQce(_config.qce_dir);
             var procs = ScanQqProcesses();
-            bool portUp = IsTcpPortOpen(QcePort, 150), apiOk = false;
+            bool portUp = IsTcpPortOpen(QcePort, 150), apiOk = false, online = false;
             string uin = "", nick = "", apiError = "";
             if (portUp)
             {
@@ -270,10 +622,18 @@ namespace TiefseeFilterApp
                 {
                     var r = QceApiCall("GET", "/api/system/info", null, 1500);
                     apiOk = QceOk(r);
-                    if (apiOk) FindQceAccount(JGet(r, "data"), 0, ref uin, ref nick); else apiError = QceErr(r);
+                    if (apiOk)
+                    {
+                        online = IsQceOnline(r);
+                        FindQceAccount(JGet(r, "data"), 0, ref uin, ref nick);
+                    }
+                    else apiError = QceErr(r);
                 }
                 catch (Exception ex) { apiError = ex.Message; }
             }
+            bool qceRunning; long qrMtime;
+            ResolveActiveQceQrPath(info, portUp, apiOk, online, procs, out qceRunning, out qrMtime);
+            bool needQr = !online && qceRunning && qrMtime > 0L;
             Dictionary<string, object> job;
             lock (_qceJobLock)
             {
@@ -290,9 +650,10 @@ namespace TiefseeFilterApp
                 { "configured", info.Exists && info.Edition != "unknown" }, { "dir", info.Dir }, { "edition", info.Edition },
                 { "qce_version", info.QceVersion }, { "napcat_version", info.NapcatVersion }, { "accounts", info.Accounts },
                 { "qq_path_known", info.QqPath.Length > 0 && File.Exists(info.QqPath) }, { "token_found", TryReadQceToken().Length > 0 },
-                { "port_up", portUp }, { "api_ok", apiOk }, { "api_error", apiError }, { "uin", uin }, { "nick", nick },
+                { "port_up", portUp }, { "api_ok", apiOk }, { "online", online }, { "api_error", apiError }, { "uin", uin }, { "nick", nick },
+                { "need_qr", needQr }, { "qr_mtime", qrMtime },
                 { "injected_qq", procs.Injected.Count }, { "plain_qq", procs.Plain.Count },
-                { "running", apiOk || procs.Injected.Count > 0 }, { "export_dir", _config.qce_export_dir ?? "" },
+                { "running", qceRunning }, { "export_dir", _config.qce_export_dir ?? "" },
                 { "auto_close", _config.qce_auto_close }, { "new_group_days", _config.qce_new_group_days }, { "job", job }, { "auto_control", QceAutoControlOn }
             };
         }
@@ -305,7 +666,8 @@ namespace TiefseeFilterApp
             if (!info.Exists) return new Dictionary<string, object> { { "error", "请先在「QCE 设置」里选择 QCE 所在目录" } };
             if (info.Edition == "unknown") return new Dictionary<string, object> { { "error", "这个目录里没有找到 QCE 的启动程序（napiLoader.bat 或 launcher.bat），请确认选的是 QCE 解压后的文件夹" } };
             var procs = ScanQqProcesses();
-            if (procs.Injected.Count > 0 || QceApiReady(1500)) return new Dictionary<string, object> { { "ok", true }, { "msg", "QCE 已经在运行" } };
+            DateTime dummyStart;
+            if (procs.Injected.Count > 0 || QceApiReady(1500) || HasQceRuntimeProcess(info, out dummyStart)) return new Dictionary<string, object> { { "ok", true }, { "msg", "QCE 已经在运行" } };
             if (procs.Plain.Count > 0 && !keepQq)
             {
                 if (!closeQq) return new Dictionary<string, object> { { "need_confirm", "close_qq" }, { "edition", info.Edition }, { "plain_qq", procs.Plain.Count } };
@@ -316,10 +678,30 @@ namespace TiefseeFilterApp
             var psi = new ProcessStartInfo(info.Launcher) { WorkingDirectory = info.Dir, UseShellExecute = true };
             // Framework 版且已保存 QQ 路径时，批处理不会再提问，隐藏黑框窗口；否则保持可见以便首次选择 QQ 路径 / Shell 版扫码登录
             if (info.Edition == "framework" && info.QqPath.Length > 0 && File.Exists(info.QqPath)) psi.WindowStyle = ProcessWindowStyle.Hidden;
-            try { Process.Start(psi); }
-            catch (Exception ex) { LogError("启动 QCE 失败", ex); return new Dictionary<string, object> { { "error", "启动 QCE 失败：" + ex.Message } }; }
+            lock (_qceQrLock)
+            {
+                _qceStartedAtUtc = DateTime.UtcNow;
+                _qceLaunchDir = info.Dir;
+                ClearQceLauncherProcLocked();
+            }
+            try
+            {
+                Process launched = Process.Start(psi);
+                lock (_qceQrLock) { _qceLauncherProc = launched; }
+            }
+            catch (Exception ex)
+            {
+                lock (_qceQrLock)
+                {
+                    _qceStartedAtUtc = DateTime.MinValue;
+                    _qceLaunchDir = "";
+                    ClearQceLauncherProcLocked();
+                }
+                LogError("启动 QCE 失败", ex);
+                return new Dictionary<string, object> { { "error", "启动 QCE 失败：" + ex.Message } };
+            }
             LogInfo("已启动 QCE（" + info.Edition + "）：" + info.Launcher);
-            return new Dictionary<string, object> { { "ok", true }, { "started", true }, { "msg", info.Edition == "framework" ? "正在启动带 QCE 的 QQ，如出现登录界面请正常登录" : "已启动 QCE（Shell 版），如需扫码请在弹出的窗口里登录" } };
+            return new Dictionary<string, object> { { "ok", true }, { "started", true }, { "msg", info.Edition == "framework" ? "正在启动带 QCE 的 QQ，如出现登录界面请正常登录" : "已启动 QCE（Shell 版），正在等待扫码登录" } };
         }
 
         private static Dictionary<string, object> StopQce(bool reopenQq)
@@ -327,11 +709,21 @@ namespace TiefseeFilterApp
             var info = DetectQce(_config.qce_dir);
             var procs = ScanQqProcesses();
             var targets = new List<int>(procs.Injected);
+            lock (_qceQrLock)
+            {
+                _qceStartedAtUtc = DateTime.MinValue;
+                _qceLaunchDir = "";
+                if (_qceLauncherProc != null)
+                {
+                    try { if (!_qceLauncherProc.HasExited && !targets.Contains(_qceLauncherProc.Id)) targets.Add(_qceLauncherProc.Id); } catch { }
+                }
+                ClearQceLauncherProcLocked();
+            }
             foreach (var t in NativeMethods.GetProcessTable())
             {
                 string n = t.Item3;
                 if (!(n.Equals("qce-server.exe", StringComparison.OrdinalIgnoreCase) || n.Equals("napimain.exe", StringComparison.OrdinalIgnoreCase) || n.Equals("NapCatWinBootMain.exe", StringComparison.OrdinalIgnoreCase))) continue;
-                try { using (var p = Process.GetProcessById(t.Item1)) if (info.Exists && p.MainModule.FileName.StartsWith(info.Dir, StringComparison.OrdinalIgnoreCase)) targets.Add(t.Item1); } catch { }
+                try { using (var p = Process.GetProcessById(t.Item1)) if (info.Exists && IsPathInsideDir(p.MainModule.FileName, info.Dir) && !targets.Contains(t.Item1)) targets.Add(t.Item1); } catch { }
             }
             if (targets.Count == 0 && !QceApiReady(800)) return new Dictionary<string, object> { { "ok", true }, { "msg", "QCE 没有在运行" } };
             LogInfo("关闭 QCE：结束 " + targets.Count + " 个进程树");

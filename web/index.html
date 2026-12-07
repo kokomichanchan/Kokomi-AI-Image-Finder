@@ -515,12 +515,15 @@
   .qce-trigger { user-select: none; }
   .qce-trigger.open { background: var(--btn-hover); color: var(--text); }
   .qce-caret { display: inline-flex; opacity: 0.7; }
-  .qce-pop { position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; width: 320px; background: var(--elevated); border-radius: var(--radius); box-shadow: var(--shadow-pop); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+  .qce-pop { position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; width: 320px; max-height: calc(100vh - 96px); overflow-y: auto; background: var(--elevated); border-radius: var(--radius); box-shadow: var(--shadow-pop); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
   .qce-pop > button { justify-content: flex-start; width: 100%; padding: 7px 10px; background: transparent; }
   .qce-pop > button:hover { background: var(--btn); }
   .qce-pop > .qce-pill { white-space: normal; padding: 7px 10px; }
   .qce-pop > label.chk { border-top: 1px solid var(--border); padding: 9px 6px 4px; margin-top: 2px; }
   .qce-hint { font-size: 12px; color: var(--muted); line-height: 1.6; padding: 6px 10px; white-space: normal; }
+  .qce-qr-box { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 8px; margin: 2px 0; border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); text-align: center; }
+  .qce-qr-img { width: 184px; height: 184px; background: #fff; padding: 10px; border-radius: 8px; image-rendering: pixelated; object-fit: contain; display: block; }
+  .qce-qr-cap { font-size: 12px; font-weight: 600; color: var(--text); line-height: 1.4; }
   .qce-exp { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; background: var(--card); }
   .qce-exp .warn-text { font-size: 12px; color: var(--faint); line-height: 1.6; margin-top: 4px; }
 
@@ -778,6 +781,7 @@
       <div class='qce-pop' id='qcePop' style='display:none;'>
         <span class='qce-pill' id='qcePill' onclick='closeQceMenu(); onQcePillClick()' title='QCE 状态，点击打开设置'><span class='qce-dot'></span><span id='qcePillText'>QCE 检测中…</span></span>
         <div id='qceJob'></div>
+        <div id='qceQrBox' class='qce-qr-box' style='display:none;'><img id='qceQrImg' class='qce-qr-img' alt='QQ 扫码登录二维码' onerror='if(this.getAttribute("src"))qceQrShownVer=0;' /><div id='qceQrCap' class='qce-qr-cap'>请用手机 QQ 扫码登录</div></div>
         <button class='qce-power' id='btnQcePower' onclick='closeQceMenu(); toggleQcePower()' title='开启 / 关闭 QCE'><svg class='i'><use href='#i-power'/></svg><span id='qcePowerText'>开启 QCE</span></button>
         <button class='qce' id='btnQceUpdate' onclick='closeQceMenu(); qceUpdate()' title='（需要时自动开启 QCE）→ 按群只导出上次之后的新消息 → 同步进图片来源档案'><svg class='i'><use href='#i-sync'/></svg>一键更新聊天记录</button>
         <div class='qce-hint' id='qceManualHint' style='display:none;'></div>
@@ -3695,6 +3699,8 @@ async function exportMetaPng() {
 }
 
 // ===== QCE 集成：状态 / 开关 / 一键更新 / 设置 =====
+let qceActivePoll = null;
+let qceQrShownVer = 0, qceQrAutoOpened = false, qceQrLastAutoVer = 0;
 let qceStatus = null, qceBusy = '', qceJobSeen = null, qceGroups = [], qceGroupChecked = new Set(), qceGroupsApiUp = false, qceGroupsLoaded = false;
 
 function isModalOpen() { return ['qceModal', 'choiceModal', 'healthModal', 'helpModal', 'guideModal', 'phModal'].some(id => $(id).style.display !== 'none'); }
@@ -3797,6 +3803,9 @@ async function refreshQceStatus() {
   renderQceStatus(st);
   // 一键更新任务结束：提示结果、刷新数据
   const job = st.job || {};
+  if (qqLibMode !== false && (job.running || st.need_qr || (st.running && st.online === false && !st.api_error)) && qceActivePoll === null) {
+    qceActivePoll = setTimeout(() => { qceActivePoll = null; refreshQceStatus(); }, 850);
+  }
   if (qceJobSeen === null) { qceJobSeen = job.finished_at || 0; return; }
   if (!job.running && job.finished_at && job.finished_at !== qceJobSeen) {
     qceJobSeen = job.finished_at;
@@ -3814,10 +3823,12 @@ function renderQceStatus(st) {
   const cancel = document.getElementById('btnQceCancel'), jobEl = document.getElementById('qceJob');
   const job = st.job || {};
   const ed = QCE_EDITION_NAME[st.edition] || '';
-  const alive = !!(st.api_ok || st.port_up || st.injected_qq > 0);
+  const alive = !!(st.api_ok || st.port_up || st.injected_qq > 0 || st.need_qr);
   let cls = '', label;
   if (!st.configured) { cls = 'warn'; label = 'QCE 未设置（点这里开始引导）'; }
   else if (qceBusy) { cls = 'busy'; label = qceBusy; }
+  else if (st.need_qr) { cls = 'warn'; label = 'QCE 等待扫码登录'; }
+  else if (st.api_ok && st.online === false) { cls = 'busy'; label = 'QCE 等待 QQ 登录'; }
   else if (st.api_ok) { cls = 'on'; label = 'QCE 运行中' + (st.nick || st.uin ? ' · ' + (st.nick || st.uin) : ''); }
   else if (st.port_up) { cls = 'warn'; label = 'QCE 连不上'; }
   else if (st.injected_qq > 0) { cls = 'busy'; label = 'QCE 启动中（等待 QQ 登录）'; }
@@ -3848,15 +3859,53 @@ function renderQceStatus(st) {
   mh.style.display = st.configured && !auto ? '' : 'none';
   if (st.configured && !auto) mh.innerHTML = `自己运行 QCE（双击 QCE 文件夹里的 ${esc(st.edition === 'framework' ? 'napiLoader.bat' : 'launcher-user.bat')}${st.edition === 'framework' ? '，先退出 QQ' : ''}），再点下面「打开 QCE 网页」导出聊天记录，检索器会自动导入。<br><span style='color:var(--faint)'>想让检索器自动开关 QCE、一键更新：QCE 设置 → 实验功能。</span>`;
   cancel.style.display = job.running ? '' : 'none';
-  jobEl.textContent = job.running ? (job.message || '处理中…') : '';
-  jobEl.title = job.running ? (job.message || '') : '';
+  const liveMsg = job.running
+    ? (job.message || (st.need_qr ? '等待扫码登录 QQ…' : '处理中…'))
+    : (st.need_qr ? '等待扫码登录 QQ…' : '');
+  const qrBox = document.getElementById('qceQrBox');
+  const qrImg = document.getElementById('qceQrImg');
+  const qrCap = document.getElementById('qceQrCap');
+  const hasInlineQr = !!(st.need_qr && st.qr_mtime > 0);
+  if (qrBox && qrImg) {
+    if (hasInlineQr) {
+      qrBox.style.display = '';
+      if (qceQrShownVer !== st.qr_mtime) {
+        qceQrShownVer = st.qr_mtime;
+        qrImg.src = '/api/qce/qr?v=' + encodeURIComponent(String(st.qr_mtime));
+      }
+      if (qrCap) qrCap.textContent = job.running ? '请用手机 QQ 扫码登录，扫完后自动继续同步' : '请用手机 QQ 扫码登录';
+      jobEl.textContent = '';
+      jobEl.title = liveMsg;
+      if (!isQceMenuOpen() && qqLibMode !== false && qceQrLastAutoVer !== st.qr_mtime) {
+        document.getElementById('qcePop').style.display = '';
+        document.getElementById('qceTrigger').classList.add('open');
+        qceQrAutoOpened = true;
+      }
+      qceQrLastAutoVer = st.qr_mtime;
+    } else {
+      qrBox.style.display = 'none';
+      qrImg.removeAttribute('src');
+      qceQrShownVer = 0;
+      jobEl.textContent = liveMsg;
+      jobEl.title = liveMsg;
+      if (!st.need_qr) {
+        qceQrLastAutoVer = 0;
+        if (qceQrAutoOpened && isQceMenuOpen()) closeQceMenu();
+      }
+    }
+  } else {
+    jobEl.textContent = liveMsg;
+    jobEl.title = liveMsg;
+  }
 
   // 收藏栏左侧的下拉按钮：只显示简短状态，更新进行中时显示进度
   const trig = document.getElementById('qceTrigger'), ttxt = document.getElementById('qceTriggerText');
   let short;
-  if (job.running) short = '更新中' + (job.total > 0 ? ` ${job.done || 0}/${job.total}` : '…');
+  if (job.running) short = st.need_qr ? '等待扫码' : ('更新中' + (job.total > 0 ? ` ${job.done || 0}/${job.total}` : '…'));
   else if (!st.configured) short = 'QCE 未设置';
   else if (qceBusy) short = qceBusy;
+  else if (st.need_qr) short = '等待扫码';
+  else if (st.api_ok && st.online === false) short = 'QCE 等待 QQ 登录';
   else if (st.api_ok) short = 'QCE 运行中';
   else if (st.port_up) short = 'QCE 连不上';
   else if (st.injected_qq > 0) short = 'QCE 启动中';
@@ -3871,6 +3920,7 @@ function isQceMenuOpen() { return document.getElementById('qcePop').style.displa
 function closeQceMenu() {
   document.getElementById('qcePop').style.display = 'none';
   document.getElementById('qceTrigger').classList.remove('open');
+  qceQrAutoOpened = false;
 }
 function onQcePillClick() { if (qceStatus && !qceStatus.configured) openGuide('qce'); else openQceSettings(); }
 function toggleQceMenu(e) {
@@ -3889,7 +3939,7 @@ document.addEventListener('mousedown', e => {
 async function toggleQcePower() {
   const st = qceStatus || await api('/api/qce/status');
   if (!st.configured) return openGuide('qce');
-  if (st.api_ok || st.port_up || st.injected_qq > 0) await qceStop(); else await qceStart();
+  if (st.api_ok || st.port_up || st.injected_qq > 0 || st.need_qr) await qceStop(); else await qceStart();
 }
 
 async function askCloseQq(edition, n) {
