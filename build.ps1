@@ -338,13 +338,14 @@ AsmInfo '扣扣米原图检索器 安装 / 升级' | Set-Content -LiteralPath $s
 
 # 缩略图用 WIC 解码（System.Windows.Media.Imaging）：引用与 csc.exe 同一框架目录下 WPF 子文件夹里的程序集，
 # 外加 System.Xaml（BitmapImage 实现的 IUriContext 定义在里面）。只有主程序需要，安装包不需要。
+# UIAutomationClient / UIAutomationTypes：「导入到 Takoma」用 Windows 界面自动化找浏览器标签（TakomaImport.cs），同在 WPF 子文件夹。
 $wpfDir = Join-Path (Split-Path $csc) 'WPF'
-$wpfRefs = @((Join-Path $wpfDir 'PresentationCore.dll'), (Join-Path $wpfDir 'WindowsBase.dll'))
+$wpfRefs = @((Join-Path $wpfDir 'PresentationCore.dll'), (Join-Path $wpfDir 'WindowsBase.dll'), (Join-Path $wpfDir 'UIAutomationClient.dll'), (Join-Path $wpfDir 'UIAutomationTypes.dll'))
 foreach ($wr in $wpfRefs) { if (-not (Test-Path -LiteralPath $wr)) { Fail "未找到 $wr （系统自带 .NET Framework 4.x 的 WPF 组件），无法编译。" } }
 $cscArgs = @(
     '/nologo', '/codepage:65001', '/optimize+', '/target:winexe', "/out:$TmpExe",
     '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll',
-    '/r:System.Xaml.dll', "/r:$($wpfRefs[0])", "/r:$($wpfRefs[1])",
+    '/r:System.Xaml.dll', "/r:$($wpfRefs[0])", "/r:$($wpfRefs[1])", "/r:$($wpfRefs[2])", "/r:$($wpfRefs[3])",
     "/resource:$indexHtml,TiefseeFilterApp.web.index.html",
     "/resource:$(Join-Path $Root 'assets/tokenizer/clip_merges.txt.gz'),TiefseeFilterApp.tok.clip_merges.gz",
     "/resource:$(Join-Path $Root 'assets/tokenizer/t5_vocab.txt.gz'),TiefseeFilterApp.tok.t5_vocab.gz",
