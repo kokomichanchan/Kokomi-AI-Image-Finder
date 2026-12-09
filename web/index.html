@@ -477,6 +477,8 @@
   .takoma-link:hover { background: var(--btn); }
   .takoma-link img { width: 26px; height: 26px; display: block; transition: transform 0.15s; }
   .takoma-link:hover img { transform: scale(1.1) rotate(-6deg); }
+  .side-pop .tk-ico { width: 16px; height: 16px; display: block; flex: none; } /* 「打开 ▾」里的「导入到 Takoma」：Takoma 自己的图标 */
+  #btnTakoma:disabled { opacity: 0.6; cursor: progress; }
   /* 顶栏「选项」下拉（v3.6）：扫描 / 新图的勾选框和缩略图缓存收在这里，半屏时顶栏不再多出一行 */
   .opt-pop { left: 0; right: auto; width: 270px; gap: 0; }
   .opt-pop .ff-head { padding: 8px 8px 4px; }
@@ -698,6 +700,7 @@
       <option value='other_ai'>其它AI</option>
       <option value='none'>无数据</option>
       <option value='anim'>动图（GIF / WebP）</option>
+      <option value='tomato'>混淆图</option>
       <option value='filtered'>过滤图</option>
     </select>
     <select id='modelFilter' onchange='resetPageAndQuery()' title='按模型系列筛选：只列出当前来源里出现过的系列（NovelAI 按大型号，其它按 Anima / Krea 2 / MOSS 等系列）'>
@@ -839,10 +842,12 @@
       <button class='primary' onclick='openLightbox()' title='在网页里看大图：滚轮缩放、拖动平移（双击卡片 / Enter 同效）'><svg class='i'><use href='#i-zoom'/></svg><span class='lbl'>看大图</span></button>
       <!-- 「打开」「复制」是分体按钮：点左边大部分直接执行默认动作，点右边小箭头才展开更多选项 -->
       <span class='side-dd split' id='sideDdOpen'>
-        <button class='split-main' onclick='closeSideDd(); openSelectedSystem()' title='用 Windows 自带的看图软件打开这张图&#10;（右边小箭头：Tiefsee 打开、Tiefsee 打开筛选出的全部图片、定位原文件）'><svg class='i'><use href='#i-image'/></svg><span class='lbl'>打开</span></button>
+        <button class='split-main' onclick='closeSideDd(); openSelectedSystem()' title='用 Windows 自带的看图软件打开这张图&#10;（右边小箭头：导入到 Takoma、找相似图、Tiefsee 打开、Tiefsee 打开筛选出的全部图片、定位原文件）'><svg class='i'><use href='#i-image'/></svg><span class='lbl'>打开</span></button>
         <button class='split-arrow dd-trigger' onclick='toggleSideDd(event, "sideDdOpen")' title='更多打开方式'><svg class='i sm'><use href='#i-chev-down'/></svg></button>
         <div class='side-pop'>
           <button onclick='closeSideDd(); openSelectedSystem()' title='用 Windows 自带的看图软件打开这张图'><svg class='i'><use href='#i-image'/></svg>用系统查看器打开</button>
+          <!-- 导入到 Takoma：后台把图片放进剪贴板，切到浏览器里已开的 Takoma 生图页（没有就新开），确认无误后替你按 Ctrl+V -->
+          <button id='btnTakoma' onclick='closeSideDd(); importToTakoma()' title='把这张图导入 Takoma 生图网站：&#10;浏览器里已经开着 Takoma 时直接切过去，没开就新开一个，然后自动粘贴（带生成参数的图会问要不要导入参数）&#10;支持 Chrome / Edge 等；Firefox 只能用当前显示的标签。自动粘贴不了时图片已在剪贴板里，在 Takoma 里按 Ctrl+V 即可'><img class='tk-ico' alt='' />导入到 Takoma</button>
           <button onclick='closeSideDd(); startSimilar(selectedItem)' title='在当前图库里找和这张图相似的图：同一张图被缩小、压缩、转发、轻微裁边后的版本都能找到'><svg class='i'><use href='#i-search'/></svg>找相似图</button>
           <button id='btnExternalView' onclick='closeSideDd(); openSelectedTiefsee()' title='用看图软件 Tiefsee 打开这张图（没绑定时会先自动找）'>Tiefsee 打开当前图片</button>
           <button class='js-browse-side' onclick='closeSideDd(); openFilteredInTiefsee()'>Tiefsee 打开筛选出的全部图片</button>
@@ -1094,6 +1099,7 @@ function renderUpdateBox() {
   const ui = updStatus.info;
   let line = '还没有检查过';
   if (ui) line = ui.error ? `上次检查（${esc(ui.checked_at)}）失败：${esc(ui.error)}` : (ui.none ? `上次检查（${esc(ui.checked_at)}）：GitHub 上还没有发布版本` : (ui.newer ? `有新版本 v${esc(ui.latest)}（${esc(ui.checked_at)} 检查）` : `已经是最新版本（${esc(ui.checked_at)} 检查）`));
+  if (ui && ui.check_error) line += `<br><span style='opacity:.7'>${esc(ui.check_error_at)} 再检查失败：${esc(ui.check_error)}</span>`;
   box.innerHTML = `<div>当前版本 <b>v${esc(updStatus.current)}</b>　·　${line}</div>
     <div class='fld-row' style='margin-top:6px;'><button onclick='checkUpdateNow(this)'>${ico('refresh', 'sm')}检查更新</button>${ui && ui.newer ? `<button class='primary' onclick='installUpdate()'>${ico('download', 'sm')}下载并安装 v${esc(ui.latest)}</button>` : ''}
     <label class='chk'><input type='checkbox' ${updStatus.auto_check ? 'checked' : ''} onchange='setAutoCheckUpdate(this.checked)' /> 启动时自动检查（只读取 GitHub / Gitee 上的版本号，不上传任何信息）</label></div>`;
@@ -1106,6 +1112,7 @@ async function checkUpdateNow(btn) {
   const ui = updStatus && updStatus.info;
   if (r.error) toast('检查失败：' + r.error, 'err');
   else if (ui && ui.error) toast(ui.error, 'warn');
+  else if (ui && ui.check_error) toast('这次没连上：' + ui.check_error, 'warn');
   else if (ui && ui.newer) toast(`有新版本 v${ui.latest}`, 'ok');
   else toast(ui && ui.none ? 'GitHub 上还没有发布版本' : '已经是最新版本', 'ok', { timeout: 2500 });
 }
@@ -1113,19 +1120,33 @@ async function setAutoCheckUpdate(on) { const r = await api('/api/update_setting
 async function skipUpdate() {
   const ui = updStatus && updStatus.info; if (!ui) return;
   const r = await api('/api/update_settings', { skip_version: ui.latest });
-  if (!r.error) { updStatus = r; renderBanners(); toast(`v${ui.latest} 不再提示（快捷键说明里随时可以检查更新）`, 'ok', { timeout: 3500 }); }
+  if (!r.error) { updStatus = r; renderBanners(); toast(`v${ui.latest} 不再提示（「帮助」里随时可以检查更新）`, 'ok', { timeout: 3500 }); }
 }
 function showUpdateNotes() {
   const ui = updStatus && updStatus.info; if (!ui) return;
   uiChoice(`v${ui.latest} 更新了什么`, `<div style='white-space:pre-wrap;max-height:50vh;overflow:auto;'>${esc(ui.notes || '（这个版本没有写更新说明）')}</div><div class='guide-tip'><a href='${esc(ui.url || updStatus.page)}' target='_blank' rel='noopener'>在 ${ui.source === 'gitee' ? 'Gitee' : 'GitHub'} 上查看</a></div>`,
     [{ key: '', label: '关闭' }, { key: 'go', label: '下载并安装', cls: 'primary' }], { html: true }).then(c => { if (c === 'go') installUpdate(); });
 }
+// 点「下载并安装」时先让后台重新查一次：提示条可能是几小时前查到的，这期间又发了新版本的话直接装最新的（不用连着更新两次）
+let updChecking = false;
 async function installUpdate() {
-  const ui = updStatus && updStatus.info; if (!ui || !ui.newer) return;
-  const c = await uiChoice('更新到 v' + ui.latest, `检索器会下载新版安装包${ui.asset_size ? `（约 ${fmtBytes(ui.asset_size)}）` : ''}，核对无误后运行它：检索器会自动关闭、换成新版、再重新打开，图库、星标和设置都会保留。` + '\n' + '更新期间这个页面会断开一会儿，完成后刷新就好。',
+  const old = updStatus && updStatus.info; if (!old || !old.newer || updChecking) return;
+  updChecking = true;
+  const closeTip = toast('正在确认最新版本…', '', { timeout: 30000 });
+  let r;
+  try { r = await api('/api/update_check', {}); } finally { updChecking = false; closeTip(); }
+  if (r.error) { toast('检查失败：' + r.error, 'err'); return; }
+  updStatus = r; renderBanners(); renderUpdateBox();
+  const ui = r.info;
+  if (!ui || ui.error) { toast((ui && ui.error) || '检查更新失败', 'err'); return; }
+  if (!ui.newer) { toast(`已经是最新版本 v${r.current}，不用更新`, 'ok', { timeout: 3500 }); return; }
+  let pre = '';
+  if (ui.check_error) pre = `这次检查没连上 GitHub 和 Gitee，下面按 ${ui.checked_at} 查到的版本更新。` + '\n';
+  else if (old.latest && old.latest !== ui.latest) pre = `刚才提示的是 v${old.latest}，现在已经有更新的 v${ui.latest}，直接装最新的。` + '\n';
+  const c = await uiChoice('更新到 v' + ui.latest, pre + `检索器会下载新版安装包${ui.asset_size ? `（约 ${fmtBytes(ui.asset_size)}）` : ''}，核对无误后运行它：检索器会自动关闭、换成新版、再重新打开，图库、星标和设置都会保留。` + '\n' + '更新期间这个页面会断开一会儿，完成后刷新就好。',
     [{ key: '', label: '取消' }, { key: 'ok', label: '开始更新', cls: 'primary' }]);
   if (c !== 'ok') return;
-  const r = await api('/api/update_install', {});
+  r = await api('/api/update_install', {});
   if (r.error) { if (r.page) { const c2 = await uiChoice('没法自动更新', r.error, [{ key: '', label: '关闭' }, { key: 'go', label: '打开发布页', cls: 'primary' }]); if (c2 === 'go') window.open(r.page, '_blank', 'noopener'); } else toast(r.error, 'err'); return; }
   closeModal('helpModal');
   refreshUpdateStatus();
@@ -1211,7 +1232,7 @@ function senderLabel(it) {
   if (f) return f.note || it.sender_name || it.sender_qq;
   return it.sender_name || ('QQ ' + it.sender_qq);
 }
-const SOURCE_LABEL = { all: '全部来源', meta: '有元数据', novelai: 'NovelAI', comfyui: 'ComfyUI', other_ai: '其它AI', none: '无数据', anim: '动图（GIF / WebP）', filtered: '过滤图' };
+const SOURCE_LABEL = { all: '全部来源', meta: '有元数据', novelai: 'NovelAI', comfyui: 'ComfyUI', other_ai: '其它AI', none: '无数据', anim: '动图（GIF / WebP）', tomato: '混淆图', filtered: '过滤图' };
 const ORIGIN_LABEL = { ori: 'Ori 原图', thumb: 'Thumb 缩略图', '': '其他目录' };
 function senderTip(it) {
   const f = findFav(it.sender_qq), nm = (f && f.note) || it.sender_name || '';
@@ -1648,7 +1669,12 @@ async function bgSyncCheck() {
     if ('sim_total' in st) renderSimIndexStatus(st);
     applyAnimStatus(st);
     applyPhStatus(st);
-    if (typeof st.tomato_version === 'number' && st.tomato_version !== lastTomatoVersion) { lastTomatoVersion = st.tomato_version; refreshTomatoFlags(); }
+    applyTomatoCount(st);
+    if (typeof st.tomato_version === 'number' && st.tomato_version !== lastTomatoVersion) {
+      const firstTomato = lastTomatoVersion === null; lastTomatoVersion = st.tomato_version;
+      // 正在看「混淆图」：新认出的补进来、标成「不是」的拿掉（保持滚动位置）；其它来源只换这一页的缩略图和标注
+      if (!firstTomato && $('sourceFilter').value === 'tomato' && !isScanning && !pageDragging) runQuery({ keepScroll: true }); else refreshTomatoFlags();
+    }
     if (!st.scanning && applyLibraryMode(st.qq_library)) { resetPageAndQuery(); return; }
     if (!st.scanning && st.version && st.version !== lastDataVersion) {
       const verDelta = st.version - lastDataVersion;
@@ -2310,8 +2336,16 @@ function updateSourceCounts(s) {
   const n = k => s[k] || 0, meta = n('meta') || Math.max(0, n('all') - n('none')); // 有元数据 = 全部 − 无数据
   Array.from($('sourceFilter').options).forEach(o => {
     if (o.value === 'anim') { o.text = animOptionText(); return; }
+    if (o.value === 'tomato') { o.text = `${SOURCE_LABEL.tomato} (${tomatoCount})`; return; }
     o.text = `${SOURCE_LABEL[o.value] || o.value} (${o.value === 'meta' ? meta : n(o.value)})`;
   });
+}
+// 混淆图（小番茄）：不在扫描时全部检查，网格显示到的图才在后台检查（每张只查一次），所以张数 = 目前已经认出来的
+let tomatoCount = 0;
+function applyTomatoCount(st) {
+  if (typeof st.tomato_count !== 'number' || st.tomato_count === tomatoCount) return;
+  tomatoCount = st.tomato_count;
+  const o = $('sourceFilter').querySelector("option[value='tomato']"); if (o) o.text = `${SOURCE_LABEL.tomato} (${tomatoCount})`;
 }
 // 动图（GIF / WebP）：后台按文件内容逐张识别，识别完之前张数后面标进度
 let lastSourceStats = {}, animInfo = { count: 0, done: 0, total: 0, running: false, version: -1 };
@@ -2450,7 +2484,7 @@ function renderGrid(opts) {
   $('selBar').style.display = checkedIds.size > 0 ? 'flex' : 'none'; // 只有勾选了图片才显示，平时把空间让给图片
   if (currentItems.length === 0) {
     grid.innerHTML = ''; empty.style.display = 'block'; pager.style.display = 'none';
-    empty.textContent = $('sourceFilter').value === 'anim' && animIncomplete() ? `后台正在识别动图（已检查 ${animInfo.done} / ${animInfo.total} 张），认出来的会自动出现在这里` : similarState ? '没有找到相似的图：可以在上方把「相似程度」改成「宽松」试试；后台相似图索引没建完时，没算到的图也找不到' : activeFilterList().length ? '没有符合筛选条件的图片（可以在上方关掉几个筛选条件，或点「重置」）'
+    empty.textContent = $('sourceFilter').value === 'anim' && animIncomplete() ? `后台正在识别动图（已检查 ${animInfo.done} / ${animInfo.total} 张），认出来的会自动出现在这里` : $('sourceFilter').value === 'tomato' && !activeFilterList().some(f => f.key !== 'source') ? '还没有认出混淆图：网格里显示过的图会在后台检查是不是小番茄混淆图（每张只查一次），认出来的会自动出现在这里；没认出来的可以在大图里点「解混淆」' : similarState ? '没有找到相似的图：可以在上方把「相似程度」改成「宽松」试试；后台相似图索引没建完时，没算到的图也找不到' : activeFilterList().length ? '没有符合筛选条件的图片（可以在上方关掉几个筛选条件，或点「重置」）'
       : (lastScannedFolder ? '这个文件夹里没有找到图片（图片在子文件夹里的话，勾上「包含子目录」再点「扫描 / 刷新」）' : '还没有选图库：点左上角「选择图库目录」开始，或者把图片拖进来查看元数据');
     refreshCheckedUI(); return;
   }
@@ -2650,7 +2684,7 @@ function renderSubdirOptions() {
 function renderModelOptions(keep) {
   const sel = document.getElementById('modelFilter');
   const cur = keep === undefined ? sel.value : keep;
-  const srcRaw = document.getElementById('sourceFilter').value, src = srcRaw === 'meta' || srcRaw === 'anim' ? 'all' : srcRaw; // 有元数据 / 动图：模型列表同全部来源
+  const srcRaw = document.getElementById('sourceFilter').value, src = srcRaw === 'meta' || srcRaw === 'anim' || srcRaw === 'tomato' ? 'all' : srcRaw; // 有元数据 / 动图 / 混淆图：模型列表同全部来源
   const list = (facets && facets.families) || [];
   let html = `<option value=''>全部模型</option>`;
   if (src === 'none' || src === 'filtered') { sel.innerHTML = html; sel.value = ''; sel.disabled = true; return; } // 无数据 / 过滤图：没有可选的模型
@@ -3524,6 +3558,20 @@ async function copySelectedImage() {
   if (res.error) return toast('复制失败：' + res.error, 'err');
   toast(res.with_bitmap ? '已复制图片：可直接粘贴到 QQ（原文件）或网页 / 画图软件' : '已复制原文件（这种格式生成不了位图，粘贴到网页可能无效）', 'ok', { timeout: 3000 });
 }
+// ===== 导入到 Takoma（v1.45，TakomaImport.cs）：后台把图片放进剪贴板，切到浏览器里已开的 Takoma 生图页（没有就新开），确认无误后替你按 Ctrl+V =====
+let takomaBusy = false;
+async function importToTakoma() {
+  const it = selectedItem; if (!it || takomaBusy) return;
+  takomaBusy = true; const btn = $('btnTakoma'); if (btn) btn.disabled = true;
+  const closeTip = toast('正在导入到 Takoma…', '', { timeout: 40000 });
+  let res;
+  try { res = await api('/api/takoma_import', { id: it.id }); } finally { takomaBusy = false; if (btn) btn.disabled = false; closeTip(); }
+  if (res.error) return toast('导入失败：' + res.error, 'err');
+  if (res.pasted) toast(res.firefox ? '已切到 Firefox 里的 Takoma 并粘贴；没弹出导入窗口的话，在 Takoma 里点一下再按 Ctrl+V' : `已${res.opened ? '打开' : '切到'} ${res.browser} 里的 Takoma 并粘贴`, 'ok', { timeout: 4000 });
+  else toast(`图片已复制到剪贴板。${res.reason}，请在 Takoma 里按 Ctrl+V`, 'warn', { timeout: 9000 });
+}
+// 按钮图标用顶栏 Takoma 入口的同一张图（不在页面里再存一份）
+document.querySelectorAll('.tk-ico').forEach(i => { const s = document.querySelector('.takoma-link img'); if (s) i.src = s.src; });
 // ===== 找相似图：后台按「指纹」比较（SimIndex.cs）；进入后网格只显示和目标相似的图，按相似度排序 =====
 let similarState = null; // { id, name, level }
 function startSimilar(it) {
@@ -3589,10 +3637,10 @@ function renderSimIndexStatus(st) {
   else if (st.sim_running) el.textContent = `后台建立中：当前图库 ${pct(done, total)}${all}`;
   else el.textContent = total ? `当前图库 ${pct(done, total)}${all}` : '图库建好以后自动开始';
 }
-// ===== 图库里的小番茄混淆图（公开 v1.0）：后台检查显示过的「无数据」图，认出来以后换成还原后的缩略图 / 预览，并标「混淆图」 =====
+// ===== 图库里的小番茄混淆图（公开 v1.0）：后台检查显示过的图（v1.45 起带元数据的也查），认出来以后换成还原后的缩略图 / 预览，并标「混淆图」 =====
 let lastTomatoVersion = null;
 async function refreshTomatoFlags() {
-  const ids = currentItems.filter(x => x.source === 'none' && !x.tomato).map(x => x.id);
+  const ids = currentItems.filter(x => !x.tomato).map(x => x.id);
   if (!ids.length) return;
   const res = await api('/api/tomato_flags', { ids });
   if (!res.ok || !res.ids || !res.ids.length) return;
