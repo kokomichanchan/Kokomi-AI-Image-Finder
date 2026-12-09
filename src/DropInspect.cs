@@ -97,15 +97,22 @@ namespace TiefseeFilterApp
             MetaResult meta = ClassifyMetadata(file, true, false);
             if (meta.ReadFailed) return new Dictionary<string, object> { { "error", "读取这张图失败，请再拖一次" } };
             // 没读出元数据：看看是不是被小番茄混淆过（打乱像素躲审核），是的话换成还原后的图，再从它身上读元数据（NAI 隐写会跟着还原回来）
+            // v1.45：带元数据的 PNG 也看（有的混淆工具把原图的文本块原样留着），还原图里放回原来的文本块
             bool untomato = false;
-            if (meta.Source == "none")
+            bool hadMeta = meta.Source != "none";
+            if (!hadMeta || ext == ".png")
             {
                 string tomatoDetail;
                 string restored = TryUndoTomato(file, Path.Combine(DropDir, "drop_" + md5 + "_restored.png"), out tomatoDetail);
+                if (restored != null && hadMeta)
+                {
+                    try { File.WriteAllBytes(restored, CopyPngTextChunks(file, File.ReadAllBytes(restored))); }
+                    catch (Exception ex) { LogWarn("还原图写回文本块失败：" + ex.Message); }
+                }
                 if (restored != null)
                 {
                     MetaResult meta2 = ClassifyMetadata(restored, true, false);
-                    if (!meta2.ReadFailed)
+                    if (!meta2.ReadFailed && !(hadMeta && meta2.Source == "none")) // 文本块没放回去（不该发生）：宁可不还原，也不丢元数据
                     {
                         try { File.Delete(file); } catch { }
                         file = restored; meta = meta2; untomato = true;
@@ -113,7 +120,7 @@ namespace TiefseeFilterApp
                         displayName = (string.IsNullOrEmpty(stem) ? "拖入的图片" : stem) + "_已还原.png";
                     }
                 }
-                LogInfo("小番茄混淆检查：" + (untomato ? "是，已还原（来源 " + meta.Source + "）" : "不是") + "，" + tomatoDetail);
+                if (untomato || !hadMeta) LogInfo("小番茄混淆检查：" + (untomato ? "是，已还原（来源 " + meta.Source + "）" : "不是") + "，" + tomatoDetail);
             }
             var rec = NewRecordFromMeta(new FileInfo(file), meta, "");
             rec.name = displayName;
@@ -148,7 +155,11 @@ namespace TiefseeFilterApp
             int[] outPx = ForceTomatoPixels(px, w, h, out dir, out ratio, out detail);
             string md5 = string.IsNullOrEmpty(rec.md5) ? Guid.NewGuid().ToString("N") : rec.md5;
             string outFile = Path.Combine(DropDir, "drop_" + md5 + "_manual" + dir + ".png");
-            try { SaveArgbPng(outPx, w, h, alpha, outFile); }
+            try
+            {
+                SaveArgbPng(outPx, w, h, alpha, outFile);
+                if (rec.source != "none") File.WriteAllBytes(outFile, CopyPngTextChunks(rec.path, File.ReadAllBytes(outFile))); // 原图带的文本块放回去
+            }
             catch (Exception ex) { return new Dictionary<string, object> { { "error", "保存还原图失败：" + ex.Message } }; }
             MetaResult meta = ClassifyMetadata(outFile, true, false);
             var nrec = NewRecordFromMeta(new FileInfo(outFile), meta, "");

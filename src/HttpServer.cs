@@ -251,8 +251,10 @@ namespace TiefseeFilterApp
                 if (path == "/api/scan_status")
                 {
                     Dictionary<string, object> payload;
+                    List<ImageRecord> recsNow;
                     lock (_stateLock)
                     {
+                        recsNow = _scanning ? null : _records;
                         payload = new Dictionary<string, object>
                         {
                             { "scanning", _scanning }, { "total", _total }, { "done", _done },
@@ -275,6 +277,7 @@ namespace TiefseeFilterApp
                             { "run_id", RunId }, { "build", KokomiBuild.BuildInfo.BuiltAt }, { "app_version", AppVersionText }
                         };
                     }
+                    if (recsNow != null) payload["tomato_count"] = TomatoCountIn(recsNow); // 来源下拉「混淆图 (N)」：当前图库里认出的混淆图张数（扫描中不给，网页保留上次的）
                     payload["data_warnings"] = GetDataWarnings();
                     payload["fav_counts"] = GetFavCounts();
                     SendJson(ns, payload);
@@ -452,6 +455,7 @@ namespace TiefseeFilterApp
                     SendJson(ns, path == "/api/copy_image" ? CopyImageToClipboard(crec) : CopyTomatoToClipboard(crec));
                     return;
                 }
+                if (path == "/api/takoma_import") { SendJson(ns, ImportToTakoma(GetRecordById(GetBodyInt(body, "id", -1)))); return; } // 复制图片 → 切到 Takoma → 替用户按 Ctrl+V
                 if (path == "/api/tomato_flags") { SendJson(ns, GetTomatoFlags(GetBodyIntList(body, "ids"))); return; }
                 if (path == "/api/tomato_mark") { SendJson(ns, MarkTomato(GetRecordById(GetBodyInt(body, "id", -1)), GetBodyBool(body, "tomato", false))); return; }
                 if (path == "/api/drop_untomato") { SendJson(ns, ForceUntomatoDrop(GetRecordById(GetBodyInt(body, "id", -1)))); return; } // 拖入的图手动解混淆

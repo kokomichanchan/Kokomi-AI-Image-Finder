@@ -8,7 +8,9 @@ using System.Threading;
 namespace TiefseeFilterApp
 {
     // === 图库里的小番茄混淆图：自动认出来、缩略图 / 预览 / 大图显示还原后的样子（公开 v1.0，2026-12-03）===
-    // · 只检查「无数据」、30KB 以上、约 450×450 以上的图（表情包、小截图不可能是混淆图，也省时间）。
+    // · 只检查 30KB 以上、约 450×450 以上的图（表情包、小截图不可能是混淆图，也省时间）。
+    //   v1.45 起带元数据的图也检查：有的混淆工具会把原图的 PNG 文本块（ComfyUI 工作流等）原样留着，以前只查「无数据」的图就漏掉了；
+    //   这种图还原后的 PNG 会把原来的文本块放回去（复制 / 拖出 / 保存的图照样带生成参数）。
     // · 不在扫描时全部检查（33 万张要好几个小时），而是网格里显示到哪一页，就把那一页还没检查过的图排进一个低优先级后台线程；
     //   结果记在 tomato_checked.tsv（路径|修改时间|大小 → 0/1，可以随时删，删了就重新检查），所以每张图只检查一次。
     // · 发现混淆图后 _tomatoVersion + 1，网页轮询到变化时刷新这一页的缩略图和标注。
@@ -79,8 +81,91 @@ namespace TiefseeFilterApp
 
         private static bool IsTomatoCandidate(ImageRecord r)
         {
-            if (r == null || r.source != "none" || r.size < 30 * 1024 || r.origin_tag == "drop") return false;
+            if (r == null || r.size < 30 * 1024 || r.origin_tag == "drop") return false;
             return !r.path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 认定是混淆图的文件路径快照（来源「混淆图」筛选、统计张数用）：先按路径粗筛，再用完整的键（含修改时间、大小）核对。
+        private static HashSet<string> _tomatoSnapPaths;                      // 在 _tomatoLock 内访问
+        private static int _tomatoSnapVer = -1;
+        private static HashSet<string> TomatoPathSnapshot()
+        {
+            lock (_tomatoLock)
+            {
+                EnsureTomatoIndexLoadedLocked();
+                if (_tomatoSnapPaths == null || _tomatoSnapVer != _tomatoVersion)
+                {
+                    var s = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var kv in _tomatoIndex)
+                    {
+                        if (!kv.Value) continue;
+                        int b2 = kv.Key.LastIndexOf('|'), b1 = b2 > 0 ? kv.Key.LastIndexOf('|', b2 - 1) : -1; // 键 = 小写路径|修改时间|大小
+                        if (b1 > 0) s.Add(kv.Key.Substring(0, b1));
+                    }
+                    _tomatoSnapPaths = s; _tomatoSnapVer = _tomatoVersion;
+                }
+                return _tomatoSnapPaths;
+            }
+        }
+
+        // 当前图库里认出的混淆图张数（来源下拉「混淆图 (N)」）：混淆图标记或图库记录变了才重算
+        private static readonly object _tomatoCountLock = new object();
+        private static int _tomatoCountVer = -1, _tomatoCountLen = -1, _tomatoCountVal;
+        private static List<ImageRecord> _tomatoCountList;
+        private static int TomatoCountIn(List<ImageRecord> recs)
+        {
+            if (recs == null) return 0;
+            int ver = _tomatoVersion;
+            lock (_tomatoCountLock)
+                if (ver == _tomatoCountVer && ReferenceEquals(recs, _tomatoCountList) && recs.Count == _tomatoCountLen) return _tomatoCountVal;
+            var paths = TomatoPathSnapshot();
+            int n = 0;
+            if (paths.Count > 0) foreach (var r in recs) if (r != null && paths.Contains(r.path) && IsTomatoRecord(r)) n++;
+            lock (_tomatoCountLock) { _tomatoCountVer = ver; _tomatoCountList = recs; _tomatoCountLen = recs.Count; _tomatoCountVal = n; }
+            return n;
+        }
+
+        /// <summary>
+        /// 把源文件（PNG）里的文本块（tEXt / zTXt / iTXt：ComfyUI 工作流、A1111 / NAI 参数等）原样放进还原后的 PNG（插在 IHDR 后面）。
+        /// 带元数据的混淆图还原后，复制 / 拖出 / 保存的图照样带着生成参数。源文件不是 PNG、没有文本块或读不了时原样返回。
+        /// </summary>
+        private static byte[] CopyPngTextChunks(string srcFile, byte[] png)
+        {
+            try { return CopyPngTextChunks(ReadAllBytesShared(srcFile), png); }
+            catch (Exception) { return png; }
+        }
+
+        private static byte[] CopyPngTextChunks(byte[] src, byte[] png)
+        {
+            if (src == null || png == null || src.Length < 33 || png.Length < 33 || !HasPngSig(src) || !HasPngSig(png)) return png;
+            if (Encoding.ASCII.GetString(png, 12, 4) != "IHDR") return png;
+            using (var text = new MemoryStream())
+            {
+                long i = 8;
+                while (i + 12 <= src.Length)
+                {
+                    long len = ((long)src[i] << 24) | ((long)src[i + 1] << 16) | ((long)src[i + 2] << 8) | src[i + 3];
+                    if (i + 12 + len > src.Length) break;
+                    string type = Encoding.ASCII.GetString(src, (int)i + 4, 4);
+                    if (type == "tEXt" || type == "zTXt" || type == "iTXt") text.Write(src, (int)i, (int)(12 + len)); // 长度 + 类型 + 内容 + CRC 原样搬
+                    if (type == "IEND") break;
+                    i += 12 + len;
+                }
+                if (text.Length == 0) return png;
+                int ihdrLen = (png[8] << 24) | (png[9] << 16) | (png[10] << 8) | png[11];
+                int at = 8 + 12 + ihdrLen;
+                if (ihdrLen < 0 || at > png.Length) return png;
+                using (var o = new MemoryStream(png.Length + (int)text.Length))
+                {
+                    o.Write(png, 0, at); text.WriteTo(o); o.Write(png, at, png.Length - at);
+                    return o.ToArray();
+                }
+            }
+        }
+
+        private static bool HasPngSig(byte[] b)
+        {
+            return b.Length >= 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 && b[4] == 0x0D && b[5] == 0x0A && b[6] == 0x1A && b[7] == 0x0A;
         }
 
         /// <summary>列表接口调用：把这一页里还没检查过的图排进后台检查，排在最前面（最新看的先查）。</summary>
@@ -219,6 +304,7 @@ namespace TiefseeFilterApp
             try
             {
                 byte[] png = EncodeArgbPng(restored, w, h, alpha);
+                if (r.source != "none") png = CopyPngTextChunks(r.path, png); // 带元数据的混淆图：还原图也带上原来的生成参数
                 RememberTomatoPng(key, png);
                 byte[] thumb = null;
                 try { thumb = RenderThumbJpegWic(png); } catch { try { thumb = RenderThumbJpeg(png); } catch { } }
@@ -309,6 +395,7 @@ namespace TiefseeFilterApp
                 if (spx != null)
                 {
                     byte[] spng = EncodeArgbPng(ApplyTomatoDir(spx, w, h, ts.Dir), w, h, alpha);
+                    if (r.source != "none") spng = CopyPngTextChunks(r.path, spng);
                     RememberTomatoPng(key, spng);
                     return spng;
                 }
@@ -320,6 +407,7 @@ namespace TiefseeFilterApp
             int[] restored = DetectTomatoPixels(px, w, h, out detail);
             if (restored == null) return null;
             byte[] png = EncodeArgbPng(restored, w, h, alpha);
+            if (r.source != "none") png = CopyPngTextChunks(r.path, png);
             RememberTomatoPng(key, png);
             return png;
         }

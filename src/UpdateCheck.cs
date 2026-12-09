@@ -14,7 +14,7 @@ namespace TiefseeFilterApp
     // 启动约 30 秒后（之后每 24 小时）读一次 GitHub 上发布仓库的最新版本：
     //   https://api.github.com/repos/kokomichanchan/Kokomi-AI-Image-Finder/releases/latest
     // 只是一个公开的 GET 请求，不带任何用户信息（User-Agent 是固定的程序名）；配置 auto_check_update = false 可以关掉。
-    // 有新版本时网页顶部提示；用户点「下载并安装」才下载安装包（只认这个仓库 Releases 里名字符合「Kokomi-AI-Image-Finder-Setup-v版本号.exe」或「扣扣米原图检索器_安装升级_v版本号.exe」的文件），
+    // 有新版本时网页顶部提示；用户点「下载并安装」时网页先让后台重新查一次（/api/update_check，免得装上的是几小时前查到、已经不是最新的版本），确认后才下载安装包（只认这个仓库 Releases 里名字符合「Kokomi-AI-Image-Finder-Setup-v版本号.exe」或「扣扣米原图检索器_安装升级_v版本号.exe」的文件），
     // 核对大小（GitHub 提供 sha256 时也核对），然后以 --dir=本程序目录 --auto 运行安装包：安装包会关掉本程序、换上新版、再启动。
     // 国内备用（2026-12-05）：GitHub 查不到（连不上、超时、次数用完）时改查 Gitee 上的同名镜像仓库；下载时一个地址失败就换另一个。
     // Gitee 的接口不给文件大小和校验码，校验码从更新说明里「SHA-256」那串 64 位十六进制取；既没有校验码也不知道大小时不自动安装。
@@ -158,10 +158,22 @@ namespace TiefseeFilterApp
                 if (res != null) { res["github_error"] = ghErr; LogInfo("检查更新：连不上 GitHub（" + ghErr + "），改查 Gitee"); }
                 else
                 {
-                    res = new Dictionary<string, object> { { "current", current }, { "checked_at", DateTime.Now.ToString("yyyy-MM-dd HH:mm") }, { "page", UpdatePage },
-                        { "ok", false }, { "error", "连不上 GitHub（" + ghErr + "），Gitee 也连不上（" + geErr + "）" } };
-                    lock (_updLock) { _updInfo = res; }
-                    LogInfo("检查更新：" + res["error"]);
+                    string msg = "连不上 GitHub（" + ghErr + "），Gitee 也连不上（" + geErr + "）";
+                    // 以前查到过结果时留着它（网页上的新版本提示不消失，「下载并安装」照样按它装），只记下这次没查成
+                    lock (_updLock)
+                    {
+                        var prev = _updInfo;
+                        if (prev != null && prev.ContainsKey("ok") && prev["ok"] is bool && (bool)prev["ok"])
+                        {
+                            res = new Dictionary<string, object>(prev);
+                            res["check_error"] = msg; res["check_error_at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+                        }
+                        else
+                            res = new Dictionary<string, object> { { "current", current }, { "checked_at", DateTime.Now.ToString("yyyy-MM-dd HH:mm") }, { "page", UpdatePage },
+                                { "ok", false }, { "error", msg } };
+                        _updInfo = res;
+                    }
+                    LogInfo("检查更新：" + msg + (res.ContainsKey("check_error") ? "（沿用 " + res["checked_at"] + " 查到的结果）" : ""));
                     return res;
                 }
             }
@@ -214,7 +226,8 @@ namespace TiefseeFilterApp
             bool hasDigest = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) && digest.Length == 7 + 64;
             if (!hasDigest && expectSize <= 0) return new Dictionary<string, object> { { "error", "这个版本没有校验码，没法确认下载的文件完整无误，请到发布页手动下载。" }, { "page", page } };
             if (Interlocked.CompareExchange(ref _updBusy, 1, 0) != 0) return new Dictionary<string, object> { { "error", "正在下载，请稍等。" } };
-            _updProgress = "正在下载新版安装包…";
+            string verText = info.ContainsKey("latest") ? " v" + info["latest"] : "";
+            _updProgress = "正在下载新版" + verText + " 安装包…";
             var th = new Thread(() =>
             {
                 try
@@ -227,7 +240,7 @@ namespace TiefseeFilterApp
                     {
                         string url = urls[ui];
                         string where = IsGitHubHost(new Uri(url).Host) ? "GitHub" : "Gitee";
-                        _updProgress = (ui == 0 ? "" : "上一个地址失败，") + "正在从 " + where + " 下载新版安装包…";
+                        _updProgress = (ui == 0 ? "" : "上一个地址失败，") + "正在从 " + where + " 下载新版" + verText + " 安装包…";
                         try
                         {
                             got = DownloadUpdateFile(url, part, expectSize, where);

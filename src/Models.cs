@@ -69,6 +69,8 @@ namespace TiefseeFilterApp
         public List<PhRule> ph_rules = null;
         public List<string> ph_exceptions = new List<string>();           // 后台给图片算相似图指纹（SimIndex.cs）；false = 不在后台算，只在找相似图时当场算目标那一张
         public string skip_update_version = "";
+        // 导入到 Takoma（v1.45）：上次在哪个浏览器里找到 Takoma 生图页（程序完整路径）；没开着 Takoma 时用它新开（Takoma 要登录，换浏览器打开没法用）
+        public string takoma_browser = "";
         // 2026-12-02：启动时就在后台载入上次的图库（打开网页即可用），需要记住上次扫描的两个选项
         public bool last_recursive = true;
         public bool last_stealth = true;
