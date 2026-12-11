@@ -160,7 +160,7 @@ namespace TiefseeFilterApp
                 string[] lines = (c.value ?? "").Replace("\r", "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                 if (c.op == "eq_any" || c.op == "not_any")
                     cc.EqSet = new HashSet<string>(lines.Select(x => c.field == "seed" ? x : NormPh(x)), StringComparer.Ordinal);
-                else if (c.op == "contains_any") cc.ContainsList = lines.Select(x => x.ToLowerInvariant()).ToList();
+                else if (c.op == "contains_any") cc.ContainsList = lines.Select(x => NormQuotes(x.ToLowerInvariant())).ToList();
                 else if (c.op == "regex") cc.Re = new Regex(c.value ?? "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
                 else if (!PhNoValueOps.Contains(c.op) && c.field != "source") double.TryParse((c.value ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out cc.Num);
                 cr.Conds.Add(cc);
@@ -175,13 +175,21 @@ namespace TiefseeFilterApp
             return list;
         }
 
-        /// <summary>「等于」比较用：不分大小写、合并空白、去掉首尾空格和末尾的省略号 / 感叹号等标点。</summary>
+        /// <summary>弯引号 / 撇号统一成直的（’ ‘ ′ → '，“ ” ″ → "）：There’s nothing here 和 There's nothing here 算一样（v1.46）。</summary>
+        internal static string NormQuotes(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s ?? "";
+            return s.Replace('\u2019', '\'').Replace('\u2018', '\'').Replace('\u2032', '\'').Replace('\uFF07', '\'')
+                    .Replace('\u201C', '"').Replace('\u201D', '"').Replace('\u2033', '"').Replace('\uFF02', '"');
+        }
+
+        /// <summary>「等于」比较用：不分大小写、合并空白、引号统一、去掉首尾空格和末尾的省略号 / 感叹号等标点。</summary>
         internal static string NormPh(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";
             var sb = new StringBuilder(s.Length);
             bool space = false;
-            foreach (char ch in s.Trim())
+            foreach (char ch in NormQuotes(s).Trim())
             {
                 char c = ch == '　' ? ' ' : ch;
                 if (char.IsWhiteSpace(c)) { if (!space) sb.Append(' '); space = true; continue; }
@@ -272,7 +280,7 @@ namespace TiefseeFilterApp
             {
                 case "eq_any": return c.EqSet != null && c.EqSet.Contains(NormPh(text));
                 case "not_any": return c.EqSet != null && !c.EqSet.Contains(NormPh(text));
-                case "contains_any": { string low = text.ToLowerInvariant(); return c.ContainsList != null && c.ContainsList.Any(x => low.IndexOf(x, StringComparison.Ordinal) >= 0); }
+                case "contains_any": { string low = NormQuotes(text.ToLowerInvariant()); return c.ContainsList != null && c.ContainsList.Any(x => low.IndexOf(x, StringComparison.Ordinal) >= 0); }
                 case "empty": return text.Trim().Length == 0;
                 case "regex": try { return c.Re != null && c.Re.IsMatch(text); } catch (RegexMatchTimeoutException) { return false; }
             }

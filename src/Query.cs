@@ -33,6 +33,8 @@ namespace TiefseeFilterApp
                 group = GetBodyStr(body, "group", "").Trim(),
                 subdir = GetBodyStr(body, "subdir", "").Trim().Trim('\\', '/')
             };
+            spec.star_scope = GetBodyStr(body, "star_scope", "all").Trim();
+            if (spec.star_scope.Length == 0) spec.star_scope = "all";
             spec.similar_to = GetBodyInt(body, "similar_to", -1);
             spec.similar_level = GetBodyStr(body, "similar_level", "normal");
             spec.similar_scope = GetBodyStr(body, "similar_scope", "all").Trim().ToLowerInvariant() == "current" ? "current" : "all";
@@ -82,6 +84,8 @@ namespace TiefseeFilterApp
                 favSnap = _config.fav_qqs != null ? new List<QqFavorite>(_config.fav_qqs) : new List<QqFavorite>();
                 snapshot = new List<ImageRecord>(_records);
             }
+            // 只看星标、范围不是当前图库（v1.46，默认「全部图库」）：候选换成全部已有图库（或指定的那个）里打了星标的图
+            if (spec.starred_only && !IsCurrentStarScope(spec.star_scope)) snapshot = StarredAcrossLibraries(spec.star_scope, snapshot);
             foreach (var f in favSnap) if (f != null && !string.IsNullOrEmpty(f.qq)) favSet.Add(f.qq);
 
             foreach (string rawTok in (spec.qq ?? "").Split(new char[] { ',', '，', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
@@ -300,7 +304,13 @@ namespace TiefseeFilterApp
                 var found = FindSimilarHits(simTarget, spec.similar_threshold, spec.similar_rot, spec.similar_flip, spec.similar_scope != "current", out simHashed, out simAll, out simRemoved);
                 matched = new List<ImageRecord>(found.Count);
                 simDist = new Dictionary<ImageRecord, int>(found.Count);
-                foreach (var h in found) { if (simDist.ContainsKey(h.Rec)) continue; matched.Add(h.Rec); simDist[h.Rec] = h.Dp; if (h.IsTarget) simTargetHit = h.Rec; }
+                bool phOn = _config.ph_filter; // 过滤总开关打开时，命中过滤规则的图在找相似图结果里也不出现（目标图本身除外，v1.46）
+                foreach (var h in found)
+                {
+                    if (simDist.ContainsKey(h.Rec)) continue;
+                    if (phOn && !h.IsTarget && PhRuleOf(h.Rec) != null) continue;
+                    matched.Add(h.Rec); simDist[h.Rec] = h.Dp; if (h.IsTarget) simTargetHit = h.Rec;
+                }
             }
             else matched = FilterMatchedRecords(spec);
             int total = matched.Count;
@@ -342,9 +352,9 @@ namespace TiefseeFilterApp
                     {
                         item["sim"] = (int)Math.Round((64 - sd) * 100.0 / 64);
                         if (ReferenceEquals(r, simTargetHit)) item["is_target"] = true;
-                        string lib = ForeignLibName(r.id);
-                        if (lib != null) item["lib"] = lib; // 不在当前图库：在哪个图库里
                     }
+                    string lib = ForeignLibName(r.id);
+                    if (lib != null) item["lib"] = lib; // 不在当前图库（找相似图 / 看全部图库的星标时）：在哪个图库里
                     long t;
                     if (starTimes != null && starTimes.TryGetValue(StarKeyOf(r), out t) && t > 0)
                         item["starred_at"] = epoch.AddMilliseconds(t).ToLocalTime().ToString("yyyy-MM-dd HH:mm");

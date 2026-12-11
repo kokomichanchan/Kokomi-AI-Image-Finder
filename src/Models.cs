@@ -94,6 +94,7 @@ namespace TiefseeFilterApp
         public string sort = "new";   // new / old / size_desc / size_asc / star_new / star_old（按加星标时间，v2.7）
         public bool fav_only = false; // 仅看已收藏 QQ
         public bool starred_only = false; // 仅看星标图片
+        public string star_scope = "all";  // 只看星标的范围（v1.46）：all = 「已有图库」里的全部图库（默认）/ current = 当前图库 / 某个图库的路径
         public string date_from = ""; // 本地日期 yyyy-MM-dd（含当天），空 = 不限
         public string date_to = "";   // 本地日期 yyyy-MM-dd（含当天），空 = 不限
         public string group = "";     // 群号：图片在该群出现过；"unknown" = 来源档案里没有记录；空 = 不限

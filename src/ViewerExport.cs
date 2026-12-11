@@ -216,6 +216,7 @@ namespace TiefseeFilterApp
                 _dataVersion++;
             }
             AppendCacheEntries(cacheAdds);
+            _simGlobalDirty = true; // 全部图库列表（看全部图库的星标、找相似图）按新路径重建
             MoveStarsForPaths(starMoves);
         }
 

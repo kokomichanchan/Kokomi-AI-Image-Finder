@@ -240,6 +240,48 @@ namespace TiefseeFilterApp
             return new Dictionary<string, object> { { "ok", true }, { "ph", rec.phRule ?? "" }, { "ph_exc", rec.phExcRule ?? "" } };
         }
 
+        /// <summary>
+        /// /api/ph_explain?id=（v1.46）：这张图为什么（没）被过滤——过滤看到的内容（按缓存提示词拆出的正向 / 负向 / 角色词…）
+        /// + 每条规则的每个条件满足没有。给用户自己排查（有人反馈「开着过滤、加了规则还会出现」）。
+        /// </summary>
+        private static Dictionary<string, object> ExplainPh(ImageRecord r)
+        {
+            if (r == null) return new Dictionary<string, object> { { "error", "找不到这张图，请刷新后重试" } };
+            var inp = PhInputOf(r);
+            HashSet<string> exc; lock (_phLock) { exc = _phExceptions; }
+            var rules = new List<object>();
+            foreach (var rule in CurrentPhRules())
+            {
+                if (rule == null) continue;
+                string err = ValidatePhRule(rule);
+                var cr = err == null ? CompilePhRule(rule) : null;
+                var conds = new List<object>();
+                bool all = cr != null && inp.Source != "none";
+                for (int i = 0; rule.conditions != null && i < rule.conditions.Count; i++)
+                {
+                    var c = rule.conditions[i];
+                    bool ok = cr != null && i < cr.Conds.Count && inp.Source != "none" && MatchPhCondition(cr.Conds[i], inp);
+                    if (!ok) all = false;
+                    conds.Add(new Dictionary<string, object> { { "field", c.field ?? "" }, { "op", c.op ?? "" }, { "value", c.value ?? "" }, { "ok", ok }, { "waiting_params", PhParamFields.Contains(c.field ?? "") && inp.Params == null } });
+                }
+                rules.Add(new Dictionary<string, object> { { "name", rule.name ?? "" }, { "enabled", rule.enabled }, { "error", err ?? "" }, { "matched", rule.enabled && all }, { "conditions", conds } });
+            }
+            object prm = null;
+            if (inp.Params != null)
+            {
+                var p = inp.Params;
+                prm = new Dictionary<string, object> { { "size", p.W >= 0 ? p.W + "×" + p.H : "" }, { "actual", p.AW > 0 ? p.AW + "×" + p.AH : "" }, { "steps", double.IsNaN(p.Steps) ? "" : p.Steps.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                    { "cfg", double.IsNaN(p.Cfg) ? "" : p.Cfg.ToString(System.Globalization.CultureInfo.InvariantCulture) }, { "seed", p.Seed ?? "" }, { "sampler", p.Sampler ?? "" }, { "software", p.Software ?? "" } };
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "id", r.id }, { "name", r.name ?? "" }, { "filter_on", _config.ph_filter }, { "exception", exc.Contains(PhKey(r)) }, { "hit", PhRuleOf(r) ?? "" },
+                { "input", new Dictionary<string, object> { { "source", inp.Source }, { "model", inp.Model }, { "positive", inp.Positive }, { "negative", inp.Negative },
+                    { "characters", inp.Characters }, { "tags", inp.Tags }, { "pos_chars", inp.PosChars }, { "all_chars", inp.AllChars }, { "params", prm } } },
+                { "rules", rules }
+            };
+        }
+
         // ---------- 后台读参数（image_params.tsv） ----------
         private static string PhParamsPath { get { return Path.Combine(AppDir, "image_params.tsv"); } }
         private static readonly object _prmLock = new object();

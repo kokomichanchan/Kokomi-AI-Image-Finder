@@ -214,6 +214,7 @@ namespace TiefseeFilterApp
                     return;
                 }
                 if (path == "/api/facets") { SendJson(ns, GetFacets()); return; }
+                if (path == "/api/star_scopes") { SendJson(ns, GetStarScopes()); return; } // 星标按钮旁的下拉：各图库的星标张数
                 if (path == "/api/thumb")
                 {
                     var rec = GetRecordById(ParseQueryInt(query, "id", -1));
@@ -300,6 +301,7 @@ namespace TiefseeFilterApp
                     return;
                 }
                 if (path == "/api/ph_rules" && method == "GET") { SendJson(ns, GetPhRulesPayload()); return; }   // 过滤图规则（PlaceholderFilter.cs）
+                if (path == "/api/ph_explain") { SendJson(ns, ExplainPh(GetRecordById(ParseQueryInt(query, "id", -1)))); return; } // 这张图为什么（没）被过滤
                 if (path == "/api/drag_info") { SendJson(ns, GetDragInfo(GetRecordById(ParseQueryInt(query, "id", -1)))); return; }
                 if (path == "/api/img_dims") { SendJson(ns, GetImageDims(GetRecordById(ParseQueryInt(query, "id", -1)))); return; }   // 分辨率（右栏 / 大图信息栏）
                 SendStatus(ns, 404, "Not Found");
