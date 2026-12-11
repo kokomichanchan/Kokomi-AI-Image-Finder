@@ -457,6 +457,7 @@ namespace TiefseeFilterApp
                     SendJson(ns, path == "/api/copy_image" ? CopyImageToClipboard(crec) : CopyTomatoToClipboard(crec));
                     return;
                 }
+                if (path == "/api/takoma_focus") { SendJson(ns, FocusTakoma()); return; } // 左上角 Takoma 图标：已开着就切过去，没开再新开
                 if (path == "/api/takoma_import") { SendJson(ns, ImportToTakoma(GetRecordById(GetBodyInt(body, "id", -1)))); return; } // 复制图片 → 切到 Takoma → 替用户按 Ctrl+V
                 if (path == "/api/tomato_flags") { SendJson(ns, GetTomatoFlags(GetBodyIntList(body, "ids"))); return; }
                 if (path == "/api/tomato_mark") { SendJson(ns, MarkTomato(GetRecordById(GetBodyInt(body, "id", -1)), GetBodyBool(body, "tomato", false))); return; }

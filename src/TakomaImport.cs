@@ -307,6 +307,48 @@ namespace TiefseeFilterApp
             finally { lock (_takomaLock) _takomaBusy = false; }
         }
 
+        /// <summary>
+        /// /api/takoma_focus（v1.46，左上角 Takoma 图标）：浏览器里已经开着 Takoma 生图页就切过去、把窗口提到前台；
+        /// 没开就用上次找到 Takoma 的浏览器（没记录用默认浏览器）新开。和「导入到 Takoma」找标签的办法一样，只是不复制、不粘贴。
+        /// </summary>
+        private static Dictionary<string, object> FocusTakoma()
+        {
+            lock (_takomaLock)
+            {
+                if (_takomaBusy) return new Dictionary<string, object> { { "error", "正在切换到 Takoma，请稍等" } };
+                _takomaBusy = true;
+            }
+            try
+            {
+                TakomaTab tab = PickTakomaTab(FindTakomaTabs());
+                if (tab == null)
+                {
+                    string how;
+                    TkOpenTakoma(out how);
+                    LogInfo("打开 Takoma：没找到已经开着的生图页，用" + how + "新开");
+                    return new Dictionary<string, object> { { "ok", true }, { "opened", true } };
+                }
+                if (tab.Tab != null)
+                {
+                    object p;
+                    if (tab.Tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+                    else if (tab.Tab.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+                }
+                TkBringToFront(tab.Hwnd);
+                Thread.Sleep(250);
+                if (TkNative.GetForegroundWindow() != tab.Hwnd) { Thread.Sleep(300); TkBringToFront(tab.Hwnd); }
+                TkRememberBrowser(tab);
+                LogInfo("打开 Takoma：切到 " + TkBrowserLabel(tab.Process) + " 里已经开着的生图页");
+                return new Dictionary<string, object> { { "ok", true }, { "focused", true }, { "browser", TkBrowserLabel(tab.Process) } };
+            }
+            catch (Exception ex)
+            {
+                LogError("切换到 Takoma 失败", ex);
+                return new Dictionary<string, object> { { "error", "切换到 Takoma 时出错：" + ex.Message } };
+            }
+            finally { lock (_takomaLock) _takomaBusy = false; }
+        }
+
         private static string SafeName(AutomationElement e)
         {
             try { return e.Current.Name ?? ""; } catch { return ""; }
