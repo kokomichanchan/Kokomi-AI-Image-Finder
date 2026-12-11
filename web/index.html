@@ -173,6 +173,22 @@
   .ph-box { font-size: 12.5px; line-height: 1.7; color: var(--yellow); background: color-mix(in srgb, var(--yellow) 9%, transparent); border-radius: var(--radius); padding: 7px 10px; }
   .ph-box.exc { color: var(--dim); background: var(--card); }
   .ph-box a { color: var(--accent); margin-left: 8px; cursor: pointer; white-space: nowrap; }
+  .ph-switch { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 9px 12px; border-radius: var(--radius); background: color-mix(in srgb, var(--orange, #f0a35a) 12%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orange, #f0a35a) 45%, transparent); font-size: 13px; }
+  .ph-switch.on { background: color-mix(in srgb, var(--green, #6fcf97) 10%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green, #6fcf97) 40%, transparent); }
+  .ph-switch > span { flex: 1; }
+  .ph-exp-verdict { margin: 0 0 8px; padding: 9px 12px; border-radius: var(--radius); background: var(--card); font-weight: 600; font-size: 13px; }
+  .ph-exp-verdict.ok { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 45%, transparent); }
+  .ph-exp-verdict.warn { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orange) 50%, transparent); }
+  .ph-exp-title { margin: 10px 0 4px; font-weight: 600; font-size: 12.5px; color: var(--muted); }
+  .ph-exp-kv { display: grid; grid-template-columns: 52px 1fr; gap: 5px 10px; font-size: 12.5px; }
+  .ph-exp-kv > span { color: var(--faint); }
+  .ph-exp-kv pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-family: inherit; background: var(--panel); padding: 4px 7px; border-radius: 3px; max-height: 110px; overflow: auto; }
+  .ph-exp-note { color: var(--faint); font-weight: 400; font-size: 12px; }
+  .ph-exp-hit { color: var(--green); font-weight: 600; font-size: 12px; }
+  .ph-exp-cond { font-size: 12.5px; padding-left: 4px; }
+  .ph-exp-cond.ok { color: var(--green); }
+  .ph-exp-cond.no { color: var(--muted); }
+  .ph-switch > button { flex: none; }
   .ph-intro { font-size: 12.5px; color: var(--muted); line-height: 1.7; }
   .ph-intro b { color: var(--text); }
   .ph-list { display: flex; flex-direction: column; gap: 6px; }
@@ -232,6 +248,19 @@
   .grid.dense-grid .star-badge.on svg.i { width: 14px; height: 14px; }
   button.star-toggle.active { background: color-mix(in srgb, var(--star) 14%, var(--btn)); color: var(--star); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--star) 45%, transparent); }
   button.star-toggle.active svg.i { fill: currentColor; }
+  /* 只看星标 + 选范围的小箭头（连在一起的分体按钮） */
+  .star-split { display: inline-flex; }
+  .star-split > button.star-toggle { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .star-split > .star-scope-arrow { flex: none; width: 22px; padding: 0; margin-left: 1px; justify-content: center; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  .star-split > .star-scope-arrow.open, .star-split > button.star-toggle.active + .star-scope-arrow { color: var(--star); background: color-mix(in srgb, var(--star) 14%, var(--btn)); }
+  .ff-pop.star-scope-pop { left: 0; right: auto; width: 340px; }
+  .star-scope-pop .ff-item .ff-count { margin-left: auto; flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .star-scope-pop .ff-item.cur { background: color-mix(in srgb, var(--star) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--star) 55%, transparent); }
+  /* 开关按钮（按日期分组等）：打开时米黄 */
+  button.toggle-btn.active { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+  /* 添加图库的引导里：已经添加过的 QQ 号 / 月份 */
+  .guide-opt.added { background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
+  .guide-opt .go-added { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 3px; font-size: 11px; font-weight: 600; color: var(--on-accent); background: var(--accent); vertical-align: 1px; }
   /* 日期分组：日期 + 一条细线 */
   .date-sep { grid-column: 1 / -1; display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--faint); padding: 8px 2px 4px; }
   .date-sep b { color: var(--text); font-size: 14px; font-weight: 600; letter-spacing: 0.3px; font-variant-numeric: tabular-nums; }
@@ -486,6 +515,11 @@
   .opt-pop label.chk { display: flex; padding: 6px 8px; border-radius: var(--radius); font-size: 13px; }
   .opt-pop label.chk:hover { background: var(--btn); }
   .opt-thumb { display: flex; gap: 6px; padding: 4px 8px 6px; }
+  /* 「显示」下拉（v1.46）：每页 / 每行 / 排列 / 按日期分组，一行一项 */
+  .ff-pop.view-pop { left: 0; right: auto; width: 200px; gap: 2px; }
+  .view-pop .view-row { display: flex; padding: 2px 6px; }
+  .view-pop .view-row select, .view-pop .view-row button { flex: 1; min-width: 0; }
+  .view-pop .view-row button { justify-content: center; }
   .opt-thumb > button { flex: 1; justify-content: center; }
   #optTrigger.open, #ffTrigger.open { background: var(--btn-hover); }
   /* 只看星标时刚取消星标的图：先变暗留在原位，可以再点回来；退出只看星标后才消失（v2.8） */
@@ -583,9 +617,40 @@
   #filterRow #syncHint { max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #filterRow .main-status { margin-left: 8px; color: var(--text); font-weight: 600; white-space: nowrap; flex: none; }
 
+  /* 筛选那一排太长时分级压缩（v1.46）：每页 / 每行 / 排列 / 按日期分组收在「显示」下拉里；2560 宽的屏幕放得下全部文字；窗口窄一些时先把不常用的按钮改成只有图标（文字在悬停提示里），
+     再收窄输入框、星标按钮只留图标和张数，1920 宽、1536 宽（1080p 开 125% 缩放）也能保持一排（顶栏共 3 排）。下拉框限制最宽，选项太长时显示省略号（展开的列表照样完整） */
+  #filterRow select { text-overflow: ellipsis; }
+  #sourceFilter, #modelFilter, #groupFilter, #subdirFilter { max-width: 150px; }
+  #presetSelect { max-width: 112px; }
+  @media (max-width: 2060px) { /* 第一档：批量复制 / 批量移动只留图标，搜索框可以更窄 */
+    #filterRow { gap: 5px; }
+    #filterRow .search-box { min-width: 160px; }
+    #filterRow .c1 .t { display: none; }
+    #filterRow .c1 { padding-left: 8px; padding-right: 8px; }
+  }
+  @media (max-width: 1800px) { /* 第二档：重置只留图标，发送者框 / 时间下拉收窄，星标只留图标和张数，「Tiefsee 翻看全部」去掉 Tiefsee 字样 */
+    #filterRow .c2 .t { display: none; }
+    #filterRow .c2 { padding-left: 8px; padding-right: 8px; }
+    #filterRow .clr-wrap.qq-only { width: 140px !important; }
+    #dateFilter { max-width: 100px; }
+    #starOnlyText .star-lbl, .js-browse-all .tf-pre { display: none; }
+  }
+  @media (max-width: 1700px) { /* 1080p 屏开 125% 缩放（网页宽 1536）：下拉框再窄一点，「显示」「翻看全部」只留图标 */
+    #sourceFilter, #modelFilter, #groupFilter, #subdirFilter { max-width: 130px; }
+    #filterRow .clr-wrap.qq-only { width: 120px !important; }
+    #viewTrigger .t, .js-browse-all .t { display: none; }
+  }
+  @media (max-width: 1300px) { /* 2K 屏半屏（网页宽 1280）：再收窄一点，筛选那一排仍是一行 */
+    #filterRow { gap: 4px; }
+    #sourceFilter, #modelFilter, #groupFilter, #subdirFilter { max-width: 115px; }
+    #filterRow .search-box { min-width: 140px; }
+    #filterRow .clr-wrap.qq-only { width: 110px !important; }
+    #dateFilter { max-width: 92px; }
+  }
   /* 窄窗口：顶栏按钮只留图标（文字在悬停提示里），避免顶栏无限增高 */
   @media (max-width: 1280px) {
     header .row > button .t, .lb-actions button .t, .sel-bar button .t { display: none; }
+    #ffTrigger .t, #optTrigger .t { display: none; } /* 「已有图库」只留图标和图库数，「选项」只留图标 */
     header .row > button, .lb-actions button { padding: 5px 7px; }
   }
 </style>
@@ -709,12 +774,6 @@
     <select id='groupFilter' class='qq-only' onchange='resetPageAndQuery()' title='按图片出现过的群筛选（按张数倒序）'>
       <option value=''>全部群</option>
     </select>
-    <select id='originFilter' class='qq-only' onchange='onViewPrefChange()' title='按 NTQQ 目录过滤'>
-      <option value='all'>全部目录</option>
-      <option value='ori'>仅 Ori 原图</option>
-      <option value='thumb'>仅 Thumb 缩略图</option>
-      <option value='other'>其他目录</option>
-    </select>
     <select id='subdirFilter' class='non-qq-only' onchange='resetPageAndQuery()' title='按子文件夹筛选：选一个文件夹 = 只看它里面的图（含它下面的子文件夹）' style='display:none;'>
       <option value=''>全部目录</option>
     </select>
@@ -735,27 +794,49 @@
       <option value='size_desc'>体积 大→小</option>
       <option value='size_asc'>体积 小→大</option>
     </select>
-    <select id='pageSizeSelect' onchange='onPageSizeChange()'>
-      <option value='50'>每页 50 张</option>
-      <option value='100' selected>每页 100 张</option>
-      <option value='200'>每页 200 张</option>
-      <option value='300'>每页 300 张</option>
-      <option value='500'>每页 500 张</option>
-    </select>
-    <select id='colsSelect' onchange='onColsChange()'>
-      <option value='0' selected>每行 自动</option>
-      <option value='3'>每行 3 张</option>
-      <option value='4'>每行 4 张</option>
-      <option value='5'>每行 5 张</option>
-      <option value='6'>每行 6 张</option>
-      <option value='8'>每行 8 张</option>
-      <option value='10'>每行 10 张</option>
-      <option value='12'>每行 12 张</option>
-    </select>
-    <select id='layoutSelect' onchange='onLayoutChange()' title='瀑布流：按图片原比例排列（特别长 / 特别宽的图最多显示到 3:1）；方格：统一裁成正方形'>
-      <option value='masonry'>瀑布流</option>
-      <option value='grid'>方格</option>
-    </select>
+    <!-- 显示（v1.46）：每页张数、每行张数、瀑布流 / 方格、按日期分组收进一个下拉，筛选那一排在 1080p 屏上也能排成一行 -->
+    <span class='ff-menu' id='viewMenu'>
+      <button id='viewTrigger' onclick='toggleViewMenu(event)' onmouseenter='updateViewSummary()' title='显示：每页张数、每行张数、瀑布流 / 方格、Ori / Thumb 目录、按日期分组'><svg class='i'><use href='#i-eye'/></svg><span class='t'>显示</span><svg class='i sm'><use href='#i-chev-down'/></svg></button>
+      <div id='viewPop' class='ff-pop view-pop' style='display:none;'>
+        <div class='ff-head'>显示</div>
+        <label class='view-row'>
+          <select id='pageSizeSelect' onchange='onPageSizeChange()'>
+            <option value='50'>每页 50 张</option>
+            <option value='100' selected>每页 100 张</option>
+            <option value='200'>每页 200 张</option>
+            <option value='300'>每页 300 张</option>
+            <option value='500'>每页 500 张</option>
+          </select>
+        </label>
+        <label class='view-row'>
+          <select id='colsSelect' onchange='onColsChange()'>
+            <option value='0' selected>每行 自动</option>
+            <option value='3'>每行 3 张</option>
+            <option value='4'>每行 4 张</option>
+            <option value='5'>每行 5 张</option>
+            <option value='6'>每行 6 张</option>
+            <option value='8'>每行 8 张</option>
+            <option value='10'>每行 10 张</option>
+            <option value='12'>每行 12 张</option>
+          </select>
+        </label>
+        <label class='view-row'>
+          <select id='layoutSelect' onchange='onLayoutChange()' title='瀑布流：按图片原比例排列（特别长 / 特别宽的图最多显示到 3:1）；方格：统一裁成正方形'>
+            <option value='masonry'>瀑布流</option>
+            <option value='grid'>方格</option>
+          </select>
+        </label>
+        <label class='view-row qq-only'>
+          <select id='originFilter' onchange='onViewPrefChange()' title='只看 QQ 的原图（Ori）或缩略图（Thumb）文件夹里的图'>
+            <option value='all'>全部目录</option>
+            <option value='ori'>仅 Ori 原图</option>
+            <option value='thumb'>仅 Thumb 缩略图</option>
+            <option value='other'>其他目录</option>
+          </select>
+        </label>
+        <div class='view-row'><button id='btnDateGroup' class='toggle-btn' onclick='toggleDateGroup()' title=''><svg class='i'><use href='#i-calendar'/></svg><span>按日期分组</span></button></div>
+      </div>
+    </span>
     <div class='search-box'>
       <select id='scopeSelect' onchange='onScopeChange()' title='搜索范围：默认只搜正向提示词（负向里写的 lowres、nsfw 等不会干扰结果）'>
         <option value='pos'>搜正向</option>
@@ -766,14 +847,19 @@
     </div>
     <span class='clr-wrap qq-only' style='width: 190px;'><input id='qqInput' placeholder='发送者：QQ号 / 昵称 / 群名片' title='可输入 QQ 号、QQ 昵称、群名片或收藏备注（部分匹配，逗号分隔多个）' list='qqDatalist' /><button type='button' class='clr-x' tabindex='-1' title='清空' onclick="clearInput('qqInput')"><svg class='i sm'><use href='#i-x'/></svg></button></span>
     <datalist id='qqDatalist'></datalist>
-    <button id='btnStarOnly' class='star-toggle' onclick='toggleStarOnly()' title='只看打了星标的图片（可与其他筛选叠加）'><svg class='i'><use href='#i-star'/></svg><span class='t' id='starOnlyText'>只看星标</span></button>
+    <!-- 只看星标 + 右边小箭头选范围（v1.46）：默认看全部图库的星标图，也能只看当前图库或某一个图库 -->
+    <span class='ff-menu star-split' id='starScopeMenu'>
+      <button id='btnStarOnly' class='star-toggle' onclick='toggleStarOnly()' title='只看打了星标的图片（可与其他筛选叠加）'><svg class='i'><use href='#i-star'/></svg><span class='t' id='starOnlyText'>只看星标</span></button>
+      <button id='starScopeTrigger' class='star-scope-arrow' onclick='toggleStarScopeMenu(event)' title='看哪个图库的星标：全部图库 / 当前图库 / 某一个图库'><svg class='i sm'><use href='#i-chev-down'/></svg></button>
+      <div id='starScopePop' class='ff-pop star-scope-pop' style='display:none;'></div>
+    </span>
     <select id='presetSelect' onchange='onPresetSelect()' title='常用筛选：把当前的筛选组合存下来，下次一键套用'>
       <option value=''>常用筛选</option>
     </select>
-    <button onclick='resetFilters()' title='清空所有筛选条件'><svg class='i'><use href='#i-reset'/></svg><span class='t'>重置</span></button>
+    <button class='c2' onclick='resetFilters()' title='重置：清空所有筛选条件'><svg class='i'><use href='#i-reset'/></svg><span class='t'>重置</span></button>
     <button class='js-browse-all' onclick='openFilteredInTiefsee()'>翻看全部</button>
-    <button onclick='batchExport(false)' title='把当前筛选出的全部图片复制到你选的文件夹（原图不动）'><svg class='i'><use href='#i-copy'/></svg><span class='t'>批量复制</span></button>
-    <button onclick='batchExport(true)' title='把当前筛选出的全部图片移动到你选的文件夹（原位置的文件会被移走，之后可以撤销）'><svg class='i'><use href='#i-scissors'/></svg><span class='t'>批量移动</span></button>
+    <button class='c1' onclick='batchExport(false)' title='批量复制：把当前筛选出的全部图片复制到你选的文件夹（原图不动）'><svg class='i'><use href='#i-copy'/></svg><span class='t'>批量复制</span></button>
+    <button class='c1' onclick='batchExport(true)' title='批量移动：把当前筛选出的全部图片移动到你选的文件夹（原位置的文件会被移走，之后可以撤销）'><svg class='i'><use href='#i-scissors'/></svg><span class='t'>批量移动</span></button>
   </div>
   <div class='row fav-row'>
     <div class='qce-menu' id='qceMenu'>
@@ -1221,6 +1307,7 @@ function getFilterParams() {
     sort: $('sortSelect').value, fav_only: !nq && favOnly && favQqs.length > 0,
     starred_only: starOnly, ...getDateRange()
   };
+  if (starOnly) p.star_scope = starScopeParam(); // 只看星标的范围（v1.46）：默认全部图库
   if (onlyChecked && checkedIds.size > 0) p.only_ids = Array.from(checkedIds);
   if (starOnly && starKeepIds.size > 0) p.keep_ids = Array.from(starKeepIds); // 只看星标时刚取消的，退出只看星标前一直留着
   return p;
@@ -1244,8 +1331,10 @@ function formatStatusCount(matched) { return lastDeduped > 0 ? `命中 ${matched
 function applyGridCols() {
   const grid = document.getElementById('grid');
   if (gridCols > 0) {
-    grid.style.gridTemplateColumns = `repeat(${gridCols}, minmax(0, 1fr))`;
-    grid.style.gap = gridCols >= 10 ? '6px' : '10px';
+    // 设了「每行 N 张」：宽的时候正好 N 列；窗口窄（半屏）时每张至少 120px，自动少几列，不会挤成一排很小的缩略图（v1.46）
+    const gap = gridCols >= 10 ? 6 : 10;
+    grid.style.gridTemplateColumns = `repeat(auto-fill, minmax(max(120px, calc((100% - ${(gridCols - 1) * gap}px) / ${gridCols} - 0.5px)), 1fr))`;
+    grid.style.gap = gap + 'px';
     grid.classList.toggle('dense-grid', gridCols >= 8);
   } else {
     grid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(175px, 1fr))';
@@ -1272,6 +1361,18 @@ function onLayoutChange() {
   gridLayout = document.getElementById('layoutSelect').value === 'masonry' ? 'masonry' : 'grid';
   lsSet('tf_layout', gridLayout);
   applyGridCols();
+}
+// 按日期分组（v1.46）：按时间 / 加星标时间排序时，每天前面插一行日期标题；这个按钮一键关掉 / 打开，存在浏览器里（默认打开）
+let dateGroupOn = lsGet('tf_date_group') !== '0';
+function updateDateGroupButton() {
+  const b = $('btnDateGroup'); if (!b) return;
+  b.classList.toggle('active', dateGroupOn);
+  b.title = (dateGroupOn ? '按日期分组：开（点一下关掉）' : '按日期分组：关（点一下打开）') + '\n打开时，按时间或加星标时间排序会在每天前面插一行日期标题；按体积排序、找相似图时本来就不分组';
+}
+function toggleDateGroup() {
+  dateGroupOn = !dateGroupOn; lsSet('tf_date_group', dateGroupOn ? '1' : '0');
+  updateDateGroupButton();
+  if (currentItems.length) renderGrid({ keepScroll: true }); // 只重画这一页，看到哪里还是哪里
 }
 function scheduleMasonry() {
   if (!isMasonry() || masonryRaf) return;
@@ -1501,7 +1602,7 @@ async function init() {
   document.getElementById('dateFrom').value = lsGet('tf_date_from') || '';
   document.getElementById('dateTo').value = lsGet('tf_date_to') || '';
   document.getElementById('dateCustom').style.display = document.getElementById('dateFilter').value === 'custom' ? 'inline' : 'none';
-  updateStarOnlyButton();
+  updateStarOnlyButton(); updateDateGroupButton();
   applyStarSortMode(); // 只看星标时用它自己记住的排序（默认最近加星标）
   initNoticeFade();
   initLightboxViewer();
@@ -1729,6 +1830,11 @@ function guideSet(title, body, foot) {
 }
 function fmtCount(n) { n = n || 0; return n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 0 : 1) + ' 万' : String(n); }
 function qqAccName(a) { return a.nick ? `${a.nick}（${a.qq}）` : `QQ ${a.qq}`; }
+// 添加图库时提示已经添加过的（v1.46）：libFavIndex = 「已有图库」里路径完全相同的那个；libFavsUnder = 在这个文件夹里面（含它自己）的图库
+function libFavIndex(path) { const n = normPath(path); return n ? folderFavs.findIndex(f => normPath(f.path) === n) : -1; }
+function libFavsUnder(path) { const n = normPath(path); if (!n) return []; return folderFavs.filter(f => { const p = normPath(f.path); return p === n || p.startsWith(n + '\\'); }); }
+function addedBadge(text) { return `<span class='go-added'>${esc(text || '已添加')}</span>`; }
+function switchToAddedLib(i) { closeGuide(); switchFolderFav(i); }
 async function guideGo(step) {
   guide.step = step;
   if (step === 'qce') {
@@ -1857,18 +1963,21 @@ function renderGuide() {
     if (!g.account || accs.indexOf(g.account) < 0) g.account = accs[0];
     guideSet(ico('user') + '选择要导入的 QQ 号',
       `<div class='guide-bar'>${esc(g.root.root)}</div>
-       <div class='guide-list'>${accs.map((a, i) => `<label class='guide-opt ${g.account === a ? 'on' : ''}'><input type='radio' name='gAcc' ${g.account === a ? 'checked' : ''} onchange='guide.account = guide.root.accounts[${i}]; renderGuide()'><div><div class='go-main'>${esc(qqAccName(a))}</div><div class='go-sub'>${a.month_count ? `${a.month_count} 个月的图片（${esc(a.first_month)} ~ ${esc(a.latest_month)}）` : '还没有按月份存的图片'}${a.last_used ? ' · 最近一次 ' + esc(a.last_used) : ''}</div></div></label>`).join('')}</div>`,
+       <div class='guide-list'>${accs.map((a, i) => { const added = libFavsUnder(a.pic); return `<label class='guide-opt ${g.account === a ? 'on' : ''} ${added.length ? 'added' : ''}'><input type='radio' name='gAcc' ${g.account === a ? 'checked' : ''} onchange='guide.account = guide.root.accounts[${i}]; renderGuide()'><div><div class='go-main'>${esc(qqAccName(a))}${added.length ? addedBadge('已添加') : ''}</div><div class='go-sub'>${a.month_count ? `${a.month_count} 个月的图片（${esc(a.first_month)} ~ ${esc(a.latest_month)}）` : '还没有按月份存的图片'}${a.last_used ? ' · 最近一次 ' + esc(a.last_used) : ''}</div>${added.length ? `<div class='go-sub'>已经添加过：${esc(added.map(f => f.name).join('、'))}</div>` : ''}</div></label>`; }).join('')}</div>
+       ${libFavsUnder(g.account.pic).length ? `<div class='guide-tip'>这个 QQ 号已经添加过图库了，下一步里已经添加的月份会标「已添加」。</div>` : ''}`,
       `<button onclick='guideGo("qq")'>上一步</button><button class='primary' onclick='guideGo("qq-month")'>下一步</button>`);
     return;
   }
   if (g.step === 'qq-month' && g.months) {
     const ms = g.months.months || [], unread = ms.filter(m => !m.indexed).length;
-    const opt = (val, main, sub) => `<label class='guide-opt ${g.month === val ? 'on' : ''}'><input type='radio' name='gMonth' ${g.month === val ? 'checked' : ''} onchange="guide.month = '${val}'; renderGuide()"><div><div class='go-main'>${main}</div><div class='go-sub'>${sub}</div></div></label>`;
+    const pathOf = val => { if (val === 'all') return g.months.pic; const m = ms.find(x => x.name === val); return m ? m.path : ''; };
+    const opt = (val, main, sub) => { const added = libFavIndex(pathOf(val)) >= 0; return `<label class='guide-opt ${g.month === val ? 'on' : ''} ${added ? 'added' : ''}'><input type='radio' name='gMonth' ${g.month === val ? 'checked' : ''} onchange="guide.month = '${val}'; renderGuide()"><div><div class='go-main'>${main}${added ? addedBadge('已添加') : ''}</div><div class='go-sub'>${sub}</div></div></label>`; };
+    const selIdx = libFavIndex(pathOf(g.month)), selFav = selIdx >= 0 ? folderFavs[selIdx] : null;
     guideSet(ico('calendar') + '导入哪些月份？',
       `<div class='guide-bar'>${esc(qqAccName(g.account))}</div>
        <div class='guide-list'>${opt('all', '全部月份', `${ms.length} 个月，约 ${fmtCount(g.months.total_files)} 个图片文件${unread ? `（其中 ${unread} 个月还没读过）` : ''}`)}${ms.map(m => opt(m.name, esc(m.name), `约 ${fmtCount(m.files)} 个图片文件 · ${m.indexed ? '读过 ' + fmtCount(m.indexed) + ' 个' : '还没读过'}`)).join('')}</div>
-       <div class='guide-tip'>图片文件数包含原图和缩略图（同一张图常有两份，导入时会合并）。第一次导入要逐张读取图片信息，图多的话要几分钟；读过的以后再打开只要几秒。导入后也能随时用路径框左边的月份下拉切换，扫描过的图库会自动出现在路径框右边的「已有图库」里。</div>`,
-      `<button onclick='guideGo("qq-account")'>上一步</button><button class='primary' onclick='guideFinishQq()'>确定</button>`);
+       ${selFav ? `<div class='guide-tip'>选中的这个已经添加过了：「${esc(selFav.name)}」。点「切换到它」直接打开，不用重新添加。</div>` : `<div class='guide-tip'>图片文件数包含原图和缩略图（同一张图常有两份，导入时会合并）。第一次导入要逐张读取图片信息，图多的话要几分钟；读过的以后再打开只要几秒。导入后也能随时用路径框左边的月份下拉切换，扫描过的图库会自动出现在路径框右边的「已有图库」里。</div>`}`,
+      `<button onclick='guideGo("qq-account")'>上一步</button>${selFav ? `<button class='primary' onclick='switchToAddedLib(${selIdx})'>切换到它</button>` : `<button class='primary' onclick='guideFinishQq()'>确定</button>`}`);
     return;
   }
   guideGo('start');
@@ -1904,6 +2013,13 @@ async function guidePickFolder() {
   const r = await api('/api/pick_folder', { initial_dir: $('folderInput').value, no_save: true, title: '选择要整理的图片文件夹' });
   if (r.error) return toast(r.error, 'err');
   if (!r.path) return;
+  const dup = libFavIndex(r.path);
+  if (dup >= 0) { // 已经添加过：不重复添加，问要不要直接切换过去
+    const f = folderFavs[dup];
+    const c = await uiChoice('这个图库已经添加过了', `「${f.name}」已经在「已有图库」里了：\n${f.path}`, [{ key: '', label: '重新选择' }, { key: 'switch', label: '切换到它', cls: 'primary' }]);
+    if (c === 'switch') switchToAddedLib(dup);
+    return;
+  }
   closeGuide();
   applyGuidePath(r.path, false);
 }
@@ -1911,6 +2027,8 @@ async function guideFinishQq() {
   const g = guide, m = g.month === 'all' ? null : (g.months.months || []).find(x => x.name === g.month);
   const path = m ? m.path : g.months.pic;
   if (!path) return;
+  const dup = libFavIndex(path);
+  if (dup >= 0) { toast(`「${folderFavs[dup].name}」已经添加过了，直接切换过去`, 'ok', { timeout: 2500 }); switchToAddedLib(dup); return; }
   closeGuide();
   applyGuidePath(path, true);
 }
@@ -1963,12 +2081,26 @@ function toggleSideDd(e, id) {
 }
 function closeSideDd() { document.querySelectorAll('.side-dd.open').forEach(x => { x.classList.remove('open'); const t = x.querySelector('.dd-trigger'); if (t) t.classList.remove('open'); }); }
 document.addEventListener('mousedown', e => { if (!(e.target.closest && e.target.closest('.side-dd'))) closeSideDd(); });
+// 「显示」下拉（v1.46）：每页张数、每行张数、瀑布流 / 方格、按日期分组（控件 id 没变，原来的脚本照常读写）
+function isViewMenuOpen() { return $('viewPop').style.display !== 'none'; }
+function closeViewMenu() { $('viewPop').style.display = 'none'; $('viewTrigger').classList.remove('open'); }
+function toggleViewMenu(e) {
+  if (e) e.stopPropagation();
+  if (isViewMenuOpen()) { closeViewMenu(); return; }
+  closeFolderFavMenu(); closeOptMenu(); closeStarScopeMenu();
+  $('viewPop').style.display = ''; $('viewTrigger').classList.add('open');
+}
+document.addEventListener('mousedown', e => { if (isViewMenuOpen() && !$('viewMenu').contains(e.target)) closeViewMenu(); });
+function updateViewSummary() {
+  const t = id => { const s = $(id); return s.options[s.selectedIndex] ? s.options[s.selectedIndex].text : ''; };
+  $('viewTrigger').title = `显示：${t('pageSizeSelect')} · ${t('colsSelect')} · ${t('layoutSelect')}${document.body.classList.contains('non-qq') ? '' : ' · ' + t('originFilter')} · 按日期分组${dateGroupOn ? '开' : '关'}（点开可以改）`;
+}
 function isOptMenuOpen() { return $('optPop').style.display !== 'none'; }
 function closeOptMenu() { $('optPop').style.display = 'none'; $('optTrigger').classList.remove('open'); }
 function toggleOptMenu(e) {
   if (e) e.stopPropagation();
   if (isOptMenuOpen()) { closeOptMenu(); return; }
-  closeFolderFavMenu();
+  closeFolderFavMenu(); closeViewMenu();
   $('optPop').style.display = ''; $('optTrigger').classList.add('open');
   refreshThumbCacheInfo();
 }
@@ -2491,7 +2623,7 @@ function renderGrid(opts) {
   empty.style.display = 'none'; applyGridCols();
   // 按时间排序时，在每天的第一张图前插入日期分组标题（仅统计本页）
   const sortVal = document.getElementById('sortSelect').value, starSort = sortVal === 'star_new' || sortVal === 'star_old';
-  const groupByDay = !similarState && (sortVal === 'new' || sortVal === 'old' || starSort); // 按加星标排序时按加星标的日期分组；找相似图时按相似度排，不分组
+  const groupByDay = dateGroupOn && !similarState && (sortVal === 'new' || sortVal === 'old' || starSort); // 按加星标排序时按加星标的日期分组；找相似图时按相似度排，不分组；「按日期分组」按钮关掉时不分组（v1.46）
   const dayOf = it => ((starSort ? it.starred_at : it.date) || '').slice(0, 10);
   const dayCounts = {};
   if (groupByDay) currentItems.forEach(it => { const d = dayOf(it); dayCounts[d] = (dayCounts[d] || 0) + 1; });
@@ -2651,6 +2783,7 @@ function toggleFavOnly() { favOnly = !favOnly; lsSet('tf_fav_only', favOnly ? '1
 // ===== 模型名下拉统计 + 目录计数 =====
 async function loadFacets() {
   try { facets = await api('/api/facets'); } catch (e) { return; }
+  refreshStarScopes(400); // 星标按钮上的张数按选的范围（全部图库 / 某个图库）显示
   const keep = document.getElementById('modelFilter').value;
   renderModelOptions(keep);
   const o = facets.origins || {}, osel = document.getElementById('originFilter');
@@ -2982,6 +3115,8 @@ function onGlobalKey(e) {
   if (e.key === 'Escape' && isQceMenuOpen()) { closeQceMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && isFolderFavMenuOpen()) { closeFolderFavMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && isOptMenuOpen()) { closeOptMenu(); e.preventDefault(); return; }
+  if (e.key === 'Escape' && isStarScopeMenuOpen()) { closeStarScopeMenu(); e.preventDefault(); return; }
+  if (e.key === 'Escape' && isViewMenuOpen()) { closeViewMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && document.querySelector('.side-dd.open')) { closeSideDd(); e.preventDefault(); return; }
   if (e.key === 'Escape' && $('scanBubble')) { hideScanGuide(); e.preventDefault(); return; }
   const tag = (e.target && e.target.tagName) || '';
@@ -3203,11 +3338,61 @@ function updateStarOnlyButton() {
   const btn = $('btnStarOnly');
   btn.classList.toggle('active', starOnly);
   $('grid').classList.toggle('star-only', starOnly); // 只看星标时星标框淡一些（见样式 .grid.star-only）
-  const n = facets && typeof facets.starred === 'number' ? facets.starred : null;
-  $('starOnlyText').textContent = `只看星标${n !== null ? ' ' + n : ''}`;
+  const n = starScopeCount();
+  $('starOnlyText').innerHTML = `<span class='star-lbl'>只看星标</span>${n !== null ? ' ' + n : ''}`; // 窗口窄时只留星标图标和张数
+  btn.title = `只看打了星标的图片（可与其他筛选叠加）\n范围：${starScopeLabel()}（右边小箭头可以换）`;
 }
 let starKeepIds = new Set();
-function toggleStarOnly() { starOnly = !starOnly; starKeepIds.clear(); lsSet('tf_star_only', starOnly ? '1' : '0'); updateStarOnlyButton(); applyStarSortMode(); resetPageAndQuery(); }
+function toggleStarOnly() { starOnly = !starOnly; starKeepIds.clear(); lsSet('tf_star_only', starOnly ? '1' : '0'); updateStarOnlyButton(); applyStarSortMode(); resetPageAndQuery(); if (starOnly) refreshStarScopes(); }
+// ===== 只看星标的范围（v1.46）：all = 全部已有图库（默认）/ current = 当前图库 / 某个图库的路径；存在浏览器里 =====
+let starScope = lsGet('tf_star_scope') || 'all', starScopeInfo = null;
+function starScopeLib() { return starScope !== 'all' && starScope !== 'current' ? folderFavs.find(f => normPath(f.path) === normPath(starScope)) || null : null; }
+function starScopeIsCurrent() { return starScope === 'current' || (starScopeLib() && normPath(starScope) === normPath(lastScannedFolder)); }
+function starScopeParam() { if (starScope === 'current' || starScope === 'all') return starScope; return starScopeLib() ? starScope : 'all'; } // 选的图库被删掉了：回到全部图库
+function starScopeLabel() { const p = starScopeParam(); if (p === 'all') return '全部图库'; if (p === 'current') return '当前图库'; const f = starScopeLib(); return f ? f.name : '全部图库'; }
+function starScopeCount() {
+  const p = starScopeParam();
+  if (p === 'current' || starScopeIsCurrent()) return facets && typeof facets.starred === 'number' ? facets.starred : null;
+  if (!starScopeInfo) return null;
+  if (p === 'all') return starScopeInfo.all;
+  const l = (starScopeInfo.libs || []).find(x => normPath(x.path) === normPath(p)); return l ? l.count : null;
+}
+let starScopeTimer = 0;
+async function refreshStarScopes(delay) {
+  clearTimeout(starScopeTimer);
+  if (delay) { starScopeTimer = setTimeout(() => refreshStarScopes(), delay); return; }
+  const r = await api('/api/star_scopes');
+  if (r && !r.error) { starScopeInfo = r; updateStarOnlyButton(); if (isStarScopeMenuOpen()) renderStarScopeMenu(); }
+}
+function isStarScopeMenuOpen() { return $('starScopePop').style.display !== 'none'; }
+function closeStarScopeMenu() { $('starScopePop').style.display = 'none'; $('starScopeTrigger').classList.remove('open'); }
+function toggleStarScopeMenu(e) {
+  if (e) e.stopPropagation();
+  if (isStarScopeMenuOpen()) { closeStarScopeMenu(); return; }
+  closeFolderFavMenu(); closeOptMenu(); closeViewMenu();
+  renderStarScopeMenu();
+  $('starScopePop').style.display = ''; $('starScopeTrigger').classList.add('open');
+  refreshStarScopes();
+}
+document.addEventListener('mousedown', e => { if (isStarScopeMenuOpen() && !$('starScopeMenu').contains(e.target)) closeStarScopeMenu(); });
+function renderStarScopeMenu() {
+  const info = starScopeInfo, p = starScopeParam(), cnt = n => `<span class='ff-count'>${typeof n === 'number' ? n : '…'}</span>`;
+  const item = (val, icon, name, sub, n) => `<div class='ff-item ${p === val || (val !== 'all' && val !== 'current' && normPath(val) === normPath(p)) ? 'cur' : ''}' onclick='setStarScope(${JSON.stringify(val).replace(/'/g, '&#39;')})' title='${esc(sub)}'>${ico(icon)}<div class='ff-text'><div class='ff-name'>${esc(name)}</div>${sub ? `<div class='ff-path'>${esc(sub)}</div>` : ''}</div>${cnt(n)}</div>`;
+  const libs = (info && info.libs) || folderFavs.map(f => ({ path: f.path, name: f.name, kind: f.kind, count: null, current: normPath(f.path) === normPath(lastScannedFolder) }));
+  let h = `<div class='ff-head'>只看星标：看哪个图库的</div><div class='ff-list'>`;
+  h += item('all', 'gallery', '全部图库', '「已有图库」里所有图库的星标图（默认）', info ? info.all : null);
+  h += item('current', 'folder-open', '当前图库', lastScannedFolder ? shortPath(lastScannedFolder) : '现在打开的图库', facets && typeof facets.starred === 'number' ? facets.starred : (info ? info.current : null));
+  libs.filter(l => !l.current).forEach(l => { h += item(l.path, l.kind === 'qq' ? 'chat' : 'folder', l.name, shortPath(l.path), l.count); });
+  h += `</div>`;
+  $('starScopePop').innerHTML = h;
+}
+function setStarScope(val) {
+  closeStarScopeMenu();
+  starScope = val; lsSet('tf_star_scope', val);
+  if (!starOnly) { starOnly = true; starKeepIds.clear(); lsSet('tf_star_only', '1'); applyStarSortMode(); } // 选了范围 = 想看星标图
+  updateStarOnlyButton();
+  resetPageAndQuery();
+}
 // 只看星标时的排序（v2.7）：多出「最近加星标 / 最早加星标」两项，默认最近加星标；也能选图片本身的新旧或体积。
 // 两种模式各记各的排序：平时 tf_sort，只看星标时 tf_sort_star
 function updateStarSortOptions() { document.querySelectorAll('#sortSelect .star-sort').forEach(o => { o.hidden = !starOnly; o.disabled = !starOnly; }); }
@@ -3240,6 +3425,7 @@ async function setStarred(ids, starred) {
   else setStatus(starred ? '已星标' : '已取消星标');
   // 星标数在本地加减（以前每打一次星都让后台把全部图重新统计一遍，审查 C1）
   if (facets && typeof facets.starred === 'number' && typeof res.changed === 'number') { facets.starred = Math.max(0, facets.starred + (starred ? res.changed : -res.changed)); updateStarOnlyButton(); }
+  if (res.changed) refreshStarScopes(600); // 全部图库 / 各图库的星标张数稍后重新数
   else loadFacets();
 }
 function toggleStarIdx(idx) { const it = currentItems[idx]; if (it) setStarred([it.id], !it.starred); }
@@ -3312,7 +3498,7 @@ const lbView = { scale: 1, tx: 0, ty: 0, fit: true, natW: 0, natH: 0, drag: null
 function openCardInLightbox(idx, cardEl) { selectCard(idx, cardEl); openLightbox(); }
 function openLightbox() {
   if (!selectedItem) { const c = document.querySelector('#grid .card'); if (!c) return; selectCard(0, c); }
-  hideScanGuide(); closeFolderFavMenu(); closeOptMenu(); closeSideDd(); if (isQceMenuOpen()) closeQceMenu(); // 气泡和下拉菜单不能浮在大图上（审查 B14）
+  hideScanGuide(); closeFolderFavMenu(); closeOptMenu(); closeStarScopeMenu(); closeViewMenu(); closeSideDd(); if (isQceMenuOpen()) closeQceMenu(); // 气泡和下拉菜单不能浮在大图上（审查 B14）
   lbOpen = true;
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); // 焦点留在下面的按钮上时 Enter 会误触它
   lbInfoOn = infoDefaultFor(selectedItem); // 有元数据一律打开；无元数据按记住的开关（见 applyInfoRule）
@@ -3492,7 +3678,7 @@ function updateViewerLabels() {
   const icon = tfIconHtml();
   $('btnExternalView').innerHTML = icon + 'Tiefsee 打开当前图片';
   $('lbExternal').innerHTML = ico('image') + `<span class='t'>用系统看图打开</span>`;
-  document.querySelectorAll('.js-browse-all').forEach(b => { b.innerHTML = icon + `<span class='t'>Tiefsee 翻看全部</span>`; b.title = browseTip(false); });
+  document.querySelectorAll('.js-browse-all').forEach(b => { b.innerHTML = icon + `<span class='t'><span class='tf-pre'>Tiefsee </span>翻看全部</span>`; b.title = browseTip(false); });
   document.querySelectorAll('.js-browse-side').forEach(b => { b.innerHTML = icon + 'Tiefsee 打开筛选出的全部图片'; b.title = browseTip(false); });
   const vc = $('btnViewChecked');
   vc.innerHTML = icon + `<span class='t'>Tiefsee 翻看勾选</span>`; vc.title = browseTip(true);
@@ -4207,8 +4393,12 @@ async function onPhFilterChange() {
   if (r.error) { toast(r.error, 'err'); $('chkPhFilter').checked = !on; return; }
   phData = r;
   toast(on ? `已打开：命中规则的 ${r.matched} 张图归到「过滤图」` : '已关闭：所有图照常显示', 'ok', { timeout: 3000 });
+  if ($('phModal').style.display !== 'none' && phView === 'list') renderPhList();
   afterPhChange();
+  renderSidePh();
 }
+// 一键打开过滤总开关（规则窗口、右栏提示、保存规则后的提示里用；v1.46：有人加了规则却没开总开关，以为没生效）
+function phTurnOn() { $('chkPhFilter').checked = true; onPhFilterChange(); }
 
 // ---------- 右栏 / 大图信息栏：命中了哪条规则 ----------
 function renderSidePh() {
@@ -4217,7 +4407,7 @@ function renderSidePh() {
   box.style.display = 'block';
   box.classList.toggle('exc', !it.ph);
   box.innerHTML = it.ph
-    ? `${ico('alert', 'sm')} 命中过滤规则「${esc(it.ph)}」：元数据看起来是占位内容${phInfo.filter ? '，已归到「过滤图」' : ''}。<a onclick='phMarkException(true)' title='以后不再按规则过滤这张图'>这张不是占位图</a><a onclick='openPhModal()'>规则…</a>`
+    ? `${ico('alert', 'sm')} 命中过滤规则「${esc(it.ph)}」：元数据看起来是占位内容${phInfo.filter ? '，已归到「过滤图」' : '。<b>过滤总开关没开</b>，所以它还会出现在列表里'}。${phInfo.filter ? '' : `<a onclick='phTurnOn()' title='打开「选项」里的「过滤占位元数据图」：命中规则的图只在来源「过滤图」里出现'>打开过滤</a>`}<a onclick='phMarkException(true)' title='以后不再按规则过滤这张图'>这张不是占位图</a><a onclick='openPhModal()'>规则…</a>`
     : `已标为「不是占位图」（本来会命中「${esc(it.ph_exc)}」）。<a onclick='phMarkException(false)'>撤销</a>`;
 }
 async function phMarkException(add) {
@@ -4237,7 +4427,7 @@ async function openPhModal() {
   $('phBody').innerHTML = `<div class='ph-intro'>读取中…</div>`; $('phFoot').innerHTML = '';
   const r = await api('/api/ph_rules');
   if (r.error) { $('phBody').innerHTML = `<div class='ph-intro'>${esc(r.error)}</div>`; return; }
-  phData = r; phView = 'list'; renderPhList();
+  phData = r; phView = 'list'; phSave.warned = false; renderPhList();
 }
 function closePhModal() { $('phModal').style.display = 'none'; clearTimeout(phPreviewTimer); phEdit = null; }
 function renderPhList() {
@@ -4246,9 +4436,11 @@ function renderPhList() {
   const rules = phData.rules || [];
   const pinc = phParamsIncomplete();
   let h = `<div class='ph-intro'>有人把原来的元数据删掉，再写上 👻👻👻、Cleaned、19irl, 5olo 这类占位内容，图看起来带元数据，其实没有。在这里设定<b>什么样的元数据算占位</b>：
-    一条规则里的条件<b>全部满足</b>才算命中，<b>任一条</b>启用的规则命中就归到「过滤图」。<br>
-    总开关在「选项」里（现在：<b>${phData.filter_on ? '开' : '关'}</b>）。关着时命中的图只在来源「过滤图」里列出，其它地方照常显示。
+    一条规则里的条件<b>全部满足</b>才算命中，<b>任一条</b>启用的规则命中就归到「过滤图」。
     ${pinc ? `<br>尺寸 / 步数 / CFG / 种子 / 软件 / 采样器要先从图片里读出来，后台正在读（${Math.floor(phInfo.done * 100 / phInfo.total)}%），读完前这类规则命中的会偏少。` : ''}</div>`;
+  h += phData.filter_on
+    ? `<div class='ph-switch on'>${ico('check-square', 'sm')}<span>过滤总开关：<b>开</b>。命中规则的图只在来源「过滤图」里出现，其它地方（全部来源、搜索、模型筛选……）都看不到。</span><button onclick='$("chkPhFilter").checked = false; onPhFilterChange()'>关闭</button></div>`
+    : `<div class='ph-switch'>${ico('alert', 'sm')}<span>过滤总开关：<b>关</b>。现在命中规则的图<b>照样显示</b>在全部来源、搜索结果里，只是额外列在来源「过滤图」里。要把它们藏起来，打开总开关（也在「选项」里）。</span><button class='primary' onclick='phTurnOn()'>打开过滤</button></div>`;
   h += `<div class='ph-list'>` + (rules.length ? rules.map((r, i) => `
     <div class='ph-rule ${r.enabled ? '' : 'off'}'>
       <input type='checkbox' ${r.enabled ? 'checked' : ''} onchange='phToggle(${i}, this.checked)' title='启用 / 停用这条规则' style='margin-top:3px' />
@@ -4258,13 +4450,52 @@ function renderPhList() {
     </div>`).join('') : `<div class='ph-intro'>还没有规则。可以点「新建规则」，或「恢复默认规则」。</div>`) + `</div>`;
   h += `<div class='ph-tip'>${phData.exceptions ? `已有 ${phData.exceptions} 张图被标为「不是占位图」（在右栏点「撤销」可以恢复）。` : ''}${phData.using_defaults ? '现在用的是内置默认规则。' : ''}</div>`;
   $('phBody').innerHTML = h;
-  $('phFoot').innerHTML = `<button onclick='phEditRule(-1)'>${ico('plus', 'sm')}新建规则</button><button onclick='phReset()'>${ico('reset', 'sm')}恢复默认规则</button><button onclick='phCopy()'>${ico('copy', 'sm')}复制规则</button><button onclick='phPasteView()'>${ico('import', 'sm')}粘贴规则</button><span style='flex:1'></span><button class='primary' onclick='closePhModal()'>完成</button>`;
+  $('phFoot').innerHTML = `<button onclick='phExplainView()' title='在左边点选一张图，再点这里：看过滤看到的是什么内容、每条规则哪个条件满足 / 没满足'>${ico('search', 'sm')}检查选中的图</button><button onclick='phEditRule(-1)'>${ico('plus', 'sm')}新建规则</button><button onclick='phReset()'>${ico('reset', 'sm')}恢复默认规则</button><button onclick='phCopy()'>${ico('copy', 'sm')}复制规则</button><button onclick='phPasteView()'>${ico('import', 'sm')}粘贴规则</button><span style='flex:1'></span><button class='primary' onclick='closePhModal()'>完成</button>`;
+}
+// ---------- 检查选中的图为什么（没）被过滤（v1.46：有人反馈开着过滤、加了规则还会出现，用它自己排查） ----------
+async function phExplainView() {
+  const it = selectedItem;
+  if (!it || it.drop) return toast('先在左边点选一张图（拖进来查看的图不参与过滤），再点「检查选中的图」', 'warn', { timeout: 5000 });
+  phView = 'explain';
+  $('phTitle').textContent = '检查这张图为什么（没）被过滤';
+  $('phBody').innerHTML = `<div class='ph-intro'>检查中…</div>`;
+  $('phFoot').innerHTML = `<button onclick='renderPhList()'>上一步</button><span style='flex:1'></span><button class='primary' onclick='closePhModal()'>完成</button>`;
+  const r = await api('/api/ph_explain?id=' + it.id);
+  if (phView !== 'explain') return;
+  if (r.error) { $('phBody').innerHTML = `<div class='ph-intro'>${esc(r.error)}</div>`; return; }
+  const inp = r.input || {};
+  let verdict, cls = '';
+  if (inp.source === 'none') verdict = '这张图没有读出元数据（来源是「无数据」），过滤规则只看带元数据的图。';
+  else if (r.exception) { verdict = '这张图被标成了「不是占位图」（例外），所以不会被过滤。要恢复，在右栏点「撤销」。'; cls = 'warn'; }
+  else if (r.hit) { verdict = r.filter_on ? `命中规则「${esc(r.hit)}」，已归到「过滤图」，其它地方不会出现。` : `命中规则「${esc(r.hit)}」，但过滤总开关没开，所以它还会出现在列表里。`; cls = r.filter_on ? 'ok' : 'warn'; }
+  else { verdict = '没有命中任何启用的规则，所以照常显示。下面打 ✗ 的就是没满足的条件，对照「过滤看到的内容」改规则即可。'; cls = 'warn'; }
+  const hidden = t => /[\u200B-\u200F\u2060\uFEFF]/.test(t || '') ? `<span class='ph-exp-note'>（里面有看不见的字符）</span>` : '';
+  const box = t => t ? `<pre>${esc(t)}</pre>${hidden(t)}` : `<span class='ph-exp-note'>（空）</span>`;
+  const p = inp.params;
+  let h = `<div class='ph-exp-verdict ${cls}'>${verdict}</div>`;
+  h += `<div class='ph-intro'>图片：${esc(r.name)} · 过滤总开关：<b>${r.filter_on ? '开' : '关'}</b></div>`;
+  h += `<div class='ph-exp-title'>过滤看到的内容</div><div class='ph-exp-kv'>
+    <span>来源</span><div>${esc(PH_SRC[inp.source] || (inp.source === 'none' ? '无数据' : inp.source))}</div>
+    <span>模型</span><div>${esc(inp.model) || "<span class='ph-exp-note'>（空）</span>"}</div>
+    <span>正向</span><div>${box(inp.positive)}</div>
+    <span>负向</span><div>${box(inp.negative)}</div>
+    <span>其它</span><div>NAI 角色词 ${inp.characters} 个 · 正向 ${inp.tags} 个标签 · 正向 ${inp.pos_chars} 字 · 正向 + 角色词 ${inp.all_chars} 字</div>
+    <span>参数</span><div>${p ? esc([p.size && '尺寸 ' + p.size, p.actual && '实际 ' + p.actual, p.steps && '步数 ' + p.steps, p.cfg && 'CFG ' + p.cfg, p.seed && '种子 ' + p.seed, p.sampler && '采样器 ' + p.sampler, p.software && '软件 ' + p.software].filter(Boolean).join(' · ') || '（读不出参数）') : "<span class='ph-exp-note'>还没读出来（后台在慢慢读；尺寸 / 步数 / 种子这类条件要等它）</span>"}</div>
+  </div>`;
+  h += `<div class='ph-exp-title'>每条规则</div><div class='ph-list'>` + (r.rules || []).map(rule => `
+    <div class='ph-rule ${rule.enabled ? '' : 'off'}'><div class='ph-main'>
+      <div class='ph-name'>${esc(rule.name)} ${!rule.enabled ? "<span class='ph-exp-note'>（已停用）</span>" : rule.error ? `<span class='ph-exp-note'>（规则写错了：${esc(rule.error)}）</span>` : rule.matched ? "<span class='ph-exp-hit'>命中</span>" : "<span class='ph-exp-note'>没命中</span>"}</div>
+      ${(rule.conditions || []).map(c => `<div class='ph-exp-cond ${c.ok ? 'ok' : 'no'}'>${c.ok ? '✓' : '✗'} ${esc(phCondText(c))}${c.waiting_params ? "<span class='ph-exp-note'>（参数还没读出来）</span>" : ''}</div>`).join('')}
+    </div></div>`).join('') + `</div>`;
+  $('phBody').innerHTML = h;
 }
 async function phSave(rules) {
   const r = await api('/api/ph_rules', { rules });
   if (r.error) { toast(r.error, 'err'); return false; }
   phData = r;
   afterPhChange();
+  // 总开关没开：提醒一次（加了规则却以为没生效，v1.46）
+  if (!r.filter_on && !phSave.warned) { phSave.warned = true; toast('规则已保存。过滤总开关还没开：命中的图在其它地方照样显示', 'warn', { timeout: 9000, action: { label: '打开过滤', cls: 'primary', fn: phTurnOn } }); }
   return true;
 }
 async function phToggle(i, on) { const rules = phRulesForSave(); rules[i].enabled = on; if (await phSave(rules)) renderPhList(); }
@@ -4384,7 +4615,7 @@ function activeFilterList() {
   const p = $('promptInput').value.trim(); if (p) L.push({ key: 'prompt', label: $('scopeSelect').value === 'neg' ? '负向搜索' : ($('scopeSelect').value === 'all' ? '搜索（含负向）' : '搜索'), value: p });
   const q = $('qqInput').value.trim(); if (q) { const f = findFav(q); L.push({ key: 'qq', label: '发送者', value: f && f.note ? `${f.note}（${q}）` : q }); }
   if (favOnly && favQqs.length) L.push({ key: 'fav', label: '只看', value: '收藏的 QQ' });
-  if (starOnly) L.push({ key: 'star', label: '只看', value: '星标' });
+  if (starOnly) L.push({ key: 'star', label: '只看', value: '星标（' + starScopeLabel() + '）' });
   if (onlyChecked && checkedIds.size) L.push({ key: 'checked', label: '只看', value: `已勾选的 ${checkedIds.size} 张` });
   return L;
 }
