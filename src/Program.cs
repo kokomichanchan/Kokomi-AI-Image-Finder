@@ -33,8 +33,10 @@ namespace TiefseeFilterApp
         private const int CacheVerFull = 12;
         // 模型/提示词解析版本。2 = NAI 角色提示词写入缓存文本 + 模型名去 .gguf；
         // 3 = ComfyUI 主模型沿主采样器回溯 + API 生图记为「API: xxx」+ ComfyUI 提示词改为「正向 / [UC] 负向」格式 + JPEG/WebP 按 EXIF 字段解析（审查 S1~S4、S7）；
+        // 5 = NAI V4+ 的主提示词（v4_prompt.base_caption）和 Description / prompt 不一样时写进缓存文本（v1.47，只有 NovelAI 的图要重新解析，见 IsCacheHit；4 是没发布过的中间版本）；
+        // 6 = 其它工具（SwarmUI / Fooocus 等）的参数整理成 WebUI 写法（v1.47，只有「其它AI」的图要重新解析）；
         // 升版后已缓存的 AI 图会重新解析一次（字段格式不变，旧版 exe 仍可读取：命中条件是 mv >= 它自己的版本；src = none 的记录不受影响）
-        private const int CurrentModelVer = 3;
+        private const int CurrentModelVer = 6;
         private const int CheckpointInterval = 500;
         private const string ViewDirName = ".tiefsee_filter_view";
 
@@ -47,7 +49,7 @@ namespace TiefseeFilterApp
         private static readonly string DefaultQceExportsDir = Path.Combine(DefaultQceBaseDir, "exports");
 
         // v1.3 起加上 .gif：普通文件夹里扩展名就是 .gif 的动图也能收进图库（「动图」筛选才完整）；QQ 改成 .jpg 的动图本来就在
-        private static readonly HashSet<string> ImageExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".jfif", ".gif" };
+        private static readonly HashSet<string> ImageExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".jfif", ".gif", ".avif" };
         private static readonly HashSet<string> ExportExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".json", ".jsonl", ".html", ".htm", ".txt", ".csv" };
 
         private static readonly Regex QqExplicitRe = new Regex(@"(?:qq[_\-]?|[\[\(])([1-9]\d{4,10})(?:[\]\)_\-\.])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -122,6 +124,7 @@ namespace TiefseeFilterApp
             url = "http://127.0.0.1:" + Port;   // 默认端口被别的程序占用时可能换了端口（PortGuard.cs）
 
             LoadConfig();
+            LoadTrash(); // 回收站：要在扫描之前载入，扫描时跳过里面的文件
             LogInfo(string.Format("启动 版本={5}（{6} 编译） pid={0} 端口={1} 监听句柄防继承={2} dev={3} 目录={4}", Process.GetCurrentProcess().Id, Port, _listenerNoInherit, _devMode, AppDir, AppVersionText, KokomiBuild.BuildInfo.BuiltAt));
             // 启动即在后台：自动备份 → 清理上次残留的翻看队列 → 载入缓存与来源档案并扫描上次的图库（打开网页时通常已经可用，审查 P2）
             var startupThread = new Thread(StartupBackgroundWork) { IsBackground = true, Name = "Startup", Priority = ThreadPriority.BelowNormal };
@@ -189,6 +192,7 @@ namespace TiefseeFilterApp
                 else if (a.Equals("--no-browser", StringComparison.OrdinalIgnoreCase)) _openBrowserOnStart = false;
                 else if (a.Equals("--dev", StringComparison.OrdinalIgnoreCase)) _devMode = true;
                 else if (a.Equals("--update-no-github", StringComparison.OrdinalIgnoreCase)) _updNoGithubForTest = true;   // 测试检查更新的 Gitee 备用
+                else if (a.StartsWith("--trash-seconds=", StringComparison.OrdinalIgnoreCase) && int.TryParse(a.Substring(16), out p) && p > 0) _trashSecondsOverride = p;
                 else if (a.StartsWith("--warm-seconds=", StringComparison.OrdinalIgnoreCase) && int.TryParse(a.Substring(15), out p) && p > 0) _warmKeepSecondsOverride = p;
             }
         }
@@ -441,6 +445,7 @@ namespace TiefseeFilterApp
             if (loaded != null) _config = loaded;
 
             if (_config.fav_qqs == null) _config.fav_qqs = new List<QqFavorite>();
+            AddNewDefaultPhRules(); // 自己改过过滤规则的人：补上新版本增加的默认规则（只补一次）
             DedupeFolderFavs();
             if (_config.page_size <= 0) _config.page_size = 100;
             _config.page_size = ClampPageSize(_config.page_size);

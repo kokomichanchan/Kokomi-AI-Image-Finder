@@ -29,7 +29,8 @@ namespace TiefseeFilterApp
             { "Steps", "步数" }, { "Sampler", "采样器" }, { "Schedule type", "调度器" }, { "CFG scale", "CFG" }, { "Seed", "种子" },
             { "Size", "尺寸" }, { "Model", "模型" }, { "Model hash", "模型哈希" }, { "Denoising strength", "重绘幅度" },
             { "Clip skip", "Clip Skip" }, { "Hires upscale", "高清放大倍数" }, { "Hires upscaler", "高清放大算法" },
-            { "Hires steps", "高清步数" }, { "VAE hash", "VAE 哈希" }, { "Version", "版本" }
+            { "Hires steps", "高清步数" }, { "VAE hash", "VAE 哈希" }, { "Version", "版本" },
+            { "Software", "软件" }, { "Styles", "风格" }, { "Performance", "性能" }
         };
 
         private sealed class PromptDetail
@@ -104,7 +105,7 @@ namespace TiefseeFilterApp
             var chunks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (rec == null || rec.source == "none" || !File.Exists(rec.path)) return chunks;
             var blob = new StringBuilder();
-            bool isPng = false;
+            bool isPng = false, isLosslessWebp = false;
             try
             {
                 using (var fs = new FileStream(rec.path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096))
@@ -119,18 +120,24 @@ namespace TiefseeFilterApp
                     }
                     else if (n >= 12 && head[0] == 0x52 && head[1] == 0x49 && head[2] == 0x46 && head[3] == 0x46 && head[8] == 0x57 && head[9] == 0x45 && head[10] == 0x42 && head[11] == 0x50)
                     {
-                        fs.Seek(12, SeekOrigin.Begin); chunks = ReadWebpMetadataChunks(fs, blob);
+                        bool lossless; fs.Seek(12, SeekOrigin.Begin); chunks = ReadWebpMetadataChunks(fs, blob, out lossless);
+                        isLosslessWebp = lossless;
                     }
                     else if (n >= 2 && head[0] == 0xFF && head[1] == 0xD8)
                     {
                         fs.Seek(2, SeekOrigin.Begin); chunks = ReadJpegMetadataChunks(fs, blob);
                     }
+                    else if (IsAvifHead(head, n)) { int aw, ah; chunks = ReadAvifMetadataChunks(fs, out aw, out ah); }
                 }
             }
             catch { }
             if (isPng && (rec.prompt ?? "").StartsWith(StealthPrefix, StringComparison.Ordinal))
             {
                 try { foreach (var kv in ReadStealthPng(rec.path, false)) chunks[kv.Key] = kv.Value; } catch { }
+            }
+            else if (isLosslessWebp && (rec.prompt ?? "").StartsWith(StealthPrefix, StringComparison.Ordinal))
+            {
+                try { foreach (var kv in ReadStealthWebp(rec.path, false)) chunks[kv.Key] = kv.Value; } catch { }
             }
             // JPEG / WebP：EXIF 里没整理出来时，再从原始文本里捞 JSON（ComfyUI 的 Workflow/Prompt、NAI 的 Comment）
             if (!isPng && blob.Length > 0 && !chunks.ContainsKey("prompt") && !chunks.ContainsKey("workflow") && !chunks.ContainsKey("Comment"))
@@ -182,7 +189,7 @@ namespace TiefseeFilterApp
         {
             IDictionary<string, object> c = null;
             string comment = GetDict(chunks, "Comment");
-            if (comment.Length > 0) { try { c = NewJson().DeserializeObject(comment) as IDictionary<string, object>; } catch { } }
+            if (comment.Length > 0) { try { c = DeserializeLooseJson(comment) as IDictionary<string, object>; } catch { } }
             if (c == null)
             {
                 string text = GetDict(chunks, "Description");
@@ -258,10 +265,10 @@ namespace TiefseeFilterApp
         // ---------- A1111 / Forge parameters ----------
         private static void FillA1111Detail(ImageRecord rec, Dictionary<string, string> chunks, PromptDetail d)
         {
-            string text = GetDict(chunks, "parameters");
+            string foreignModel, text = ForeignToA1111(chunks, out foreignModel) ?? GetDict(chunks, "parameters"); // SwarmUI / Fooocus 等：整理成 WebUI 的写法再拆
             if (text.Length == 0) text = StripStealthPrefix(rec.prompt);
             text = text.Replace("\r\n", "\n").Trim();
-            if (text.StartsWith("{")) { d.Positive = text; return; } // InvokeAI 等 JSON 元数据：原样展示
+            if (text.StartsWith("{") && text.IndexOf("\nSteps: ", StringComparison.Ordinal) < 0) { d.Positive = text; return; } // 认不出的 JSON 元数据：原样展示（提示词本身写成 JSON 的照常拆）
 
             int stepsIdx = text.StartsWith("Steps: ", StringComparison.Ordinal) ? 0 : text.LastIndexOf("\nSteps: ", StringComparison.Ordinal);
             string head = stepsIdx >= 0 ? text.Substring(0, stepsIdx) : text;
@@ -281,7 +288,7 @@ namespace TiefseeFilterApp
                 foreach (Match m in A1111ParamRe.Matches(paramLine))
                 {
                     string k = m.Groups[1].Value.Trim(), v = m.Groups[2].Value.Trim();
-                    if (k.Length == 0 || v.Length == 0) continue;
+                    if (k.Length == 0 || v.Length == 0 || v == "?") continue; // ? = 别的工具没写步数
                     if (v.Length >= 2 && v[0] == '"' && v[v.Length - 1] == '"') v = v.Substring(1, v.Length - 2).Replace("\\\"", "\"");
                     string label;
                     d.AddParam(A1111KeyLabels.TryGetValue(k, out label) ? label : k, v);

@@ -62,6 +62,15 @@ namespace TiefseeFilterApp
                 }
             }
             catch { }
+            try // AVIF：系统没装 AV1 解码器时自己从文件里读
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    byte[] hd = new byte[12];
+                    if (ReadExact(fs, hd, 0, 12) == 12 && IsAvifHead(hd, 12)) { ReadAvifMetadataChunks(fs, out w, out h); return w > 0 && h > 0; }
+                }
+            }
+            catch { }
             try
             {
                 using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))

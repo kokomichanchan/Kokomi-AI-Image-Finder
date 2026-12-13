@@ -73,6 +73,7 @@ namespace TiefseeFilterApp
                 new PhRule { id = "d-phrase", name = "占位短语", conditions = { c("positive", "eq_any", "There's nothing here\nnothing\nnope\n19irl, 5olo\nfuckfuckfuck") } },
                 new PhRule { id = "d-noversion", name = "模型只写 NovelAI + 种子 0", conditions = { c("source", "eq", "novelai"), c("model", "eq_any", "NovelAI"), c("seed", "eq_any", "0") } },
                 new PhRule { id = "d-zero", name = "参数尺寸为 0", conditions = { c("size", "zero", "") } },
+                new PhRule { id = "d-empty", name = "NAI 图没有任何提示词", conditions = { c("source", "eq", "novelai"), c("all_chars", "lt", "1"), c("negative", "empty", "") } },
                 new PhRule { id = "d-software", name = "不是生图软件", conditions = { c("software", "eq_any", "图片管理器") } },
             };
         }
@@ -203,37 +204,49 @@ namespace TiefseeFilterApp
         internal sealed class PhInput
         {
             public string Source = "none", Model = "", Positive = "", Negative = "";
+            public string Extra = ""; // 主提示词以外、图里另外写着的正向文字（Description / prompt 和主提示词不一样时才有），只有「包含」会看它
             public int Characters, Tags, PosChars, AllChars; // AllChars = 正向 + 所有角色正向提示词的字数（不算负向）
             public PhParams Params;
         }
 
+        private static readonly Regex PhCharLineRe = new Regex(@"^\[角色\d+( 负向)?\]", RegexOptions.Compiled);
         private static readonly Regex PhWeightRe = new Regex(@"-?\d+(?:\.\d+)?::|::|[{}\[\]()]|:\s*-?\d+(?:\.\d+)?\s*$", RegexOptions.Compiled);
 
-        /// <summary>按缓存提示词的格式拆开：开头可能有「[隐写识别]」；「[UC] 」行 = 负向；「[角色N] 」行 = 角色词（「[角色N 负向] 」不算）；其余是正向。</summary>
+        /// <summary>
+        /// 按缓存提示词的格式拆开：开头可能有「[隐写识别]」；「[UC] 」= 负向；「[角色N] 」= 角色词（「[角色N 负向] 」不算）；其余是正向。
+        /// 有「[主提示词] 」时正向就是它（和右栏显示的一致），前面的文字放进 Extra。
+        /// 每段可能有好几行，没有标记的行属于上一段（以前多行负向的第二行起会被当成正向，v1.47 改正）。
+        /// A1111：「Negative prompt:」起是负向，「Steps: 」起是参数，都不算正向。
+        /// </summary>
         internal static PhInput BuildPhInput(string source, string model, string prompt, PhParams prm)
         {
             var inp = new PhInput { Source = source ?? "none", Model = model ?? "", Params = prm };
             string text = prompt ?? "";
             if (text.StartsWith("[隐写识别]", StringComparison.Ordinal)) text = text.Substring("[隐写识别]".Length);
-            var pos = new StringBuilder(); var neg = new StringBuilder();
+            var pos = new StringBuilder(); var neg = new StringBuilder(); var main = new StringBuilder();
+            const int SecPos = 0, SecNeg = 1, SecChar = 2, SecSkip = 3, SecMain = 4;
+            int sec = SecPos;
             foreach (string raw in text.Split('\n'))
             {
                 string l = raw.TrimEnd('\r');
-                if (l.StartsWith("[UC]", StringComparison.Ordinal)) { neg.Append(l.Substring(4).Trim()).Append('\n'); continue; }
-                if (l.StartsWith("[角色", StringComparison.Ordinal))
+                if (l.StartsWith("[UC]", StringComparison.Ordinal)) { sec = SecNeg; l = l.Substring(4).Trim(); }
+                else if (PhCharLineRe.IsMatch(l))
                 {
                     int close = l.IndexOf(']');
-                    if (close > 0 && l.Substring(0, close).IndexOf("负向", StringComparison.Ordinal) < 0)
-                    {
-                        inp.Characters++;
-                        inp.AllChars += PhCountChars(l.Substring(close + 1));
-                    }
-                    continue;
+                    sec = l.Substring(0, close).IndexOf("负向", StringComparison.Ordinal) < 0 ? SecChar : SecSkip;
+                    if (sec == SecChar) inp.Characters++;
+                    l = l.Substring(close + 1);
                 }
-                if (l.Trim() == "---") continue; // ComfyUI 没追踪到时的分隔线
-                pos.Append(l).Append('\n');
+                else if (l.StartsWith("[主提示词]", StringComparison.Ordinal)) { sec = SecMain; l = l.Substring(6).Trim(); }
+                else if (l.StartsWith("Negative prompt:", StringComparison.Ordinal)) { sec = SecNeg; l = l.Substring(16).Trim(); }
+                else if (l.StartsWith("Steps: ", StringComparison.Ordinal)) sec = SecSkip;
+                if (sec == SecNeg) neg.Append(l).Append('\n');
+                else if (sec == SecMain) main.Append(l).Append('\n');
+                else if (sec == SecChar) inp.AllChars += PhCountChars(l);
+                else if (sec == SecPos && l.Trim() != "---") pos.Append(l).Append('\n'); // --- = ComfyUI 没追踪到时的分隔线
             }
-            inp.Positive = pos.ToString().Trim();
+            inp.Positive = main.Length > 0 ? main.ToString().Trim() : pos.ToString().Trim();
+            if (main.Length > 0) inp.Extra = pos.ToString().Trim();
             inp.Negative = neg.ToString().Trim();
             int tags = 0;
             foreach (string t in inp.Positive.Split(new[] { ',', '，', '\n', '、' }, StringSplitOptions.None))
@@ -278,7 +291,14 @@ namespace TiefseeFilterApp
             text = text ?? "";
             switch (c.Op)
             {
-                case "eq_any": return c.EqSet != null && c.EqSet.Contains(NormPh(text));
+                case "eq_any":
+                    if (c.EqSet == null) return false;
+                    if (c.EqSet.Contains(NormPh(text))) return true;
+                    // 同一句占位词在图里的几栏写法略有不同时，缓存里会是好几行：每一行都等于规则里的某一行也算
+                    if (text.IndexOf('\n') < 0) return false;
+                    bool anyLine = false;
+                    foreach (string ln in text.Split('\n')) { if (ln.Trim().Length == 0) continue; if (!c.EqSet.Contains(NormPh(ln))) return false; anyLine = true; }
+                    return anyLine;
                 case "not_any": return c.EqSet != null && !c.EqSet.Contains(NormPh(text));
                 case "contains_any": { string low = NormQuotes(text.ToLowerInvariant()); return c.ContainsList != null && c.ContainsList.Any(x => low.IndexOf(x, StringComparison.Ordinal) >= 0); }
                 case "empty": return text.Trim().Length == 0;
@@ -314,7 +334,7 @@ namespace TiefseeFilterApp
                         foreach (char ch in t) if (char.IsLetterOrDigit(ch)) return false;
                         return true;
                     }
-                    return PhTextHit(c, inp.Positive);
+                    return PhTextHit(c, inp.Positive) || (c.Op == "contains_any" && inp.Extra.Length > 0 && PhTextHit(c, inp.Extra));
                 case "negative": return PhTextHit(c, inp.Negative);
                 case "pos_tags": return PhNumHit(c, inp.Tags);
                 case "pos_chars": return PhNumHit(c, inp.PosChars);

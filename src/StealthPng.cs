@@ -27,23 +27,45 @@ namespace TiefseeFilterApp
             var chunks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                // 先只解码前几十~120 行读签名（审查 P8）：两种签名都没有就不必整张解码。预判不了（隔行扫描、16 位、调色板等）时照旧整张解码。
-                if (PrecheckStealthSignature(filePath, !fastAlphaOnly) == 0) return chunks;
+                // v1.47 起自己解 PNG：先读开头几十行判断有没有标记，有才读完整张，而且只还原藏了数据的那几列——大图小图都能读，也不受 GDI+ 色彩校正影响
+                string payload;
+                if (!ReadStealthDirect(filePath, !fastAlphaOnly, out payload))
+                {
+                    // 自己解不了的（隔行扫描、16 位、调色板……）：交给 GDI+ 整张解码
+                    byte[] buf; int w, h, stride; bool hasAlpha;
+                    if (!LoadStealthBgra(filePath, fastAlphaOnly, out buf, out w, out h, out stride, out hasAlpha)) return chunks;
+                    payload = ReadStealthPixels(buf, w, h, stride, hasAlpha, fastAlphaOnly);
+                }
+                return StealthPayloadToChunks(payload);
+            }
+            catch { }
+            return chunks;
+        }
 
-                byte[] buf; int w, h, stride; bool hasAlpha;
-                if (!LoadStealthBgra(filePath, fastAlphaOnly, out buf, out w, out h, out stride, out hasAlpha)) return chunks;
-                string payload = hasAlpha ? ExtractStealthPayload(buf, w, h, stride, true) : null;
-                if (string.IsNullOrEmpty(payload) && !fastAlphaOnly) payload = ExtractStealthPayload(buf, w, h, stride, false);
+        private static string ReadStealthPixels(byte[] buf, int w, int h, int stride, bool hasAlpha, bool fastAlphaOnly)
+        {
+            string payload = hasAlpha ? ExtractStealthPayload(buf, w, h, stride, true) : null;
+            if (string.IsNullOrEmpty(payload) && !fastAlphaOnly) payload = ExtractStealthPayload(buf, w, h, stride, false);
+            return payload;
+        }
+
+        /// <summary>隐写里的文字（一份「PNG 文字块字典」的 JSON）→ 和 PNG 文字块同名的字典；带 _from_stealth 标记。没有内容时返回空字典。</summary>
+        private static Dictionary<string, string> StealthPayloadToChunks(string payload)
+        {
+            var chunks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
                 if (string.IsNullOrEmpty(payload)) return chunks;
                 try
                 {
                     var jss = NewJson();
-                    var dict = jss.DeserializeObject(payload) as IDictionary<string, object>;
+                    var dict = DeserializeLooseJson(payload) as IDictionary<string, object>;
                     if (dict != null)
                     {
                         foreach (var kv in dict)
                             if (kv.Value != null)
                                 chunks[kv.Key] = (kv.Value is IDictionary<string, object> || kv.Value is IList) ? jss.Serialize(kv.Value) : kv.Value.ToString();
+                        UnescapeChunkTexts(chunks);
                         chunks["_from_stealth"] = "1";
                         return chunks;
                     }
@@ -66,7 +88,7 @@ namespace TiefseeFilterApp
             {
                 w = bmp.Width; h = bmp.Height;
                 hasAlpha = Image.IsAlphaPixelFormat(bmp.PixelFormat);
-                if (w * h > 4096 * 4096 || w * h < 64) return false;
+                if ((long)w * h > 4096L * 4096L || (long)w * h < 160) return false;
                 if (fastAlphaOnly && !hasAlpha) return false;
                 var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                 try { stride = bd.Stride; if (stride <= 0) return false; buf = new byte[stride * h]; Marshal.Copy(bd.Scan0, buf, 0, buf.Length); }
@@ -85,108 +107,124 @@ namespace TiefseeFilterApp
             return s.Length > 4000 ? s.Substring(0, 4000) : s;
         }
 
+        private const int StealthHeadBits = 19 * 8;                 // 15 字节标记 + 4 字节长度
+        private const long MaxStealthPixels = 200L * 1000 * 1000;   // 只防异常文件：逐行解压，占用的内存和图片大小无关
+        private const int MaxStealthBodyBytes = 2 * 1024 * 1024;
+
         /// <summary>
-        /// 隐写签名预判：只解压 IDAT 到读出签名所需的行数（签名按列优先存放，alpha 签名 120 位 = 第 0 列前 120 行，RGB 签名 = 前 40 行）。
-        /// 返回 0 = 要检查的签名都没有（可以跳过整张解码）；1 = 有签名或无法预判（交给完整解码）。
-        /// 只处理 8 位、非隔行的 RGB / RGBA；RGB 带 tRNS（GDI+ 会生成 alpha 通道）或 RGB 签名检查时图里带色彩校正块（GDI+ 可能改动 RGB 值）一律交给完整解码。
+        /// 直接从 PNG 数据里读隐写（8 位、不隔行的 RGB / RGBA）。按列存放：第 0 列从上到下、再第 1 列……Alpha 模式每像素 1 位，RGB 模式每像素 R G B 各 1 位。
+        /// 返回 false = 这种 PNG 自己解不了，调用方换别的办法；true = 有结论（payload 为 null 就是没有隐写）。
         /// </summary>
-        private static int PrecheckStealthSignature(string filePath, bool checkRgb)
+        private static bool ReadStealthDirect(string filePath, bool checkRgb, out string payload)
+        {
+            payload = null;
+            using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536))
+            {
+                byte[] hdr = new byte[8];
+                if (ReadExact(fs, hdr, 0, 8) != 8 || hdr[0] != 0x89 || hdr[1] != 0x50 || hdr[2] != 0x4E || hdr[3] != 0x47) return false;
+                int w = 0, h = 0, colorType = -1; uint idatLen = 0; long idatPos = -1;
+                while (ReadExact(fs, hdr, 0, 8) == 8)
+                {
+                    uint len = ((uint)hdr[0] << 24) | ((uint)hdr[1] << 16) | ((uint)hdr[2] << 8) | hdr[3];
+                    string type = Encoding.ASCII.GetString(hdr, 4, 4);
+                    if (len > fs.Length - fs.Position) return false;
+                    if (type == "IDAT") { idatLen = len; idatPos = fs.Position; break; }
+                    if (type == "IEND") return true;
+                    if (type == "IHDR")
+                    {
+                        byte[] ih = new byte[13];
+                        if (len != 13 || ReadExact(fs, ih, 0, 13) != 13) return false;
+                        w = (ih[0] << 24) | (ih[1] << 16) | (ih[2] << 8) | ih[3];
+                        h = (ih[4] << 24) | (ih[5] << 16) | (ih[6] << 8) | ih[7];
+                        colorType = ih[9];
+                        if (ih[8] != 8 || ih[12] != 0 || (colorType != 6 && colorType != 2)) return false;
+                        fs.Seek(4, SeekOrigin.Current);
+                        continue;
+                    }
+                    fs.Seek((long)len + 4, SeekOrigin.Current);
+                }
+                if (idatPos < 0 || w <= 0 || h <= 0) return false;
+                if ((long)w * h > MaxStealthPixels) return true;
+                int bpp = colorType == 6 ? 4 : 3;
+                // 1) 只解开头够读「标记 + 长度」的几行（图很矮时多解几列）
+                int rows, cols; byte[] head = null; int headRows = 0, headCols = 0;
+                if (colorType == 6) { StealthArea(h, 1, StealthHeadBits, out rows, out cols); headRows = rows; headCols = cols; }
+                if (checkRgb) { StealthArea(h, 3, StealthHeadBits, out rows, out cols); headRows = Math.Max(headRows, rows); headCols = Math.Max(headCols, cols); }
+                if (headRows == 0 || headCols > w) return true;
+                head = DecodePngLeft(fs, idatPos, idatLen, w, bpp, headRows, headCols);
+                if (head == null) return false;
+                for (int mode = colorType == 6 ? 0 : 1; mode < (checkRgb ? 2 : 1); mode++)
+                {
+                    bool alpha = mode == 0; int per = alpha ? 1 : 3;
+                    byte[] magic = StealthBits(head, headCols, h, bpp, alpha, 0, 19);
+                    string sig = Encoding.ASCII.GetString(magic, 0, 15);
+                    bool comp = sig == (alpha ? "stealth_pngcomp" : "stealth_rgbcomp");
+                    if (!comp && sig != (alpha ? "stealth_pnginfo" : "stealth_rgbinfo")) continue;
+                    long bits = ((long)magic[15] << 24) | ((long)magic[16] << 16) | ((long)magic[17] << 8) | magic[18];
+                    int bytes = (int)(bits / 8);
+                    if (bits < 8 || bits + StealthHeadBits > (long)w * h * per || bits / 8 > MaxStealthBodyBytes) return true; // 标记还在、长度不对：数据坏了
+                    // 2) 有标记：再读一遍，这次解完需要的列
+                    StealthArea(h, per, StealthHeadBits + bytes * 8, out rows, out cols);
+                    byte[] left = DecodePngLeft(fs, idatPos, idatLen, w, bpp, rows, cols);
+                    if (left == null) return true;
+                    payload = DecodeStealthBody(StealthBits(left, cols, h, bpp, alpha, StealthHeadBits, bytes), comp);
+                    if (!string.IsNullOrEmpty(payload)) return true;
+                }
+                return true;
+            }
+        }
+
+        /// <summary>按列存放 bits 位（每像素 per 位）要用到左边多少列、上面多少行。</summary>
+        private static void StealthArea(int h, int per, int bits, out int rows, out int cols)
+        {
+            int px = (bits + per - 1) / per;
+            cols = (px + h - 1) / h; rows = cols == 1 ? px : h;
+        }
+
+        /// <summary>从左边 cols 列的像素里，按「从上到下、从左到右」取最低位拼成字节。</summary>
+        private static byte[] StealthBits(byte[] left, int cols, int h, int bpp, bool alpha, int startBit, int count)
+        {
+            var res = new byte[count]; int per = alpha ? 1 : 3, pos = startBit;
+            for (int i = 0; i < count; i++)
+            {
+                int b = 0;
+                for (int k = 0; k < 8; k++, pos++)
+                {
+                    int px = pos / per, x = px / h, y = px % h;
+                    b = (b << 1) | (left[(y * cols + x) * bpp + (alpha ? 3 : pos % 3)] & 1);
+                }
+                res[i] = (byte)b;
+            }
+            return res;
+        }
+
+        /// <summary>解压 PNG 像素的前 rows 行，只还原并返回每行最左边 cols 个像素（PNG 每行的滤波只依赖左边和上一行，右边的不用算）。数据不完整返回 null。</summary>
+        private static byte[] DecodePngLeft(FileStream fs, long idatPos, uint idatLen, int w, int bpp, int rows, int cols)
         {
             try
             {
-                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536))
+                fs.Seek(idatPos, SeekOrigin.Begin);
+                var idat = new PngIdatStream(fs, idatLen);
+                int cmf = idat.ReadByte(), flg = idat.ReadByte();
+                if (cmf < 0 || flg < 0 || (cmf & 0x0F) != 8 || (flg & 0x20) != 0) return null;
+                using (var ds = new DeflateStream(idat, CompressionMode.Decompress, true))
                 {
-                    byte[] sig = new byte[8];
-                    if (ReadExact(fs, sig, 0, 8) != 8 || sig[0] != 0x89 || sig[1] != 0x50 || sig[2] != 0x4E || sig[3] != 0x47) return 1;
-                    int w = 0, h = 0, bitDepth = 0, colorType = -1, interlace = 0;
-                    bool hasTrns = false, hasColorMgmt = false;
-                    byte[] hdr = new byte[8];
-                    while (ReadExact(fs, hdr, 0, 8) == 8)
+                    int rowBytes = w * bpp, keep = cols * bpp;
+                    var res = new byte[(long)rows * keep];
+                    byte[] row = new byte[rowBytes], cur = new byte[keep], prev = new byte[keep];
+                    for (int y = 0; y < rows; y++)
                     {
-                        uint len = ((uint)hdr[0] << 24) | ((uint)hdr[1] << 16) | ((uint)hdr[2] << 8) | hdr[3];
-                        string type = Encoding.ASCII.GetString(hdr, 4, 4);
-                        if (len > fs.Length - fs.Position) return 1;
-                        if (type == "IHDR")
-                        {
-                            if (len != 13) return 1;
-                            byte[] ih = new byte[13];
-                            if (ReadExact(fs, ih, 0, 13) != 13) return 1;
-                            w = (ih[0] << 24) | (ih[1] << 16) | (ih[2] << 8) | ih[3];
-                            h = (ih[4] << 24) | (ih[5] << 16) | (ih[6] << 8) | ih[7];
-                            bitDepth = ih[8]; colorType = ih[9]; interlace = ih[12];
-                            fs.Seek(4, SeekOrigin.Current);
-                            continue;
-                        }
-                        if (type == "IDAT")
-                        {
-                            if (w <= 0 || h <= 0 || bitDepth != 8 || interlace != 0 || (colorType != 6 && colorType != 2)) return 1;
-                            if (colorType == 2 && hasTrns) return 1;
-                            bool checkAlpha = colorType == 6;
-                            bool rgb = checkRgb;
-                            if (!checkAlpha && !rgb) return 0;     // 只查 alpha 却没有 alpha 通道：与完整解码的结论一致（不会有）
-                            int bpp = colorType == 6 ? 4 : 3;
-                            if ((long)w * bpp > 64L * 1024 * 1024) return 1;
-                            int needRows = checkAlpha ? 120 : 40;   // 15 字节签名：alpha 每像素 1 位，RGB 每像素 3 位
-                            bool columnOnly = h >= needRows;
-                            int rows = columnOnly ? needRows : h;
-                            int outW = columnOnly ? 1 : w;
-                            if (!columnOnly && (long)w * h > 4096L * 4096L) return 1;
-                            byte[] outBuf = new byte[outW * rows * 4];
-                            using (var idat = new PngIdatStream(fs, len))
-                            {
-                                int cmf = idat.ReadByte(), flg = idat.ReadByte();
-                                if (cmf < 0 || flg < 0 || (cmf & 0x0F) != 8 || (flg & 0x20) != 0) return 1;
-                                using (var ds = new DeflateStream(idat, CompressionMode.Decompress))
-                                {
-                                    int rowBytes = w * bpp;
-                                    byte[] prev = new byte[rowBytes], cur = new byte[rowBytes];
-                                    for (int y = 0; y < rows; y++)
-                                    {
-                                        int ft = ds.ReadByte();
-                                        if (ft < 0 || ReadExact(ds, cur, 0, rowBytes) != rowBytes) return 1;
-                                        if (!UnfilterPngRow(ft, cur, prev, bpp)) return 1;
-                                        for (int x = 0; x < outW; x++)
-                                        {
-                                            int si = x * bpp, di = (y * outW + x) * 4;
-                                            outBuf[di + 2] = cur[si]; outBuf[di + 1] = cur[si + 1]; outBuf[di] = cur[si + 2];
-                                            outBuf[di + 3] = bpp == 4 ? cur[si + 3] : (byte)255;
-                                        }
-                                        byte[] t = prev; prev = cur; cur = t;
-                                    }
-                                }
-                            }
-                            int stride = outW * 4;
-                            if (checkAlpha)
-                            {
-                                byte[] s;
-                                if (new StealthBitReader(outBuf, outW, rows, stride, true).TryReadBytes(15, out s))
-                                {
-                                    string a = Encoding.ASCII.GetString(s);
-                                    if (a == "stealth_pngcomp" || a == "stealth_pnginfo") return 1;
-                                }
-                            }
-                            if (rgb)
-                            {
-                                if (hasColorMgmt) return 1;
-                                int rgbRows = Math.Min(rows, 40);
-                                byte[] s;
-                                if (new StealthBitReader(outBuf, outW, columnOnly ? rgbRows : rows, stride, false).TryReadBytes(15, out s))
-                                {
-                                    string r = Encoding.ASCII.GetString(s);
-                                    if (r == "stealth_rgbcomp" || r == "stealth_rgbinfo") return 1;
-                                }
-                            }
-                            return 0;
-                        }
-                        if (type == "tRNS") hasTrns = true;
-                        else if (type == "gAMA" || type == "iCCP" || type == "cHRM" || type == "sRGB") hasColorMgmt = true;
-                        else if (type == "IEND") return 1;
-                        fs.Seek((long)len + 4, SeekOrigin.Current);
+                        int ft = ds.ReadByte();
+                        if (ft < 0 || ReadExact(ds, row, 0, rowBytes) != rowBytes) return null;
+                        Buffer.BlockCopy(row, 0, cur, 0, keep);
+                        if (!UnfilterPngRow(ft, cur, prev, bpp)) return null;
+                        Buffer.BlockCopy(cur, 0, res, y * keep, keep);
+                        byte[] t = prev; prev = cur; cur = t;
                     }
+                    return res;
                 }
             }
-            catch { }
-            return 1;
+            catch (InvalidDataException) { return null; }
         }
 
         private static bool UnfilterPngRow(int filter, byte[] cur, byte[] prev, int bpp)
@@ -284,6 +322,11 @@ namespace TiefseeFilterApp
             int byteLen = (int)(bitLen / 8), maxBytes = (w * h * (isAlpha ? 1 : 3)) / 8;
             if (byteLen <= 0 || byteLen > maxBytes || byteLen > 4 * 1024 * 1024) return null;
             byte[] raw; if (!reader.TryReadBytes(byteLen, out raw)) return null;
+            return DecodeStealthBody(raw, compressed);
+        }
+
+        private static string DecodeStealthBody(byte[] raw, bool compressed)
+        {
             try
             {
                 if (compressed) { try { raw = GZipDecompress(raw); } catch { raw = ZlibDecompress(raw, 0, raw.Length); } }

@@ -21,6 +21,7 @@ namespace TiefseeFilterApp
         private static readonly ConcurrentDictionary<string, DateTime> _pendingDeletes = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private static readonly ConcurrentDictionary<string, int> _watchRetries = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private static int _watcherOverflow = 0;
+        private static readonly Dictionary<string, int> _reuseIdByPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); // 从回收站还原的图沿用原来的 id；在 _stateLock 内访问
         private static readonly Dictionary<string, int> _reuseIdByMd5 = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); // 在 _stateLock 内访问
         private static int _watchVersion = 0;      // 监控造成的数据变化次数（前端据此显示「有 N 张新图」而不是直接重排）
         private static int _watchAddedTotal = 0;   // 监控累计新增的图片数
@@ -67,7 +68,7 @@ namespace TiefseeFilterApp
 
         private static bool IsWatchableImagePath(string fullPath)
         {
-            if (string.IsNullOrEmpty(fullPath) || fullPath.IndexOf(ViewDirName, StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (string.IsNullOrEmpty(fullPath) || fullPath.IndexOf(ViewDirName, StringComparison.OrdinalIgnoreCase) >= 0 || fullPath.IndexOf("\\$Recycle.Bin\\", StringComparison.OrdinalIgnoreCase) >= 0) return false;
             string ext = Path.GetExtension(fullPath);
             return !string.IsNullOrEmpty(ext) && ImageExts.Contains(ext);
         }
@@ -141,6 +142,7 @@ namespace TiefseeFilterApp
             foreach (string fp in ready)
             {
                 if (!fp.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) continue; // 旧目录残留的事件
+                if (IsTrashed(fp)) continue; // 在回收站里（ImageTrash.cs）
                 try
                 {
                     var fi = new FileInfo(fp);
@@ -187,7 +189,7 @@ namespace TiefseeFilterApp
                     }
                     string qq = ResolveSenderQq(fi.FullName, meta.Chunks, qqMap);
                     newRecs.Add(NewRecordFromMeta(fi, meta, qq));
-                    newCache.Add(new CacheEntry { p = fi.FullName, t = ticks, s = size, v = cacheVer, mv = CurrentModelVer, src = meta.Source, mdl = meta.Model, pr = meta.Prompt, qq = qq });
+                    newCache.Add(new CacheEntry { p = fi.FullName, t = ticks, s = size, v = cacheVer + MetaAlgoStep, mv = CurrentModelVer, src = meta.Source, mdl = meta.Model, pr = meta.Prompt, qq = qq });
                 }
                 catch (Exception ex) { LogError("收录新图失败 " + fi.FullName, ex); }
             }
@@ -204,7 +206,7 @@ namespace TiefseeFilterApp
                 // 1) 删除 / 改名走的旧路径
                 foreach (string p in deletes)
                 {
-                    if (File.Exists(p)) continue; // 删除后又被写回来了，交给新增流程
+                    if (File.Exists(p) && !IsTrashed(p)) continue; // 删除后又被写回来了，交给新增流程（放进回收站的文件还在磁盘上，照样移出列表）
                     _knownPaths.Remove(p);
                     ImageRecord rec;
                     if (!_recByPath.TryGetValue(p, out rec)) continue;
@@ -241,6 +243,7 @@ namespace TiefseeFilterApp
                     }
                     int reuse;
                     if (!string.IsNullOrEmpty(nr.md5) && _reuseIdByMd5.TryGetValue(nr.md5, out reuse) && !_recordsById.ContainsKey(reuse)) { nr.id = reuse; _reuseIdByMd5.Remove(nr.md5); }
+                    else if (_reuseIdByPath.TryGetValue(nr.path, out reuse) && !_recordsById.ContainsKey(reuse)) { nr.id = reuse; _reuseIdByPath.Remove(nr.path); }
                     else nr.id = Interlocked.Increment(ref _nextRecordId);
                     _recordsById[nr.id] = nr;
                     _recByPath[nr.path] = nr;

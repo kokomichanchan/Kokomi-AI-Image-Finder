@@ -67,6 +67,7 @@ namespace TiefseeFilterApp
         // 过滤图（占位元数据，PlaceholderFilter.cs）：ph_filter = 命中规则的图归到「过滤图」、其它地方不再出现（默认关）；ph_rules = null 时用内置默认规则；ph_exceptions = 用户标了「不是占位图」的图
         public bool ph_filter = false;
         public List<PhRule> ph_rules = null;
+        public int ph_rules_ver = 0;                                       // ph_rules 里已经补过哪一版的默认规则（PhDefaultsVer，PlaceholderFilter.cs）
         public List<string> ph_exceptions = new List<string>();           // 后台给图片算相似图指纹（SimIndex.cs）；false = 不在后台算，只在找相似图时当场算目标那一张
         public string skip_update_version = "";
         // 导入到 Takoma（v1.45）：上次在哪个浏览器里找到 Takoma 生图页（程序完整路径）；没开着 Takoma 时用它新开（Takoma 要登录，换浏览器打开没法用）

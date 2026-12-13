@@ -25,6 +25,22 @@ namespace TiefseeFilterApp
 
         private static List<PhRule> CurrentPhRules() { return _config.ph_rules ?? DefaultPhRules(); }
 
+        // 默认规则的版本：2 = v1.47 加了「NAI 图没有任何提示词」。用户自己改过规则（ph_rules 不是 null）时，升级后把新加的那条补进去一次；
+        // 之后用户停用 / 删掉它都照用户的来，不会再补
+        private const int PhDefaultsVer = 2;
+        private static void AddNewDefaultPhRules()
+        {
+            if (_config.ph_rules == null || _config.ph_rules_ver >= PhDefaultsVer) return;
+            foreach (var d in DefaultPhRules())
+            {
+                if (d.id != "d-empty") continue;
+                if (_config.ph_rules.Any(x => x != null && (x.id == d.id || string.Equals((x.name ?? "").Trim(), d.name, StringComparison.OrdinalIgnoreCase)))) continue;
+                _config.ph_rules.Add(d);
+                LogInfo("过滤图：补上新版本的默认规则「" + d.name + "」");
+            }
+            _config.ph_rules_ver = PhDefaultsVer;
+        }
+
         private static void RebuildPhRules()
         {
             lock (_phLock)
@@ -180,7 +196,7 @@ namespace TiefseeFilterApp
                     list.Add(r);
                 }
                 if (list.Count > 100) return new Dictionary<string, object> { { "error", "规则太多（最多 100 条）" } };
-                _config.ph_rules = list;
+                _config.ph_rules = list; _config.ph_rules_ver = PhDefaultsVer;
             }
             if (body.ContainsKey("filter_on")) _config.ph_filter = GetBodyBool(body, "filter_on", false);
             SaveConfig();
@@ -276,7 +292,7 @@ namespace TiefseeFilterApp
             return new Dictionary<string, object>
             {
                 { "ok", true }, { "id", r.id }, { "name", r.name ?? "" }, { "filter_on", _config.ph_filter }, { "exception", exc.Contains(PhKey(r)) }, { "hit", PhRuleOf(r) ?? "" },
-                { "input", new Dictionary<string, object> { { "source", inp.Source }, { "model", inp.Model }, { "positive", inp.Positive }, { "negative", inp.Negative },
+                { "input", new Dictionary<string, object> { { "source", inp.Source }, { "model", inp.Model }, { "positive", inp.Positive }, { "extra", inp.Extra }, { "negative", inp.Negative },
                     { "characters", inp.Characters }, { "tags", inp.Tags }, { "pos_chars", inp.PosChars }, { "all_chars", inp.AllChars }, { "params", prm } } },
                 { "rules", rules }
             };

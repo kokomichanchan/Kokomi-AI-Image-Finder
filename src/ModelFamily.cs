@@ -201,6 +201,7 @@ namespace TiefseeFilterApp
                 if (flat.Contains("qwenimage21") || flat.Contains("qwen21")) return "Qwen Image 2.1";
                 return "Qwen Image";   // 含 qwen_mage_rapid-AIO 等融合模型
             }
+            if (t.Contains(" midjourney")) return "Midjourney";
             if (t.Contains(" moss")) return "MOSS Image";
             if (flat.Contains("krea2") || flat.Contains("kera2")) return "Krea 2";
             if (flat.Contains("animagine")) return "Animagine XL";

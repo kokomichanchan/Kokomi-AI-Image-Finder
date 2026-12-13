@@ -28,6 +28,7 @@ namespace TiefseeFilterApp
         // ComfyUI「其它文本」（既不在正向也不在负向链路上的字符串）最多保留多少字，避免笔记 / 日志撑爆缓存
         private const int MaxComfyOtherTextChars = 6000;
         private const string UcMarker = "[UC] ";
+        private const string MainPromptMarker = "[主提示词] "; // 只在主提示词和 Description / prompt 不一样时出现（v1.47）
 
         private static void ClassifyPngChunks(Dictionary<string, string> chunks, MetaResult res)
         {
@@ -48,6 +49,14 @@ namespace TiefseeFilterApp
                 AnalyzeComfy(comfyP, comfyW, GetDict(chunks, "parameters"), out model, out prompt);
                 res.Model = model;
                 res.Prompt = CapPrompt((prefix + prompt).Trim());
+                return;
+            }
+            string foreignModel, foreign = ForeignToA1111(chunks, out foreignModel); // SwarmUI / Fooocus / InvokeAI / Draw Things / Easy Diffusion / Midjourney（MetaForeign.cs）
+            if (foreign != null)
+            {
+                res.Source = "other_ai";
+                res.Model = foreignModel.Length > 0 ? CleanMainModelName(foreignModel) : ExtractOtherAiModel(foreign);
+                res.Prompt = CapPrompt((prefix + foreign).Trim());
                 return;
             }
             string other = GetDict(chunks, "parameters");
@@ -128,7 +137,7 @@ namespace TiefseeFilterApp
             {
                 try
                 {
-                    var obj = NewJson().DeserializeObject(comment) as IDictionary<string, object>;
+                    var obj = DeserializeLooseJson(comment) as IDictionary<string, object>;
                     if (obj != null)
                     {
                         string v = JStr(obj, "source");
@@ -188,13 +197,21 @@ namespace TiefseeFilterApp
             {
                 try
                 {
-                    var obj = NewJson().DeserializeObject(comment) as IDictionary<string, object>;
+                    var obj = DeserializeLooseJson(comment) as IDictionary<string, object>;
                     if (obj != null)
                     {
-                        if (obj.ContainsKey("prompt") && obj["prompt"] != null) { string p = obj["prompt"].ToString().Trim(); if (!string.IsNullOrEmpty(p) && !parts.Contains(p)) parts.Add(p); }
+                        if (obj.ContainsKey("prompt") && obj["prompt"] != null) { string p = obj["prompt"].ToString().Trim(); if (!string.IsNullOrEmpty(p) && !parts.Any(x => SameIgnoringSpaces(x, p))) parts.Add(p); }
+                        // NAI V4+ 的主提示词（右栏优先显示的就是它）：第三方工具 / 改过元数据的图可能只写了这一栏，Description 和 prompt 是空的或另一段文字
+                        // （见过 Description / prompt 写一篇小作文、主提示词写「There's nothing here」的），以前不写进缓存，右栏看得到、搜索和过滤规则却看不到（v1.47）。
+                        // 和前两栏都不一样时单独标成「[主提示词] 」，过滤规则按它判断（和右栏显示的一致）
+                        string basePos = JNestedStr(obj, "v4_prompt", "caption", "base_caption").Trim();
+                        if (basePos.Length > 0 && !(parts.Count > 0 && parts.All(x => SameIgnoringSpaces(x, basePos)))) parts.Add(MainPromptMarker + basePos);
                         // NAI V4+ 角色提示词：写进缓存文本，使角色名可被搜索（放在 [UC] 之前，正向/负向拆分不受影响）
                         AppendNaiCharCaptions(obj, "v4_prompt", "[角色{0}] ", parts);
-                        if (obj.ContainsKey("uc") && obj["uc"] != null) { string uc = obj["uc"].ToString().Trim(); if (!string.IsNullOrEmpty(uc)) parts.Add("[UC] " + uc); }
+                        string ucText = obj.ContainsKey("uc") && obj["uc"] != null ? obj["uc"].ToString().Trim() : "";
+                        if (ucText.Length > 0) parts.Add("[UC] " + ucText);
+                        string baseNeg = JNestedStr(obj, "v4_negative_prompt", "caption", "base_caption").Trim();
+                        if (baseNeg.Length > 0 && !SameIgnoringSpaces(baseNeg, ucText)) parts.Add("[UC] " + baseNeg);
                         AppendNaiCharCaptions(obj, "v4_negative_prompt", "[角色{0} 负向] ", parts);
                     }
                     else parts.Add(comment.Length > 1500 ? comment.Substring(0, 1500) : comment);
@@ -207,6 +224,21 @@ namespace TiefseeFilterApp
                 string uc = GetDict(chunks, "uc").Trim(); if (!string.IsNullOrEmpty(uc)) parts.Add("[UC] " + uc);
             }
             return string.Join("\n", parts.ToArray());
+        }
+
+        /// <summary>两段文字除了空白以外是否一样（同一段提示词在各栏里常常只差首尾空格或连续空格）。</summary>
+        private static bool SameIgnoringSpaces(string a, string b)
+        {
+            a = a ?? ""; b = b ?? "";
+            int i = 0, j = 0;
+            while (true)
+            {
+                while (i < a.Length && char.IsWhiteSpace(a[i])) i++;
+                while (j < b.Length && char.IsWhiteSpace(b[j])) j++;
+                if (i >= a.Length || j >= b.Length) return i >= a.Length && j >= b.Length;
+                if (a[i] != b[j]) return false;
+                i++; j++;
+            }
         }
 
         private static void AppendNaiCharCaptions(IDictionary<string, object> comment, string key, string labelFormat, List<string> parts)
@@ -410,8 +442,14 @@ namespace TiefseeFilterApp
             catch
             {
                 // ComfyUI 偶尔写出 NaN / Infinity（Python json 默认允许），JavaScriptSerializer 不认
-                if (json.IndexOf("NaN", StringComparison.Ordinal) < 0 && json.IndexOf("Infinity", StringComparison.Ordinal) < 0) return null;
-                try { return NewJson().DeserializeObject(JsonNanRe.Replace(json, "null")); } catch { return null; }
+                bool nan = json.IndexOf("NaN", StringComparison.Ordinal) >= 0 || json.IndexOf("Infinity", StringComparison.Ordinal) >= 0;
+                if (nan) { try { return NewJson().DeserializeObject(JsonNanRe.Replace(json, "null")); } catch { } }
+                // 有的工具把 Danbooru 的 \( \{ 原样写进 JSON，或者字符串里直接有换行：改成合规的写法再试一次（v1.47）
+                string t = json.TrimStart();
+                if (t.Length == 0 || (t[0] != '{' && t[0] != '[')) return null;
+                string fixedJson = FixJsonEscapes(t);
+                if (fixedJson == t) return null;
+                try { return NewJson().DeserializeObject(nan ? JsonNanRe.Replace(fixedJson, "null") : fixedJson); } catch { return null; }
             }
         }
 

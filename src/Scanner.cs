@@ -27,7 +27,7 @@ namespace TiefseeFilterApp
         {
             int token;
             WarmLibrary restore = null, stashed = null;
-            CancelSimIndex(); CancelAnimIndex(); CancelPrmIndex(); // 先让后台的相似图索引 / 动图识别 / 读参数停下，扫完再接着做
+            CancelSimIndex(); CancelAnimIndex(); CancelMetaRecheck(); CancelPrmIndex(); // 先让后台的相似图索引 / 动图识别 / 读参数停下，扫完再接着做
             _animCount = 0; _animDone = 0; _animTotal = 0; Interlocked.Increment(ref _animVersion); // 换图库：动图张数等识别完再显示
             lock (_stateLock)
             {
@@ -78,7 +78,7 @@ namespace TiefseeFilterApp
             {
                 LogInfo("切回 10 分钟内看过的图库，直接显示 " + restore.Records.Count + " 张，后台核对文件夹：" + folder);
                 ScheduleSimIndex(15000);
-                ScheduleAnimIndex(3000);
+                ScheduleAnimIndex(3000); ScheduleMetaRecheck(8000);
                 SchedulePrmIndex(6000);
                 ThreadPool.QueueUserWorkItem(delegate { VerifyRestoredLibrary(token, folder, recursive); });
             }
@@ -209,7 +209,7 @@ namespace TiefseeFilterApp
                 try
                 {
                     foreach (var sub in dir.EnumerateDirectories())
-                        if (!sub.Name.Equals(ViewDirName, StringComparison.OrdinalIgnoreCase)) stack.Push(sub);
+                        if (!sub.Name.Equals(ViewDirName, StringComparison.OrdinalIgnoreCase) && !sub.Name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)) stack.Push(sub); // 图库是整个盘时不收回收站里的图
                 }
                 catch (Exception ex) { LogWarn("枚举目录失败 " + dir.FullName + "：" + ex.Message); }
             }
@@ -223,7 +223,7 @@ namespace TiefseeFilterApp
                     foreach (var fi in dirs[i].EnumerateFiles())
                     {
                         string ext = fi.Extension;
-                        if (!string.IsNullOrEmpty(ext) && ImageExts.Contains(ext) && fi.Length > 0) local.Add(fi);
+                        if (!string.IsNullOrEmpty(ext) && ImageExts.Contains(ext) && fi.Length > 0 && !IsTrashed(fi.FullName)) local.Add(fi); // 在回收站里的不收
                     }
                 }
                 catch (Exception ex) { LogWarn("枚举目录失败 " + dirs[i].FullName + "：" + ex.Message); }
@@ -495,7 +495,9 @@ namespace TiefseeFilterApp
         private static bool IsCacheHit(CacheEntry ce, long ticks, long size, int targetCacheVer)
         {
             if (ce == null || ce.t != ticks || ce.s != size) return false;
-            return ce.src == "none" ? (ce.v >= targetCacheVer) : (ce.mv >= CurrentModelVer);
+            if (ce.src == "none") return NoneMode(ce.v) >= targetCacheVer; // 用旧识别方法判的「无数据」照用，图库能用了以后在后台重查（MetaRecheck.cs）
+            // 解析版本 5 只改了 NovelAI、6 只改了「其它AI」的写法：没改到的来源旧记录照用，不必重新读
+            return ce.mv >= (ce.src == "comfyui" ? 3 : ce.src == "novelai" ? 5 : CurrentModelVer);
         }
 
         private static void RunScan(int token, string folder, bool recursive, bool enableStealth, bool fastAlphaOnly, bool dedupeOriThumb)
@@ -596,7 +598,7 @@ namespace TiefseeFilterApp
                         var ce = new CacheEntry
                         {
                             p = fi.FullName, t = fi.LastWriteTimeUtc.Ticks, s = fi.Length,
-                            v = targetCacheVer, mv = CurrentModelVer, src = meta.Source, mdl = meta.Model, pr = meta.Prompt, qq = qq
+                            v = targetCacheVer + MetaAlgoStep, mv = CurrentModelVer, src = meta.Source, mdl = meta.Model, pr = meta.Prompt, qq = qq
                         };
                         allNewEntries.Add(ce);
 
@@ -657,7 +659,7 @@ namespace TiefseeFilterApp
                 mark("回收内存");
                 LogInfo(string.Format("扫描完成 {0}：文件 {1}，缓存命中 {2}，新解析 {3}，去重合并 {4}，结果 {5} 张，耗时 {6:F1} 秒（其中枚举 {7} ms），回收后托管内存 {8} MB；分步 ms：{9}",
                     folder, totalFiles, totalFiles - toParse.Count, toParse.Count, deduped, finalList.Count, secs, enumMs, liveMb, lap.ToString().Trim()));
-                ScheduleAnimIndex(5000);
+                ScheduleAnimIndex(5000); ScheduleMetaRecheck(8000);
                 SchedulePrmIndex(8000); // 过滤图要用的参数（尺寸 / 步数 / 种子 / 软件……） // 动图识别只读文件头，5 秒后就开始：15 秒后再在后台静默算相似图指纹，不跟刚打开的页面抢资源
             }
             catch (Exception ex)
@@ -707,7 +709,7 @@ namespace TiefseeFilterApp
             _knownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _recByPath = new Dictionary<string, ImageRecord>(StringComparer.OrdinalIgnoreCase);
             _recByMd5 = new Dictionary<string, ImageRecord>(StringComparer.OrdinalIgnoreCase);
-            _reuseIdByMd5.Clear();
+            _reuseIdByMd5.Clear(); _reuseIdByPath.Clear();
         }
 
         private static void RebuildRecordIndexLocked()

@@ -6,8 +6,6 @@ namespace TiefseeFilterApp
     // 读元数据用到的常量和正则（从 Program.cs 挪出来：安卓版也要用，见 android\KokomiViewer\KokomiViewer.csproj）
     internal static partial class Program
     {
-        private const long MinStealthPngBytes = 100 * 1024;
-        private const int MinStealthDimension = 512;
         private static readonly Regex Date8Re = new Regex(@"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$", RegexOptions.Compiled);
         private static readonly Regex CtrlCharsRe = new Regex(@"[\x00-\x08\x0b\x0c\x0e-\x1f]+", RegexOptions.Compiled);
         // 元数据文本可能很长且不规整：这几条正则都带匹配超时（审查 S10），调用处捕获 RegexMatchTimeoutException

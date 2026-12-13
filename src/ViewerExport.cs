@@ -130,6 +130,7 @@ namespace TiefseeFilterApp
         {
             bool isMove = string.Equals(mode, "move", StringComparison.OrdinalIgnoreCase);
             if (matched.Count == 0) return new Dictionary<string, object> { { "error", isSelection ? "选中的图片已不存在，请重新勾选。" : "当前筛选结果为空，没有可处理的图片。" } };
+            if (isMove && matched.Any(r => IsTrashed(r.path))) return new Dictionary<string, object> { { "error", "回收站里的图要先还原，才能移动。" } };
             // 确认框里写的张数和此刻实际要处理的张数不一致（期间筛选条件或图片变了）：不执行，让用户重新确认
             if (expectedCount >= 0 && expectedCount != matched.Count)
                 return new Dictionary<string, object> { { "count_changed", true }, { "count", matched.Count }, { "expected", expectedCount } };

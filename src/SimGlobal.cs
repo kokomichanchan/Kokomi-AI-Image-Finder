@@ -59,7 +59,7 @@ namespace TiefseeFilterApp
                         string p = kv.Key; CacheEntry ce = kv.Value;
                         int li = -1;
                         for (int i = 0; i < roots.Count; i++) if (p.StartsWith(roots[i], StringComparison.OrdinalIgnoreCase)) { li = i; break; }
-                        if (li < 0) continue;
+                        if (li < 0 || IsTrashed(p)) continue; // 放进回收站的不参与（看全部图库的星标、找相似图）
                         string m = ExtractNtqqMd5Key(p);
                         string key = !string.IsNullOrEmpty(m) ? "m:" + m.ToLowerInvariant() : "p:" + p.ToLowerInvariant() + "|" + ce.t + "|" + ce.s;
                         SimEntry e;

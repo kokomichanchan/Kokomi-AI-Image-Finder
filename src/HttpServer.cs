@@ -267,6 +267,8 @@ namespace TiefseeFilterApp
                             { "qq_library", _isQqLibrary },   // 不是 QQ 缓存图库时网页隐藏 QQ 专属功能
                             // 监控造成的变化：前端据此显示「有 N 张新图」提示条，而不是直接重排页面
                             { "watch_version", _watchVersion }, { "watch_added", _watchAddedTotal },
+                            { "recheck_running", _rcRunning }, { "recheck_done", _rcDone }, { "recheck_total", _rcTotal }, { "recheck_found", _rcFound }, // 后台重查「无数据」的图（MetaRecheck.cs）
+                            { "trash_count", _trashCount }, { "trash_version", _trashVersion },   // 来源下拉「回收站 (N)」
                             { "tomato_version", _tomatoVersion },   // 后台新认出了小番茄混淆图：网页刷新这一页的缩略图和标注
                             { "sim_done", _simDone }, { "sim_total", _simTotal }, { "sim_running", _simRunning }, { "sim_enabled", _config.sim_index },
                             { "sim_all_done", _simAllDone }, { "sim_all_total", _simAllTotal },
@@ -509,6 +511,10 @@ namespace TiefseeFilterApp
                     return;
                 }
                 if (path == "/api/undo_move") { SendJson(ns, UndoLastMove()); return; }
+                // 删除图片 = 放进临时回收站（ImageTrash.cs），1 天后才彻底删除；期间可以还原
+                if (path == "/api/delete_images") { SendJson(ns, MoveToTrash(body)); return; }
+                if (path == "/api/trash/restore") { SendJson(ns, RestoreTrash(body)); return; }
+                if (path == "/api/trash/purge") { SendJson(ns, PurgeTrashNow(body)); return; }
                 if (path == "/api/count")
                 {
                     var ids = GetBodyIntList(body, "ids");
