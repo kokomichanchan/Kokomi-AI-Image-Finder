@@ -208,8 +208,8 @@ namespace TiefseeFilterApp
                         {
                             foreach (string fp in Directory.GetFiles(cur))
                             {
-                                string ext = Path.GetExtension(fp);
-                                if (string.IsNullOrEmpty(ext) || !ExportExts.Contains(ext)) continue;
+                                string ext = Path.GetExtension(fp), fn = Path.GetFileName(fp);
+                                if (string.IsNullOrEmpty(ext) || !ExportExts.Contains(ext) || fn.StartsWith(".") || fn.StartsWith("~")) continue; // QCE 导出途中的临时文件（.qce_clean_*.jsonl 等）不当成聊天记录
                                 var fi = new FileInfo(fp);
                                 if (fi.Length <= 0 || fi.LastWriteTimeUtc > safeCutoff) continue;
                                 string sig = fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;

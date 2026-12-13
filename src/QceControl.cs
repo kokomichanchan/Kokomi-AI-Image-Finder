@@ -42,7 +42,14 @@ namespace TiefseeFilterApp
             public List<object> Results = new List<object>();
         }
 
+        private const long MaxQceQrBytes = 2L * 1024 * 1024;
+        private static readonly TimeSpan QceExternalQrFreshWindow = TimeSpan.FromMinutes(5);
+        private static readonly DateTime QceUnixEpochUtc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         private static readonly object _qceJobLock = new object();
+        private static readonly object _qceQrLock = new object();
+        private static DateTime _qceStartedAtUtc = DateTime.MinValue;
+        private static string _qceLaunchDir = "";
+        private static Process _qceLauncherProc = null;
         private static QceJob _qceJob = new QceJob();
         private static readonly Dictionary<int, KeyValuePair<bool, DateTime>> _qqInjectCache = new Dictionary<int, KeyValuePair<bool, DateTime>>();
         private static readonly Regex QceReadmeVerRe = new Regex(@"QCE\s*版本\s*[:：]\s*v?([\w\.\-]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -251,10 +258,367 @@ namespace TiefseeFilterApp
             }
         }
 
+        // === 网页里显示 QCE 的登录二维码（v1.48，代码来自 GitHub 用户 khkjdfkjhdsfakhds 的合并请求 #4，有调整） ===
+        // Shell 版启动后把登录二维码写在 QCE 目录的 cache\qrcode.png；这里只认「QCE 正在运行、QQ 还没登录、二维码是这次启动以后写的」那一张，
+        // 网页轮询 /api/qce/status 的 need_qr / qr_mtime，再从 /api/qce/qr 取图。只读 QCE 目录里这几个固定位置的 PNG，不跟随符号链接。
+        /// <summary>接口里已经有登录的 QQ 号。</summary>
+        private static bool QceHasAccount(Dictionary<string, object> r)
+        {
+            string uin = "", nick = "";
+            FindQceAccount(JGet(r, "data"), 0, ref uin, ref nick);
+            return uin.Length >= 5;
+        }
+
+        private static bool IsQceOnline(Dictionary<string, object> r)
+        {
+            if (!QceOk(r)) return false;
+            var data = JGet(r, "data") as IDictionary<string, object>;
+            var napcat = JGet(data, "napcat") as IDictionary<string, object>;
+            if (napcat != null)
+            {
+                object onVal = JGet(napcat, "online");
+                if (onVal is bool) return (bool)onVal;
+                string uin = "", nick = "";
+                FindQceAccount(data, 0, ref uin, ref nick);
+                return uin.Length > 0;
+            }
+            object rootOn = JGet(data, "online");
+            if (rootOn is bool) return (bool)rootOn;
+            return true;
+        }
+
         private static bool QceApiReady(int timeoutMs)
         {
             if (!IsTcpPortOpen(QcePort, 200)) return false;
-            try { return QceOk(QceApiCall("GET", "/api/system/info", null, timeoutMs)); } catch { return false; }
+            // 有的版本登录以后 online 仍可能是 false：能看到登录的 QQ 号就算可以用，免得「一键更新」一直等不到
+            try { var r = QceApiCall("GET", "/api/system/info", null, timeoutMs); return QceOk(r) && (IsQceOnline(r) || QceHasAccount(r)); } catch { return false; }
+        }
+
+        private static void ClearQceLauncherProcLocked()
+        {
+            if (_qceLauncherProc != null)
+            {
+                try { _qceLauncherProc.Dispose(); } catch { }
+                _qceLauncherProc = null;
+            }
+        }
+
+        private static bool IsSameQceDir(string a, string b)
+        {
+            string na = NormalizeDirPrefix(a), nb = NormalizeDirPrefix(b);
+            if (na.Length == 0 || nb.Length == 0) return false;
+            StringComparison cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return string.Equals(na, nb, cmp);
+        }
+
+        private static bool IsQceLauncherAlive(string qceDir)
+        {
+            lock (_qceQrLock)
+            {
+                if (_qceLauncherProc == null) return false;
+                try
+                {
+                    if (!_qceLauncherProc.HasExited)
+                        return string.IsNullOrEmpty(qceDir) || IsSameQceDir(_qceLaunchDir, qceDir);
+                }
+                catch { }
+                ClearQceLauncherProcLocked();
+                return false;
+            }
+        }
+
+        private static string NormalizeDirPrefix(string dirPath)
+        {
+            if (string.IsNullOrWhiteSpace(dirPath)) return "";
+            string trimmed = dirPath.Trim();
+            if (trimmed.StartsWith("\\\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal)) return "";
+            if (!Path.IsPathRooted(trimmed)) return "";
+            try
+            {
+                string full = Path.GetFullPath(trimmed);
+                if (!Directory.Exists(full)) return "";
+                string sep = Path.DirectorySeparatorChar.ToString();
+                string alt = Path.AltDirectorySeparatorChar.ToString();
+                if (!full.EndsWith(sep, StringComparison.Ordinal) && !full.EndsWith(alt, StringComparison.Ordinal))
+                    full += sep;
+                return full;
+            }
+            catch { return ""; }
+        }
+
+        private static bool IsPathInsideDir(string filePath, string dirPath)
+        {
+            string prefix = NormalizeDirPrefix(dirPath);
+            if (prefix.Length == 0 || string.IsNullOrWhiteSpace(filePath)) return false;
+            try
+            {
+                string full = Path.GetFullPath(filePath.Trim());
+                StringComparison cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                return full.Length > prefix.Length && full.StartsWith(prefix, cmp);
+            }
+            catch { return false; }
+        }
+
+        private static bool HasQceRuntimeProcess(QceInfo info, out DateTime earliestStartUtc)
+        {
+            earliestStartUtc = DateTime.MinValue;
+            bool found = false;
+            string qceDir = info != null ? info.Dir : "";
+            if (IsQceLauncherAlive(qceDir))
+            {
+                found = true;
+                lock (_qceQrLock)
+                {
+                    if (_qceLauncherProc != null)
+                    {
+                        try
+                        {
+                            DateTime st = _qceLauncherProc.StartTime.ToUniversalTime();
+                            if (earliestStartUtc == DateTime.MinValue || st < earliestStartUtc) earliestStartUtc = st;
+                        }
+                        catch { }
+                    }
+                }
+            }
+            try
+            {
+                foreach (var t in NativeMethods.GetProcessTable())
+                {
+                    string n = t.Item3 ?? "";
+                    if (!(n.Equals("qce-server.exe", StringComparison.OrdinalIgnoreCase)
+                        || n.Equals("napimain.exe", StringComparison.OrdinalIgnoreCase)
+                        || n.Equals("NapCatWinBootMain.exe", StringComparison.OrdinalIgnoreCase))) continue;
+                    try
+                    {
+                        using (var p = Process.GetProcessById(t.Item1))
+                        {
+                            if (info.Exists && IsPathInsideDir(p.MainModule.FileName, info.Dir))
+                            {
+                                found = true;
+                                try
+                                {
+                                    DateTime st = p.StartTime.ToUniversalTime();
+                                    if (earliestStartUtc == DateTime.MinValue || st < earliestStartUtc) earliestStartUtc = st;
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return found;
+        }
+
+        private static DateTime GetEarliestProcessStartUtc(IEnumerable<int> pids)
+        {
+            DateTime earliest = DateTime.MinValue;
+            if (pids == null) return earliest;
+            foreach (int pid in pids)
+            {
+                try
+                {
+                    using (var p = Process.GetProcessById(pid))
+                    {
+                        DateTime st = p.StartTime.ToUniversalTime();
+                        if (earliest == DateTime.MinValue || st < earliest) earliest = st;
+                    }
+                }
+                catch { }
+            }
+            return earliest;
+        }
+
+        private static bool HasPngMagic(byte[] data, int len)
+        {
+            return data != null && len >= 4 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47;
+        }
+
+        private static long ToUnixMilliseconds(DateTime utc)
+        {
+            return (long)(utc.ToUniversalTime() - QceUnixEpochUtc).TotalMilliseconds;
+        }
+
+        private static string ResolveSafeQceQrCandidate(string dirPrefix, string candidatePath)
+        {
+            if (dirPrefix.Length == 0 || string.IsNullOrWhiteSpace(candidatePath)) return "";
+            try
+            {
+                string full = Path.GetFullPath(candidatePath);
+                if (!full.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return "";
+                StringComparison cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (full.Length <= dirPrefix.Length || !full.StartsWith(dirPrefix, cmp)) return "";
+                string cur = Path.GetDirectoryName(full);
+                while (!string.IsNullOrEmpty(cur) && cur.Length > dirPrefix.Length)
+                {
+                    var di = new DirectoryInfo(cur);
+                    if (!di.Exists || (di.Attributes & FileAttributes.ReparsePoint) != 0) return "";
+                    cur = Path.GetDirectoryName(cur);
+                }
+                var fi = new FileInfo(full);
+                if (!fi.Exists || (fi.Attributes & FileAttributes.ReparsePoint) != 0) return "";
+                if (fi.Length < 8 || fi.Length > MaxQceQrBytes) return "";
+                return full;
+            }
+            catch { return ""; }
+        }
+
+        private static string FindFreshQceQrPath(QceInfo info, bool qceRunning, bool online, DateTime earliestRuntimeStartUtc, out long qrMtimeMs)
+        {
+            qrMtimeMs = 0L;
+            if (!qceRunning || online || info == null || !info.Exists || info.Edition == "unknown") return "";
+            string dirPrefix = NormalizeDirPrefix(info.Dir);
+            if (dirPrefix.Length == 0) return "";
+
+            DateTime startedUtc = DateTime.MinValue;
+            DateTime nowUtc = DateTime.UtcNow;
+            lock (_qceQrLock)
+            {
+                if (_qceStartedAtUtc != DateTime.MinValue && (string.IsNullOrEmpty(_qceLaunchDir) || IsSameQceDir(_qceLaunchDir, info.Dir)))
+                    startedUtc = _qceStartedAtUtc;
+            }
+
+            DateTime freshCutoffUtc;
+            if (startedUtc != DateTime.MinValue)
+            {
+                freshCutoffUtc = startedUtc.AddSeconds(-1);
+            }
+            else
+            {
+                freshCutoffUtc = nowUtc - QceExternalQrFreshWindow;
+                if (earliestRuntimeStartUtc != DateTime.MinValue)
+                {
+                    DateTime procCutoff = earliestRuntimeStartUtc.AddSeconds(-5);
+                    if (procCutoff > freshCutoffUtc) freshCutoffUtc = procCutoff;
+                }
+            }
+
+            string[] relCandidates = new string[]
+            {
+                Path.Combine("cache", "qrcode.png"),
+                "qrcode.png",
+                Path.Combine("napcat", "cache", "qrcode.png")
+            };
+
+            string bestPath = "";
+            DateTime bestWriteUtc = DateTime.MinValue;
+            foreach (string rel in relCandidates)
+            {
+                string safePath = ResolveSafeQceQrCandidate(dirPrefix, Path.Combine(dirPrefix, rel));
+                if (safePath.Length == 0) continue;
+                try
+                {
+                    var fi = new FileInfo(safePath);
+                    if (!fi.Exists || (fi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if (fi.Length < 8 || fi.Length > MaxQceQrBytes) continue;
+                    DateTime writeUtc = fi.LastWriteTimeUtc;
+                    if (writeUtc < freshCutoffUtc) continue;
+
+                    byte[] magic = new byte[4];
+                    using (var fs = new FileStream(safePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        int got = 0;
+                        while (got < 4)
+                        {
+                            int r = fs.Read(magic, got, 4 - got);
+                            if (r <= 0) break;
+                            got += r;
+                        }
+                        if (got < 4 || !HasPngMagic(magic, got)) continue;
+                    }
+
+                    if (bestPath.Length == 0 || writeUtc > bestWriteUtc)
+                    {
+                        bestPath = safePath;
+                        bestWriteUtc = writeUtc;
+                    }
+                }
+                catch { }
+            }
+
+            if (bestPath.Length == 0) return "";
+            long mtime = ToUnixMilliseconds(bestWriteUtc);
+            if (mtime <= 0L) return "";
+            qrMtimeMs = mtime;
+            return bestPath;
+        }
+
+        private static string ResolveActiveQceQrPath(QceInfo info, bool portUp, bool apiOk, bool online, QqProcState procs, out bool qceRunning, out long qrMtime)
+        {
+            qceRunning = apiOk || portUp || (procs != null && procs.Injected.Count > 0);
+            qrMtime = 0L;
+            if (info == null || !info.Exists || info.Edition == "unknown") return "";
+
+            if (online)
+            {
+                lock (_qceQrLock)
+                {
+                    _qceStartedAtUtc = DateTime.UtcNow;
+                    _qceLaunchDir = info.Dir;
+                }
+                return "";
+            }
+
+            DateTime runtimeStartUtc;
+            bool runtimeRunning = HasQceRuntimeProcess(info, out runtimeStartUtc);
+            qceRunning = qceRunning || runtimeRunning;
+            if (runtimeStartUtc == DateTime.MinValue && procs != null && procs.Injected.Count > 0)
+                runtimeStartUtc = GetEarliestProcessStartUtc(procs.Injected);
+
+            lock (_qceQrLock)
+            {
+                if (!qceRunning && _qceStartedAtUtc != DateTime.MinValue && (DateTime.UtcNow - _qceStartedAtUtc).TotalSeconds > 15)
+                {
+                    _qceStartedAtUtc = DateTime.MinValue;
+                    _qceLaunchDir = "";
+                }
+            }
+            return FindFreshQceQrPath(info, qceRunning, online, runtimeStartUtc, out qrMtime);
+        }
+
+        private static byte[] TryReadQceQrPng()
+        {
+            var info = DetectQce(_config.qce_dir);
+            if (!info.Exists || info.Edition == "unknown") return null;
+
+            bool portUp = IsTcpPortOpen(QcePort, 150), apiOk = false, online = false;
+            if (portUp)
+            {
+                try
+                {
+                    var r = QceApiCall("GET", "/api/system/info", null, 1500);
+                    apiOk = QceOk(r);
+                    online = apiOk && IsQceOnline(r);
+                }
+                catch { }
+            }
+            bool qceRunning; long dummyMtime;
+            string qrPath = ResolveActiveQceQrPath(info, portUp, apiOk, online, ScanQqProcesses(), out qceRunning, out dummyMtime);
+            if (qrPath.Length == 0) return null;
+
+            try
+            {
+                var fi = new FileInfo(qrPath);
+                if (!fi.Exists || (fi.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+                if (fi.Length < 8 || fi.Length > MaxQceQrBytes) return null;
+                using (var fs = new FileStream(qrPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var ms = new MemoryStream())
+                {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = fs.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        if (ms.Length + n > MaxQceQrBytes) return null;
+                        ms.Write(buf, 0, n);
+                    }
+                    byte[] data = ms.ToArray();
+                    if (data.Length < 8 || !HasPngMagic(data, data.Length)) return null;
+                    return data;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
 
         // ---------- 状态 ----------
@@ -262,7 +626,7 @@ namespace TiefseeFilterApp
         {
             var info = DetectQce(_config.qce_dir);
             var procs = ScanQqProcesses();
-            bool portUp = IsTcpPortOpen(QcePort, 150), apiOk = false;
+            bool portUp = IsTcpPortOpen(QcePort, 150), apiOk = false, online = false;
             string uin = "", nick = "", apiError = "";
             if (portUp)
             {
@@ -270,10 +634,18 @@ namespace TiefseeFilterApp
                 {
                     var r = QceApiCall("GET", "/api/system/info", null, 1500);
                     apiOk = QceOk(r);
-                    if (apiOk) FindQceAccount(JGet(r, "data"), 0, ref uin, ref nick); else apiError = QceErr(r);
+                    if (apiOk)
+                    {
+                        online = IsQceOnline(r);
+                        FindQceAccount(JGet(r, "data"), 0, ref uin, ref nick);
+                    }
+                    else apiError = QceErr(r);
                 }
                 catch (Exception ex) { apiError = ex.Message; }
             }
+            bool qceRunning; long qrMtime;
+            ResolveActiveQceQrPath(info, portUp, apiOk, online, procs, out qceRunning, out qrMtime);
+            bool needQr = !online && qceRunning && qrMtime > 0L;
             Dictionary<string, object> job;
             lock (_qceJobLock)
             {
@@ -290,9 +662,10 @@ namespace TiefseeFilterApp
                 { "configured", info.Exists && info.Edition != "unknown" }, { "dir", info.Dir }, { "edition", info.Edition },
                 { "qce_version", info.QceVersion }, { "napcat_version", info.NapcatVersion }, { "accounts", info.Accounts },
                 { "qq_path_known", info.QqPath.Length > 0 && File.Exists(info.QqPath) }, { "token_found", TryReadQceToken().Length > 0 },
-                { "port_up", portUp }, { "api_ok", apiOk }, { "api_error", apiError }, { "uin", uin }, { "nick", nick },
+                { "port_up", portUp }, { "api_ok", apiOk }, { "online", online }, { "api_error", apiError }, { "uin", uin }, { "nick", nick },
+                { "need_qr", needQr }, { "qr_mtime", qrMtime },
                 { "injected_qq", procs.Injected.Count }, { "plain_qq", procs.Plain.Count },
-                { "running", apiOk || procs.Injected.Count > 0 }, { "export_dir", _config.qce_export_dir ?? "" },
+                { "running", qceRunning }, { "export_dir", _config.qce_export_dir ?? "" },
                 { "auto_close", _config.qce_auto_close }, { "new_group_days", _config.qce_new_group_days }, { "job", job }, { "auto_control", QceAutoControlOn }
             };
         }
@@ -306,6 +679,10 @@ namespace TiefseeFilterApp
             if (info.Edition == "unknown") return new Dictionary<string, object> { { "error", "这个目录里没有找到 QCE 的启动程序（napiLoader.bat 或 launcher.bat），请确认选的是 QCE 解压后的文件夹" } };
             var procs = ScanQqProcesses();
             if (procs.Injected.Count > 0 || QceApiReady(1500)) return new Dictionary<string, object> { { "ok", true }, { "msg", "QCE 已经在运行" } };
+            // 刚启动、还在等登录：不要再开第二个。启动很久了却既没接口也没 QQ 的，是上次没关干净的残留，照常重新启动
+            DateTime runSince;
+            if (HasQceRuntimeProcess(info, out runSince) && runSince != DateTime.MinValue && (DateTime.UtcNow - runSince).TotalMinutes < 5)
+                return new Dictionary<string, object> { { "ok", true }, { "msg", "QCE 正在启动，等 QQ 登录后就能用（Shell 版需要扫码）" } };
             if (procs.Plain.Count > 0 && !keepQq)
             {
                 if (!closeQq) return new Dictionary<string, object> { { "need_confirm", "close_qq" }, { "edition", info.Edition }, { "plain_qq", procs.Plain.Count } };
@@ -316,10 +693,30 @@ namespace TiefseeFilterApp
             var psi = new ProcessStartInfo(info.Launcher) { WorkingDirectory = info.Dir, UseShellExecute = true };
             // Framework 版且已保存 QQ 路径时，批处理不会再提问，隐藏黑框窗口；否则保持可见以便首次选择 QQ 路径 / Shell 版扫码登录
             if (info.Edition == "framework" && info.QqPath.Length > 0 && File.Exists(info.QqPath)) psi.WindowStyle = ProcessWindowStyle.Hidden;
-            try { Process.Start(psi); }
-            catch (Exception ex) { LogError("启动 QCE 失败", ex); return new Dictionary<string, object> { { "error", "启动 QCE 失败：" + ex.Message } }; }
+            lock (_qceQrLock)
+            {
+                _qceStartedAtUtc = DateTime.UtcNow;
+                _qceLaunchDir = info.Dir;
+                ClearQceLauncherProcLocked();
+            }
+            try
+            {
+                Process launched = Process.Start(psi);
+                lock (_qceQrLock) { _qceLauncherProc = launched; }
+            }
+            catch (Exception ex)
+            {
+                lock (_qceQrLock)
+                {
+                    _qceStartedAtUtc = DateTime.MinValue;
+                    _qceLaunchDir = "";
+                    ClearQceLauncherProcLocked();
+                }
+                LogError("启动 QCE 失败", ex);
+                return new Dictionary<string, object> { { "error", "启动 QCE 失败：" + ex.Message } };
+            }
             LogInfo("已启动 QCE（" + info.Edition + "）：" + info.Launcher);
-            return new Dictionary<string, object> { { "ok", true }, { "started", true }, { "msg", info.Edition == "framework" ? "正在启动带 QCE 的 QQ，如出现登录界面请正常登录" : "已启动 QCE（Shell 版），如需扫码请在弹出的窗口里登录" } };
+            return new Dictionary<string, object> { { "ok", true }, { "started", true }, { "msg", info.Edition == "framework" ? "正在启动带 QCE 的 QQ，如出现登录界面请正常登录" : "已启动 QCE（Shell 版），正在等待扫码登录" } };
         }
 
         private static Dictionary<string, object> StopQce(bool reopenQq)
@@ -327,11 +724,21 @@ namespace TiefseeFilterApp
             var info = DetectQce(_config.qce_dir);
             var procs = ScanQqProcesses();
             var targets = new List<int>(procs.Injected);
+            lock (_qceQrLock)
+            {
+                _qceStartedAtUtc = DateTime.MinValue;
+                _qceLaunchDir = "";
+                if (_qceLauncherProc != null)
+                {
+                    try { if (!_qceLauncherProc.HasExited && !targets.Contains(_qceLauncherProc.Id)) targets.Add(_qceLauncherProc.Id); } catch { }
+                }
+                ClearQceLauncherProcLocked();
+            }
             foreach (var t in NativeMethods.GetProcessTable())
             {
                 string n = t.Item3;
                 if (!(n.Equals("qce-server.exe", StringComparison.OrdinalIgnoreCase) || n.Equals("napimain.exe", StringComparison.OrdinalIgnoreCase) || n.Equals("NapCatWinBootMain.exe", StringComparison.OrdinalIgnoreCase))) continue;
-                try { using (var p = Process.GetProcessById(t.Item1)) if (info.Exists && p.MainModule.FileName.StartsWith(info.Dir, StringComparison.OrdinalIgnoreCase)) targets.Add(t.Item1); } catch { }
+                try { using (var p = Process.GetProcessById(t.Item1)) if (info.Exists && IsPathInsideDir(p.MainModule.FileName, info.Dir) && !targets.Contains(t.Item1)) targets.Add(t.Item1); } catch { }
             }
             if (targets.Count == 0 && !QceApiReady(800)) return new Dictionary<string, object> { { "ok", true }, { "msg", "QCE 没有在运行" } };
             LogInfo("关闭 QCE：结束 " + targets.Count + " 个进程树");
@@ -546,41 +953,19 @@ namespace TiefseeFilterApp
                     else if (_config.qce_new_group_days > 0) start = now - _config.qce_new_group_days * 86400L;
                     result["range_from"] = start > 0 ? new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(start).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "全部历史";
 
-                    var filter = new Dictionary<string, object> { { "endTime", now }, { "includeRecalled", false } };
-                    if (start > 0) filter["startTime"] = start;
-                    var options = new Dictionary<string, object>
-                    {
-                        { "batchSize", 5000 }, { "includeResourceLinks", true }, { "includeSystemMessages", false }, { "filterPureImageMessages", false },
-                        { "prettyFormat", true }, { "exportAsZip", false }, { "embedAvatarsAsBase64", false }, { "embedResourcesAsDataUri", false },
-                        { "preferGroupMemberName", true }, { "debugExport", false }
-                    };
-                    if (outDir.Length > 0) options["outputDir"] = outDir;
-                    var body = new Dictionary<string, object>
-                    {
-                        { "peer", new Dictionary<string, object> { { "chatType", 2 }, { "peerUid", code }, { "peerUin", code }, { "guildId", "" } } },
-                        { "sessionName", name }, { "format", "JSON" }, { "filter", filter }, { "options", options }
-                    };
                     try
                     {
-                        var cr = QceApiCall("POST", "/api/messages/export", body, 30000);
-                        if (!QceOk(cr)) throw new Exception("创建导出任务失败：" + QceErr(cr));
-                        string taskId = JStr(JGet(cr, "data") as IDictionary<string, object>, "taskId");
-                        if (taskId.Length == 0) throw new Exception("QCE 没有返回任务编号");
-                        lock (_qceJobLock) { job.CurrentTaskId = taskId; }
-                        string status = "", fileName = ""; int msgCount = 0; var waitStart = DateTime.UtcNow;
-                        while (true)
+                        // 出错自动重试（v1.48）：最多再试 2 次，导出范围不变——缩短范围虽然容易成功，但中间那段消息以后就再也补不上了
+                        string status = "", fileName = "", taskErr = ""; int msgCount = 0;
+                        for (int attempt = 0; ; attempt++)
                         {
-                            Thread.Sleep(1500);
-                            if (job.Cancel) { try { QceApiCall("POST", "/api/tasks/" + Uri.EscapeDataString(taskId) + "/cancel", new Dictionary<string, object>(), 10000); } catch { } status = "cancelled"; break; }
-                            var tr = QceApiCall("GET", "/api/tasks/" + Uri.EscapeDataString(taskId), null, 15000);
-                            var td = (JGet(tr, "data") as IDictionary<string, object>) ?? tr;
-                            status = JStr(td, "status");
-                            int.TryParse(ToInvariantString(JGet(td, "messageCount")), out msgCount);
-                            fileName = FirstNonEmpty(JStr(td, "fileName"), Path.GetFileName(JStr(td, "filePath")));
-                            string prog = ToInvariantString(JGet(td, "progress")), tmsg = FirstNonEmpty(JStr(td, "message"), JStr(td, "progressMessage"));
-                            SetJob(job, null, "正在导出「" + name + "」（" + (job.Done + job.Failed + 1) + "/" + job.Total + "）" + (prog.Length > 0 ? " " + prog + "%" : "") + (tmsg.Length > 0 ? " · " + tmsg : ""));
-                            if (status == "completed" || status == "success" || status == "failed" || status == "cancelled" || status == "error") break;
-                            if ((DateTime.UtcNow - waitStart).TotalMinutes > 60) { status = "timeout"; break; }
+                            status = RunOneQceExport(job, code, name, outDir, start, now, out msgCount, out fileName, out taskErr);
+                            if ((status != "failed" && status != "error") || job.Cancel || attempt >= 2 || IsQceNoMoreMsg(taskErr)) break;
+                            int wait = attempt == 0 ? 5 : 15;
+                            LogWarn("QCE 导出「" + name + "」出错，" + wait + " 秒后重试（第 " + (attempt + 1) + " 次）：" + taskErr);
+                            SetJob(job, null, "导出「" + name + "」出错，" + wait + " 秒后自动重试（第 " + (attempt + 1) + " 次）" + (taskErr.Length > 0 ? "：" + taskErr : ""));
+                            for (int i = 0; i < wait * 2 && !job.Cancel; i++) Thread.Sleep(500);
+                            if (job.Cancel) { status = "cancelled"; break; }
                         }
                         result["status"] = status; result["messages"] = msgCount; result["file"] = fileName;
                         if (status == "completed" || status == "success")
@@ -591,7 +976,7 @@ namespace TiefseeFilterApp
                         }
                         else
                         {
-                            result["error"] = status == "timeout" ? "等待超过 60 分钟" : "QCE 任务状态：" + status;
+                            result["error"] = status == "timeout" ? "等待超过 60 分钟" : IsQceNoMoreMsg(taskErr) ? "QCE 说没有更多消息了（这段时间可能没有新消息，或者建群不久）" : taskErr.Length > 0 ? taskErr : "QCE 任务状态：" + status;
                             lock (_qceJobLock) { job.Failed++; job.Results.Add(result); }
                         }
                     }
@@ -627,6 +1012,75 @@ namespace TiefseeFilterApp
             finally
             {
                 lock (_qceJobLock) { job.Running = false; job.FinishedAt = UnixNow(); job.Current = ""; }
+            }
+        }
+
+        private static bool IsQceNoMoreMsg(string err)
+        {
+            return !string.IsNullOrEmpty(err) && (err.IndexOf("2004000", StringComparison.Ordinal) >= 0 || err.IndexOf("no any more msg", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        /// <summary>
+        /// 让 QCE 导出一个群的一段消息并等它做完。返回任务状态：completed / success / failed / error / cancelled / timeout；err = 失败原因。
+        /// skipDownloadResourceTypes：只要消息记录，不让 QCE 再把聊天里的图片、视频、语音、文件各下载一份到它自己的文件夹（思路来自合并请求 #2）——
+        /// 图片的 MD5 在消息里就有，来源档案用不到那些文件。
+        /// </summary>
+        private static string RunOneQceExport(QceJob job, string code, string name, string outDir, long start, long end, out int msgCount, out string fileName, out string err)
+        {
+            msgCount = 0; fileName = ""; err = "";
+            var filter = new Dictionary<string, object> { { "endTime", end }, { "includeRecalled", false } };
+            if (start > 0) filter["startTime"] = start;
+            var options = new Dictionary<string, object>
+            {
+                { "batchSize", 5000 }, { "includeResourceLinks", true }, { "includeSystemMessages", false }, { "filterPureImageMessages", false },
+                { "skipDownloadResourceTypes", new[] { "image", "video", "audio", "file" } },
+                { "prettyFormat", true }, { "exportAsZip", false }, { "embedAvatarsAsBase64", false }, { "embedResourcesAsDataUri", false },
+                { "preferGroupMemberName", true }, { "debugExport", false }
+            };
+            if (outDir.Length > 0) options["outputDir"] = outDir;
+            var body = new Dictionary<string, object>
+            {
+                { "peer", new Dictionary<string, object> { { "chatType", 2 }, { "peerUid", code }, { "peerUin", code }, { "guildId", "" } } },
+                { "sessionName", name }, { "format", "JSON" }, { "filter", filter }, { "options", options }
+            };
+            string taskId;
+            try
+            {
+                var cr = QceApiCall("POST", "/api/messages/export", body, 30000);
+                if (!QceOk(cr)) { err = "创建导出任务失败：" + QceErr(cr); return "failed"; }
+                taskId = JStr(JGet(cr, "data") as IDictionary<string, object>, "taskId");
+            }
+            catch (Exception ex) { err = "连不上 QCE：" + ex.Message; return "failed"; }
+            if (taskId.Length == 0) { err = "QCE 没有返回任务编号"; return "failed"; }
+            lock (_qceJobLock) { job.CurrentTaskId = taskId; }
+            Action cancelTask = () => { try { QceApiCall("POST", "/api/tasks/" + Uri.EscapeDataString(taskId) + "/cancel", new Dictionary<string, object>(), 10000); } catch { } };
+            var waitStart = DateTime.UtcNow; int pollErrors = 0;
+            while (true)
+            {
+                Thread.Sleep(1500);
+                if (job.Cancel) { cancelTask(); return "cancelled"; }
+                if ((DateTime.UtcNow - waitStart).TotalMinutes > 60) { cancelTask(); return "timeout"; }
+                Dictionary<string, object> tr;
+                try { tr = QceApiCall("GET", "/api/tasks/" + Uri.EscapeDataString(taskId), null, 15000); pollErrors = 0; }
+                catch (Exception ex)
+                {
+                    // 偶尔一次问不到进度不算失败（QCE 正忙）；连着 5 次都问不到才放弃
+                    if (++pollErrors < 5) { Thread.Sleep(2000); continue; }
+                    cancelTask(); err = "问不到导出进度：" + ex.Message; return "failed";
+                }
+                var td = (JGet(tr, "data") as IDictionary<string, object>) ?? tr;
+                string status = JStr(td, "status");
+                int.TryParse(ToInvariantString(JGet(td, "messageCount")), out msgCount);
+                fileName = FirstNonEmpty(JStr(td, "fileName"), Path.GetFileName(JStr(td, "filePath")));
+                string prog = ToInvariantString(JGet(td, "progress")), tmsg = FirstNonEmpty(JStr(td, "message"), JStr(td, "progressMessage"));
+                SetJob(job, null, "正在导出「" + name + "」（" + (job.Done + job.Failed + 1) + "/" + job.Total + "）" + (prog.Length > 0 ? " " + prog + "%" : "") + (tmsg.Length > 0 ? " · " + tmsg : ""));
+                if (status == "completed" || status == "success" || status == "cancelled") return status;
+                if (status == "failed" || status == "error")
+                {
+                    var eo = JGet(td, "error") as IDictionary<string, object>;
+                    err = eo != null ? JStr(eo, "message") : FirstNonEmpty(JGet(td, "error") as string ?? "", JStr(td, "errorMessage"), tmsg);
+                    return status;
+                }
             }
         }
 
