@@ -11,6 +11,9 @@ image_sources.tsv
 image_stars.json
 image_hashes.tsv
 image_anim.tsv
+image_params.tsv
+image_trash.json
+meta_recheck.json
 tomato_checked.tsv
 qq_map.json
 qq_people.json
