@@ -963,6 +963,7 @@ namespace KokomiSetup
         /// <summary>桌面 / 开始菜单 / 任务栏里指向这个目录里旧版本程序的快捷方式，改指向新文件（文件名每个版本都不同）。</summary>
         private static void RetargetShortcuts(string dir, string exe, Action<string> log)
         {
+            RetargetAutoStart(dir, exe, log);
             var dirs = new List<string>(ShortcutDirs());
             try
             {
@@ -982,6 +983,26 @@ namespace KokomiSetup
                     catch (Exception ex) { log("  [警告] 更新快捷方式失败 " + lnk + "：" + ex.Message); }
                 }
             }
+        }
+
+        /// <summary>开机自动启动（检索器「选项」里打开的，HKCU\...\Run）指向这个目录里的旧版本时，改指向新文件；没开或指向别处的不动。</summary>
+        private static void RetargetAutoStart(string dir, string exe, Action<string> log)
+        {
+            const string runKey = @"Software\Microsoft\Windows\CurrentVersion\Run", name = "扣扣米原图检索器";
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(runKey, true))
+                {
+                    string v = k == null ? null : k.GetValue(name) as string;
+                    if (string.IsNullOrWhiteSpace(v)) return;
+                    v = v.Trim();
+                    string t = v.StartsWith("\"") && v.IndexOf('"', 1) > 1 ? v.Substring(1, v.IndexOf('"', 1) - 1) : v;
+                    if (SamePath(t, exe) || !IsUnder(t, dir) || !IsAppExeName(Path.GetFileName(t))) return;
+                    k.SetValue(name, "\"" + exe + "\" --no-browser --autostart", Microsoft.Win32.RegistryValueKind.String);
+                    log("  开机自动启动已改为指向新版本");
+                }
+            }
+            catch (Exception ex) { log("  [警告] 更新开机自动启动失败：" + ex.Message); }
         }
 
         private static void TryDelete(string path)
