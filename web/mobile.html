@@ -1,0 +1,1497 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0e0f21">
+<title>扣扣米原图检索器 __APP_VERSION__</title>
+<link rel="icon" href="/favicon.ico?v=kokomi3">
+<style>
+  /* 手机网页：电脑上的「手机访问」和安卓 App 的「相册图库」共用这一个页面（数据分别来自电脑和手机自己） */
+  :root {
+    --bg: #13152c; --panel: #0e0f21; --deep: #0a0b19; --card: #191b31; --elevated: #1c1d3a;
+    --btn: #22253f; --btn-press: #2b2f4d; --border: #22253f;
+    --text: #ffffff; --muted: rgba(255,255,255,0.7); --dim: rgba(255,255,255,0.6); --faint: rgba(255,255,255,0.5); --faintest: rgba(255,255,255,0.4);
+    --accent: #f5f3c2; --on-accent: #0e0f21;
+    --blue: #69cef0; --violet: #b79cff; --green: #4ade80; --orange: #ffad72; --yellow: #f1c40f; --peach: #f5b3a4; --pink: #f3a4cc; --red: #e74c3c;
+    --w-up: rgba(184,55,0,0.55); --w-dn: rgba(4,102,206,0.55); --w-mark: #4ade80;
+    --radius: 8px; --radius-sm: 4px;
+    --font: 'Source Sans Pro', 'Noto Sans SC', 'Noto Sans CJK SC', 'MiSans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    --top-h: 0px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 15px; -webkit-font-smoothing: antialiased; }
+  body { padding-bottom: env(safe-area-inset-bottom); overscroll-behavior-y: none; }
+  body.lock { overflow: hidden; }
+  button { font: inherit; color: var(--text); background: var(--btn); border: none; border-radius: var(--radius); padding: 9px 13px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+  button:active { background: var(--btn-press); }
+  button.primary { background: var(--accent); color: var(--on-accent); }
+  button:disabled { opacity: 0.45; }
+  a { color: var(--accent); }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg.i.sm { width: 14px; height: 14px; }
+  svg.i.fill { fill: currentColor; }
+  [hidden] { display: none !important; }
+
+  /* 顶栏：图库名 + 只看星标；搜索；筛选小条 */
+  .top { position: sticky; top: 0; z-index: 10; background: var(--panel); border-bottom: 1px solid var(--border); padding: calc(8px + env(safe-area-inset-top)) 10px 8px; display: flex; flex-direction: column; gap: 8px; }
+  .row1 { display: flex; align-items: center; gap: 8px; }
+  .lib { flex: 1; min-width: 0; justify-content: flex-start; background: transparent; padding: 4px 6px 4px 2px; }
+  .lib .logo { width: 30px; height: 30px; border-radius: 7px; object-fit: contain; flex: none; display: block; }   /* 程序图标（扣扣米，和托盘 / 网页标签同一张） */
+  .lib .nm { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; line-height: 1.2; }
+  .lib .nm b { font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .lib .nm small { font-size: 11.5px; color: var(--faint); font-weight: 400; }
+  .icon-btn { padding: 8px; border-radius: 50%; background: var(--btn); }
+  .icon-btn.on { background: var(--accent); color: var(--on-accent); }
+  .search { display: flex; align-items: center; gap: 6px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 0 4px 0 10px; }
+  .search:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+  .search svg { color: var(--faint); }
+  .search input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: transparent; border: none; outline: none; padding: 9px 0; }
+  .search input::-webkit-search-cancel-button { display: none; }
+  .search .clr { padding: 6px; background: transparent; color: var(--faint); }
+  .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -10px; padding: 0 10px; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; font-size: 13px; font-weight: 600; padding: 6px 10px 6px 12px; border-radius: 16px; background: var(--btn); color: var(--muted); }
+  .chip.set { background: color-mix(in srgb, var(--accent) 16%, var(--btn)); color: var(--accent); }
+  .chip svg { width: 12px; height: 12px; }
+
+  .status { font-size: 12.5px; color: var(--faint); padding: 8px 12px 4px; display: flex; align-items: center; gap: 8px; min-height: 30px; }
+  .newfloat { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 8px); z-index: 11; font-size: 13px; padding: 7px 14px; border-radius: 16px; background: var(--accent); color: var(--on-accent); box-shadow: 0 6px 18px rgba(5,6,15,0.5); white-space: nowrap; }
+  .status .newpill { margin-left: auto; font-size: 12.5px; padding: 5px 11px; border-radius: 14px; background: var(--accent); color: var(--on-accent); }
+
+  /* 网格 */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 3px; padding: 0 3px; }
+  .card { position: relative; aspect-ratio: 1; background: var(--card); overflow: hidden; border-radius: 3px; }
+  .card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .card .src { position: absolute; left: 5px; top: 5px; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(14,15,33,0.75); }
+  .src.novelai { background: var(--violet); } .src.comfyui { background: var(--green); } .src.other_ai { background: var(--orange); } .src.none { display: none; }
+  .card .badge { position: absolute; left: 4px; bottom: 4px; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 8px; background: rgba(14,15,33,0.8); }
+  .card .badge.sim { color: var(--accent); } .card .badge.anim { color: var(--green); } .card .badge.tm { color: var(--orange); }
+  .card.target { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .card.sel { outline: 3px solid var(--blue); outline-offset: -3px; }
+  .card .selmark { position: absolute; right: 5px; bottom: 5px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: rgba(14,15,33,0.45); display: none; align-items: center; justify-content: center; }
+  body.selecting .card .selmark { display: flex; }
+  .card.sel .selmark { background: var(--blue); border-color: var(--blue); }
+  .card.sel .selmark::after { content: ''; width: 9px; height: 5px; border-left: 2.5px solid #0e0f21; border-bottom: 2.5px solid #0e0f21; transform: translateY(-1px) rotate(-45deg); }
+  .card { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  .search .scope { flex: none; font-size: 12px; padding: 5px 9px; border-radius: 12px; background: var(--btn); color: var(--muted); }
+  .search .scope.set { color: var(--accent); }
+  .simbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: color-mix(in srgb, var(--accent) 10%, var(--panel)); border-bottom: 1px solid var(--border); font-size: 13px; }
+  .simbar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .simbar button { font-size: 12.5px; padding: 5px 10px; }
+  /* 多选：顶上换成「× 已选 N 张 …… 全选」，底下一排图标在上、文字在下的大按钮（和看图页一样） */
+  .selhead { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+  .selhead .n { flex: 1; font-size: 16px; font-weight: 700; }
+  .selhead .all { color: var(--accent); font-weight: 600; background: none; padding: 8px 6px; }
+  body.selecting .top .row1, body.selecting .top .chips, body.selecting .top .search { display: none !important; }
+  .selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; background: var(--elevated); border-top: 1px solid var(--border); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; box-shadow: 0 -10px 30px rgba(5,6,15,0.5); }
+  .selbar button { flex-direction: column; gap: 3px; padding: 8px 4px 7px; font-size: 12px; font-weight: 600; }
+  .selbar svg.i { width: 20px; height: 20px; }
+  body.selecting #toasts { bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .selbar button.del { color: color-mix(in srgb, var(--red) 70%, #fff); }
+  .selbar button.del.arm { color: #fff; }
+  body.selecting .more { padding-bottom: 90px; }
+  .src-info { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); line-height: 1.6; }
+  .src-info b { color: var(--blue); font-weight: 600; }
+  .src-info .row2 { color: var(--faint); font-size: 12.5px; }
+  .card .star { right: 4px; top: 4px; color: var(--yellow); filter: drop-shadow(0 0 2px rgba(0,0,0,0.8)); }
+  .card .star svg { width: 15px; height: 15px; }
+  .card .lib-tag { position: absolute; left: 0; right: 0; bottom: 0; font-size: 10.5px; padding: 8px 5px 3px; color: var(--muted); background: linear-gradient(transparent, rgba(10,11,25,0.85)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card.unstarred { opacity: 0.45; }
+  /* 完整模式：几列各自往下排，每张按原比例 */
+  .grid.full { display: flex; align-items: flex-start; gap: 4px; padding: 0 4px; }
+  .grid.full .mcol { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .grid.full .card { aspect-ratio: auto; border-radius: 4px; }
+  .grid.full .card img { height: auto; }
+  .grid.full .empty { flex: 1; }
+  .more { padding: 22px; text-align: center; color: var(--faint); font-size: 13px; min-height: 60px; }
+  .empty { padding: 50px 24px; text-align: center; color: var(--dim); font-size: 14px; line-height: 1.7; }
+  .empty .btns { display: flex; flex-direction: column; gap: 10px; align-items: center; margin-top: 18px; }
+  .empty .btns button { min-width: 200px; padding: 12px 18px; }
+  .status .note-btn { font-size: 12px; padding: 4px 10px; border-radius: 12px; background: var(--btn); color: var(--orange); }
+
+  /* 看单张图（全屏一页，可以上下滚动看提示词；左右滑动换图） */
+  .vw { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column; }
+  .vw-top { flex: none; display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 10px 8px; background: var(--panel); border-bottom: 1px solid var(--border); }
+  .vw-top .idx { flex: 1; text-align: center; font-size: 13px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .vw-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 10px 10px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+  .vw-body > * { flex-shrink: 0; }   /* 内容比屏幕长时不许把图片框挤扁（以前竖图只剩中间一条） */
+  .vw-img { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; justify-content: center; align-items: center; min-height: 200px; position: relative; touch-action: pan-y; }
+  .vw-img img { max-width: 100%; max-height: 64vh; display: block; }
+  .vw-top .idx small { font-size: 11.5px; color: var(--faintest); margin-left: 6px; }
+  .vw-img .loading { position: absolute; color: var(--faint); font-size: 13px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 13px; color: var(--dim); }
+  .pill { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 12px; background: var(--btn); }
+  .pill.novelai { color: var(--violet); } .pill.comfyui { color: var(--green); } .pill.other_ai { color: var(--orange); } .pill.none { color: var(--faint); }
+  .model { color: var(--peach); font-weight: 600; word-break: break-all; }
+  .sender { color: var(--blue); }
+  /* 看图页的一排按钮：图标在上、文字在下，几个按钮平分一行 */
+  .acts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+  .acts button, .acts a.btn { flex-direction: column; gap: 3px; padding: 8px 4px 7px; font-size: 12px; font-weight: 600; }
+  .acts svg.i { width: 20px; height: 20px; }
+  .acts button.del { color: color-mix(in srgb, var(--red) 70%, #fff); }
+  button.del.arm { background: var(--red); color: #fff; }
+  .badge.trash { color: var(--red); }
+  .draw summary { display: flex; align-items: center; gap: 6px; }
+  .draw summary .dcopy { margin-left: auto; }
+  a.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; color: var(--text); background: var(--btn); border-radius: var(--radius); font-weight: 600; }
+
+  /* 提示词（和电脑版、App 看单张图一样） */
+  .dsec { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px 11px; }
+  .dsec-head { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 700; margin-bottom: 6px; }
+  .dcopy { margin-left: auto; font-size: 12.5px; padding: 4px 11px; color: var(--muted); }
+  .dsec.pos .dsec-head { color: var(--text); } .dsec.neg .dsec-head { color: var(--peach); } .dsec.chars .dsec-head { color: var(--violet); }
+  .dsec.lora .dsec-head { color: var(--blue); } .dsec.params .dsec-head { color: var(--muted); }
+  .dtext { font-size: 14px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; }
+  .dchar + .dchar { border-top: 1px dashed var(--border); padding-top: 7px; margin-top: 7px; }
+  .dchar-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--faint); margin-bottom: 3px; }
+  .dchar-neg { font-size: 13px; color: color-mix(in srgb, var(--peach) 80%, var(--text)); white-space: pre-wrap; word-break: break-word; margin-top: 4px; }
+  .dfold > summary, .dchar-neg > summary { list-style: none; }
+  .dfold > summary::-webkit-details-marker, .dchar-neg > summary::-webkit-details-marker { display: none; }
+  .dfold > summary { margin-bottom: 0; } .dfold[open] > summary { margin-bottom: 6px; }
+  .dfold > summary svg.i, .dchar-neg > summary svg.i { transition: transform 0.15s; }
+  .dfold[open] > summary svg.i, .dchar-neg[open] > summary svg.i { transform: rotate(90deg); }
+  .dchar-neg > summary { display: inline-flex; align-items: center; gap: 4px; color: var(--faint); }
+  .dtok { font-weight: 400; color: var(--faint); font-size: 12px; white-space: nowrap; }
+  .dtok.over { color: var(--red); font-weight: 700; }
+  .lora-chip { display: inline-block; font-size: 12.5px; font-weight: 600; background: var(--btn); color: var(--blue); border-radius: var(--radius-sm); padding: 2px 8px; margin: 2px 5px 2px 0; word-break: break-all; }
+  .lora-chip b { color: var(--accent); margin-left: 4px; }
+  .pgrid { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; font-size: 13.5px; }
+  .pgrid .pk { color: var(--faint); white-space: nowrap; }
+  .pgrid .pv { word-break: break-all; font-weight: 600; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
+  .draw summary { font-size: 13px; color: var(--faint); margin: 2px 0 6px; }
+  .dhint { font-size: 13px; color: var(--faint); line-height: 1.6; }
+  .wseg { border-radius: 2px; padding: 0 1px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .wseg.up { background: color-mix(in srgb, var(--w-up) var(--a, 60%), transparent); }
+  .wseg.dn { background: color-mix(in srgb, var(--w-dn) var(--a, 60%), transparent); }
+  .w { font-weight: 700; } .w.mark { color: var(--w-mark); } .w.up { color: var(--orange); } .w.dn { color: var(--blue); }
+  .artist { color: var(--pink); }
+  #vwDetail { display: flex; flex-direction: column; gap: 10px; }
+
+  /* 底部弹出的选择列表 */
+  .sheet-mask { position: fixed; inset: 0; background: rgba(5,6,15,0.55); z-index: 40; display: none; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; background: var(--elevated); border-radius: 14px 14px 0 0; padding: 8px 10px calc(14px + env(safe-area-inset-bottom)); display: none; flex-direction: column; gap: 2px; max-height: 75vh; }
+  .sheet.show, .sheet-mask.show { display: flex; }
+  .sheet .title { font-size: 13px; color: var(--faint); padding: 6px 6px 8px; flex: none; }
+  .sheet .list { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+  .sheet .opt { justify-content: flex-start; background: transparent; padding: 12px 10px; font-weight: 500; text-align: left; }
+  .sheet .opt.on { color: var(--accent); font-weight: 700; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .sheet .opt .lbl { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+  .sheet .opt .nt { font-size: 12px; color: var(--faint); font-weight: 400; line-height: 1.5; }
+  .sheet .title { line-height: 1.6; }
+  .tm-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--orange); background: color-mix(in srgb, var(--orange) 10%, transparent); border-radius: var(--radius); padding: 7px 10px; }
+  .tm-note button { font-size: 12px; padding: 4px 10px; margin-left: auto; }
+  .sheet .opt .cnt { margin-left: auto; color: var(--faint); font-weight: 400; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .sheet .opt.sub { padding-left: 26px; }
+  .sheet .grp { font-size: 12px; color: var(--faintest); padding: 10px 10px 2px; line-height: 1.6; }
+
+  /* 全屏看图：双指缩放、拖动、双击放大 */
+  #lb { position: fixed; inset: 0; z-index: 30; background: var(--deep); display: none; overflow: hidden; touch-action: none; }
+  #lb.show { display: block; }
+  #lb img { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; user-select: none; -webkit-user-drag: none; }
+  #lb .close { position: absolute; right: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 2; padding: 9px; border-radius: 50%; background: rgba(28,29,58,0.8); }
+  #lb .res { position: absolute; left: 14px; top: calc(18px + env(safe-area-inset-top)); z-index: 2; font-size: 12px; color: var(--muted); background: rgba(14,15,33,0.6); padding: 2px 8px; border-radius: 10px; }
+
+  /* App：连接电脑 */
+  .conn { position: fixed; inset: 0; z-index: 35; background: var(--bg); display: flex; flex-direction: column; }
+  .conn-body { flex: 1; overflow-y: auto; padding: 14px 14px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
+  .conn-tip { font-size: 13.5px; color: var(--muted); line-height: 1.7; }
+  .conn-tip b { color: var(--accent); }
+  .conn-list { display: flex; flex-direction: column; gap: 8px; }
+  .conn-pc { justify-content: flex-start; padding: 14px; background: var(--card); border: 1px solid var(--border); text-align: left; }
+  .conn-pc .nm { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; }
+  .conn-pc small { font-size: 12px; color: var(--faint); font-weight: 400; }
+  .conn-pc .tag { font-size: 11.5px; color: var(--green); font-weight: 600; }
+  .conn input { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; outline: none; width: 100%; }
+  .conn input:focus { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+  .conn input.code { font-size: 26px; letter-spacing: 8px; text-align: center; }
+  .conn .row { display: flex; gap: 8px; }
+  .conn .row input { flex: 1; }
+  .conn .err { color: #ff9d90; font-size: 13.5px; min-height: 18px; }
+  .status .act { font-size: 12.5px; padding: 5px 11px; border-radius: 14px; background: var(--btn); color: var(--accent); }
+  #toasts { position: fixed; left: 14px; right: 14px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 50; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+  .toast { background: var(--elevated); border: 1px solid var(--border); color: var(--text); font-size: 14px; padding: 10px 16px; border-radius: 10px; box-shadow: 0 10px 30px rgba(5,6,15,0.6); max-width: 100%; transition: opacity 0.4s; }
+  .toast.ok { border-color: color-mix(in srgb, var(--green) 50%, transparent); }
+  .toast.err { border-color: color-mix(in srgb, var(--red) 60%, transparent); color: #ffd2cc; }
+  .spin { width: 16px; height: 16px; border: 2.5px solid var(--btn); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (min-width: 700px) { .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 5px; padding: 0 6px; } .vw-body { max-width: 820px; margin: 0 auto; width: 100%; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17.2 6.6 20.1l1-6.1L3.2 9.7l6.1-.9z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></symbol>
+</svg>
+
+<div class="top" id="top">
+  <div class="row1">
+    <button class="lib" id="libBtn" onclick="openLibSheet()"><img class="logo" alt="" src="data:image/png;base64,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"><span class="nm"><b id="libName">正在连接…</b><small id="libSub"></small></span><svg class="i sm"><use href="#i-down"/></svg></button>
+    <button class="icon-btn" id="searchBtn" onclick="toggleSearch()" aria-label="搜提示词" title="搜提示词"><svg class="i"><use href="#i-search"/></svg></button>
+    <button class="icon-btn" id="pickBtn" hidden onclick="native.openInspector()" aria-label="选一张图看参数" title="选一张图看参数（从相册 / 文件选，或者解混淆）"><svg class="i"><use href="#i-image"/></svg></button>
+    <button class="icon-btn" id="starBtn" onclick="toggleStarOnly()" aria-label="只看星标"><svg class="i"><use href="#i-star"/></svg></button>
+  </div>
+  <div class="selhead" id="selHead" hidden></div>
+  <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" type="search" enterkeyhint="search" placeholder="搜提示词（多个词用空格隔开）" autocomplete="off"><button class="clr" id="qClear" onclick="clearSearch()" hidden aria-label="清空"><svg class="i sm"><use href="#i-x"/></svg></button><button class="scope" id="qScope" onclick="openScopeSheet()" title="搜哪部分提示词">正向</button></div>
+  <button class="newfloat" id="newFloat" hidden onclick="takeNew()">↑ 有新图片</button>
+  <div class="chips">
+    <button class="chip" id="chipSrc" onclick="openSourceSheet()"><span>全部来源</span><svg class="i"><use href="#i-down"/></svg></button>
+    <button class="chip" id="chipFam" onclick="openFamilySheet()"><span>全部模型</span><svg class="i"><use href="#i-down"/></svg></button>
+    <button class="chip" id="chipFolder" onclick="openFolderSheet()" hidden><span>全部文件夹</span><svg class="i"><use href="#i-down"/></svg></button>
+    <button class="chip" id="chipSort" onclick="openSortSheet()"><span>最新</span><svg class="i"><use href="#i-down"/></svg></button>
+    <button class="chip" id="chipLayout" onclick="openLayoutSheet()" title="显示方式（完整 / 方格）和每行几张"><span>完整</span><svg class="i"><use href="#i-down"/></svg></button>
+  </div>
+</div>
+<div class="simbar" id="simbar" hidden></div>
+<div class="status" id="status"></div>
+<main class="grid" id="grid"></main>
+<div class="more" id="more"></div>
+
+<div class="vw" id="vw" hidden>
+  <div class="vw-top">
+    <button class="icon-btn" onclick="history.back()" aria-label="返回"><svg class="i"><use href="#i-back"/></svg></button>
+    <span class="idx" id="vwIdx"></span>
+    <button class="icon-btn" id="vwStar" onclick="toggleStarCur()" aria-label="星标"><svg class="i"><use href="#i-star"/></svg></button>
+  </div>
+  <div class="vw-body" id="vwBody">
+    <div class="vw-img" id="vwImgBox"><span class="loading" id="vwLoading">正在载入…</span><img id="vwImg" alt=""></div>
+    <div class="meta" id="vwMeta"></div>
+    <div class="acts" id="vwActs"></div>
+    <div id="vwSrc"></div>
+    <div id="vwDetail"></div>
+  </div>
+</div>
+
+<div class="conn" id="conn" hidden>
+  <div class="vw-top">
+    <button class="icon-btn" onclick="history.back()" aria-label="返回"><svg class="i"><use href="#i-back"/></svg></button>
+    <span class="idx" style="color:var(--text);font-size:15px;font-weight:700">连接电脑</span>
+    <span style="width:34px"></span>
+  </div>
+  <div class="conn-body" id="connBody"></div>
+</div>
+<div id="lb"><span class="res" id="lbRes"></span><button class="close" onclick="history.back()" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button><img id="lbImg" alt=""></div>
+<div class="sheet-mask" id="sheetMask" onclick="history.back()"></div>
+<div class="sheet" id="sheet"><div class="title" id="sheetTitle"></div><div class="list" id="sheetList"></div></div>
+<div class="selbar" id="selbar" hidden></div>
+<div id="toasts"></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const native = window.KokomiNative || null;   // 在安卓 App 里：数据来自手机相册（App 代答 /api/*）
+const SOURCE_LABEL = { all: '全部来源', meta: '有元数据', novelai: 'NovelAI', comfyui: 'ComfyUI', other_ai: '其它AI', none: '无元数据', anim: '动图', tomato: '混淆图', filtered: '过滤图', trash: '回收站' };
+const SCOPE_LABEL = { pos: '正向', neg: '负向', all: '全部' };
+const SORT_LABEL = { new: '最新', old: '最早', size_desc: '最大', size_asc: '最小', star_new: '最近加星标', star_old: '最早加星标' };
+const PAGE_SIZE = 60;
+const S = {
+  source: 'all', family: '', sort: 'new', q: '', star: false, perm: '', meta: null, layout: 'full',
+  scope: 'pos', folder: '', origin: 'all', similar: null, sel: null, animCount: 0, tomatoCount: 0, searchOpen: false, cols: 0, tmVer: -1, trashCount: 0, trashVer: -1, phOn: false, phVer: -1, srcGen: 0, lastFolder: undefined,
+  items: [], page: 0, pages: 1, total: 0, loading: false, gen: 0,
+  runId: '', dataVer: -1, watchVer: -1, info: null, stats: null, facets: null, scanning: false,
+  cur: -1, keep: new Set()
+};
+const LS_KEY = 'kk_m_state';
+function ico(name, cls) { return `<svg class='i ${cls || ''}'><use href='#i-${name}'/></svg>`; }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function fmtBytes(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+function fmtNum(n) { return (Number(n) || 0).toLocaleString('zh-CN'); }
+// 电脑 / App 回答里的数字和编号放进页面前先变成数字 / 只留安全字符（电脑走的是普通 http，局域网里有人冒充时不能让它往页面里塞脚本）
+function num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+function safeId(v) { return String(v == null ? '' : v).replace(/[^\w.-]/g, ''); }
+function cleanItem(it) {
+  if (!it || typeof it !== 'object') return it;
+  for (const k of ['id', 'mtime', 'size', 'w', 'h']) it[k] = num(it[k]);
+  if (it.sim != null) it.sim = num(it.sim);
+  return it;
+}
+function toast(msg, kind) {
+  const el = document.createElement('div'); el.className = 'toast ' + (kind || ''); el.textContent = msg;
+  $('toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 450); }, kind === 'err' ? 4500 : 2200);
+}
+
+// ===== 和后台说话：浏览器里直接请求电脑；App 里经 KokomiNative.api 交给 App =====
+const reqs = new Map(); let reqSeq = Math.floor(Math.random() * 1e9);   // 每一页从随机数开始编号：换页后上一页迟到的回答对不上号，直接丢掉
+window.kk = Object.assign(window.kk || {}, {
+  resolve(id, res) { const f = reqs.get(id); if (f) { reqs.delete(id); f(res); } },
+  resolveText(id, txt) { let v; try { v = JSON.parse(txt); } catch (e) { v = { error: '回答的内容读不懂' }; } this.resolve(id, v); },
+  toast(msg, kind) { toast(msg, kind); },
+  back() { if (layerDepth() > 0) { history.back(); return true; } return false; },
+  changed() { checkStatus(true); },   // App：相册扫描有进展 / 换了权限
+  deleted(ids) { removeItems(ids || []); if (ids && ids.length) toast(`已删除 ${ids.length} 张（在手机相册的回收站里能找回）`, 'ok'); checkStatus(true); }
+});
+async function api(path, body) {
+  if (native && native.api) {
+    return await new Promise(res => { const r = ++reqSeq; reqs.set(r, res); native.api(r, path, body === undefined ? '' : JSON.stringify(body)); });
+  }
+  const opt = body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  if (r.status === 401) { location.href = '/pair'; throw new Error('需要先和电脑配对'); }
+  if (!r.ok) { let m = 'HTTP ' + r.status; try { const d = await r.json(); if (d.error) m = d.error; } catch (e) {} throw new Error(m); }
+  return await r.json();
+}
+function thumbUrl(it) { return `/api/thumb?id=${it.id}&r=${S.runId}&m=${it.mtime || 0}&s=${it.size || 0}` + (it.tomato ? '&tm=1' : ''); }
+function imgUrl(it) { return `/api/img?id=${it.id}&r=${S.runId}&m=${it.mtime || 0}` + (it._raw ? '&raw=1' : (it._tm || it.tomato) ? '&tm=1' : ''); }
+// 这张图实际显示的来源 / 模型（相册里的混淆图按还原后读出来的算）
+function effSource(it) { return it._tm && !it._raw ? it._tm.source : it.source; }
+function hasMeta(it) { return effSource(it) !== 'none'; }
+
+// ===== 记住上次的筛选（只在这个浏览器 / App 里） =====
+function saveState() { try { localStorage.setItem(LS_KEY, JSON.stringify({ source: S.source, family: S.family, sort: S.sort, q: S.q, star: S.star, layout: S.layout, scope: S.scope, cols: S.cols })); } catch (e) {} }
+function loadState() {
+  try { const d = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); if (d) { S.source = d.source || 'all'; S.family = d.family || ''; S.sort = d.sort || 'new'; S.q = d.q || ''; S.star = !!d.star; S.layout = d.layout === 'square' ? 'square' : 'full'; S.scope = SCOPE_LABEL[d.scope] ? d.scope : 'pos'; S.cols = [2, 3, 4, 5, 6].includes(d.cols) ? d.cols : 0; } } catch (e) {}
+  if (!S.star && S.sort.startsWith('star_')) S.sort = 'new';
+}
+
+// ===== 状态：图库名、张数、扫描进度、有没有新图 =====
+let statusTimer = 0, newPending = false;
+async function loadInfo() {
+  try {
+    S.info = await api('/api/m/info');
+    if (S.info.relocated) toast('电脑的地址变了（' + S.info.relocated + '），已经自动连上新地址', 'ok');
+    const lib = S.info.library || {};
+    $('libName').textContent = lib.name || (S.info.app === 'phone' ? '手机相册' : '还没有打开图库');
+    $('libSub').textContent = S.info.remote ? '电脑：' + (S.info.pc_name || S.info.pc_host || '') : (S.info.app === 'phone' ? '手机相册' : '电脑图库') + (S.info.version ? ' · ' + S.info.version : '');
+  } catch (e) { $('libName').textContent = '连不上'; $('libSub').textContent = e.message; }
+}
+let checking = false;
+async function checkStatus(fromApp) {
+  // 同一时间只查一次：定时查和启动时的查询撞在一起会各自重载一遍列表
+  if (checking) { checkAgain = true; return; }   // 正在查：查完再查一次（切换图库时不能漏掉这一次）
+  checking = true;
+  try { await checkStatusInner(); } finally { checking = false; if (checkAgain) { checkAgain = false; setTimeout(checkStatus, 0); } }
+}
+let checkAgain = false;
+async function checkStatusInner() {
+  let st;
+  const srcGen = S.srcGen;
+  try { st = await api('/api/scan_status'); } catch (e) { if (srcGen === S.srcGen) setStatus(`<span>连不上${native ? '' : '电脑'}：${esc(e.message)}</span>`); return; }
+  if (srcGen !== S.srcGen) return;   // 等回答的时候换了图库 / 换了电脑：这是旧的回答，不用
+  const runChanged = S.runId && st.run_id && st.run_id !== S.runId;
+  S.scanning = !!st.scanning; S.stats = st.stats || null; S.perm = st.perm || '';
+  S.phOn = !!st.ph_filter;
+  // 过滤规则的判断有变化（后台读到了新参数 / 标了「不是占位图」）：正在看「过滤图」时安静地刷新一下
+  if (typeof st.ph_version === 'number') { if (S.phVer >= 0 && st.ph_version !== S.phVer && S.source === 'filtered' && !runChanged && !layers.length && window.scrollY < 120) resetAndLoad(); S.phVer = st.ph_version; }
+  S.animCount = st.anim_count || 0; if (typeof st.tomato_count === 'number') S.tomatoCount = st.tomato_count;
+  // 后台又认出了混淆图：已经显示的图换成还原后的样子
+  if (typeof st.tomato_version === 'number') { if (S.tmVer >= 0 && st.tomato_version !== S.tmVer && !runChanged) refreshTomatoFlags(); S.tmVer = st.tomato_version; }
+  S.trashCount = st.trash_count || 0;
+  if (typeof st.trash_version === 'number') { if (S.trashVer >= 0 && st.trash_version !== S.trashVer && S.source === 'trash' && !runChanged && !layers.includes('vw')) resetAndLoad(); S.trashVer = st.trash_version; }
+  S.meta = st.meta_total > 0 && st.meta_done < st.meta_total ? { done: st.meta_done, total: st.meta_total } : null;
+  S.needPerm = !!st.need_perm;
+  if (S.needPerm) { showPermCard(); return; }
+  if (st.error) {
+    // App 看电脑时：电脑关了 / 配对被删了。给出重新连接、改看手机相册的按钮
+    let h = `<span>${esc(st.error)}</span>`;
+    if (st.need_pair) h += `<button class='act' onclick='openConnect(${JSON.stringify(st.host || '')})'>重新配对</button>`;
+    if (S.info && S.info.in_app && S.info.remote) h += `<button class='act' onclick="switchSource('phone')">看手机相册</button>`;
+    setStatus(h); return;
+  }
+  if (runChanged) {
+    // 电脑上的检索器重启过：每张图的编号都换了，正在看的图再去取会取成别的图，所以全部关掉重来
+    if (dropLayers()) toast('电脑上的检索器重新启动了，列表已经刷新', 'ok');
+    S.runId = safeId(st.run_id); S.folder = ''; S.similar = null; renderSimBar(); await loadInfo(); await loadFacets(); resetAndLoad(); return;
+  }
+  if (!S.runId) S.runId = safeId(st.run_id) || 'x';
+  // 电脑上换了图库（换得快时两次查询之间看不到「正在载入」）：编号全换了，关掉所有层重新载入
+  if (typeof st.folder === 'string' && !S.scanning) {
+    const prev = S.lastFolder; S.lastFolder = st.folder;
+    if (prev !== undefined && prev !== st.folder) {
+      if (dropLayers()) toast('电脑上换了图库，列表已经刷新', 'ok');
+      S.dataVer = st.version; S.watchVer = st.watch_version; S.folder = '';
+      await loadInfo(); await loadFacets(); resetAndLoad(); return;
+    }
+  }
+  if (S.scanning) {
+    setStatus(`<div class='spin'></div><span>${native ? '正在读取相册' : '电脑正在载入图库'}${st.total ? `：${fmtNum(st.done)} / ${fmtNum(st.total)}` : '…'}</span>`);
+    S.dataVer = -2;
+    return;
+  }
+  const changed = S.dataVer !== st.version, watched = S.watchVer >= 0 && S.watchVer !== st.watch_version;
+  // 数据变了：刚打开 / 刚扫描完 / 列表是空的 → 直接重载；其它（电脑收到新图、导入了聊天记录…）
+  // 只有在最上面、没在看图、没在多选时才自动刷新，往下翻着的时候只提示「有新图片」，不跳回顶上
+  const quietOk = () => window.scrollY < 120 && S.cur < 0 && !S.sel && !S.similar;
+  if (changed) {
+    const first = S.dataVer === -1, afterScan = S.dataVer === -2;
+    S.dataVer = st.version; S.watchVer = st.watch_version;
+    await loadInfo(); await loadFacets();
+    if (first && S.items.length) renderStatus();
+    else if (afterScan && native && !(S.info && S.info.remote)) resetAndLoad();   // 手机相册的编号不会变
+    else if (afterScan) { if (dropLayers()) toast('图库重新载入了，列表已经刷新', 'ok'); resetAndLoad(); }   // 电脑重新载入图库后编号全换了
+    else if (first || !S.items.length) resetAndLoad();
+    else await maybeNewInFilter(quietOk);
+    return;
+  }
+  if (watched) {
+    S.watchVer = st.watch_version;
+    if (!S.items.length) { await loadFacets(); resetAndLoad(); }
+    else await maybeNewInFilter(quietOk);
+    return;
+  }
+  renderStatus();
+}
+// 图库有变化时：按现在的筛选条件问一次总共几张，比列表多了才算有新图（别的类别里来的新图不提示）
+async function maybeNewInFilter(quietOk) {
+  if (S.similar) { renderStatus(); return; }
+  let total;
+  try { const r = await api('/api/query', Object.assign(queryBody(1), { page_size: 1 })); if (r.error) { renderStatus(); return; } total = r.total || 0; }
+  catch (e) { renderStatus(); return; }
+  const n = total - S.total;
+  if (n <= 0) { renderStatus(); return; }
+  // 在最上面、没在看图 / 多选时直接刷新（手机相册还在识别参数时不自动刷，免得每隔几秒重排）
+  if (quietOk() && !S.meta) { await loadFacets(); resetAndLoad(); return; }
+  S.newCount = n; newPending = true; renderStatus();
+}
+function setStatus(html) { $('status').innerHTML = html; }
+function renderStatus() {
+  let h = S.loading && !S.items.length ? `<div class='spin'></div><span>正在载入…</span>` : `<span>${S.total ? '共 ' + fmtNum(S.total) + ' 张' : ''}${S.star ? ' · 只看星标' : ''}${S.q ? ' · 搜索「' + esc(S.q) + '」' : ''}</span>`;
+  if (S.meta) h += `<span>· 正在识别参数 ${fmtNum(S.meta.done)} / ${fmtNum(S.meta.total)}</span>`;
+  const si = S.similar && S.simInfo;
+  if (si && si.total > si.done) h += `<span>· 还有 ${fmtNum(si.total - si.done)} 张图没算好指纹，结果可能不全（后台在算）</span>`;
+  if (S.perm === 'partial' && native) h += `<button class='note-btn' onclick='native.requestPerm()' title='现在只允许了部分照片，没选的图这里看不到'>只看得到部分照片 ›</button>`;
+  const nNew = newPending ? (S.newCount || 0) : 0;
+  // 新图提示只用顶栏下面浮着的那一个（#newFloat），状态栏里不再重复放
+  setStatus(h);
+  $('newFloat').hidden = !newPending || S.cur >= 0;
+  $('newFloat').textContent = nNew ? `↑ 有 ${fmtNum(nNew)} 张新图片` : '↑ 图库有更新';
+}
+function takeNew() { newPending = false; $('newFloat').hidden = true; window.scrollTo({ top: 0 }); loadFacets().then(resetAndLoad); }
+function startStatusLoop() {
+  clearInterval(statusTimer);
+  statusTimer = setInterval(() => { if (!document.hidden) checkStatus(); }, S.scanning || S.meta ? 2500 : 6000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkStatus(); });
+
+function showPermCard() {
+  S.items = []; S.total = 0;
+  setStatus('');
+  $('more').textContent = '';
+  clearGrid(); $('grid').innerHTML = `<div class='empty' style='grid-column:1/-1'><b>要先允许读取相册</b><br>App 会把相册里的图片列出来，在手机上读出 AI 生图的参数。<br>图片不会上传到任何地方。<div class='btns'><button class='primary' onclick='native.requestPerm()'>允许读取相册</button><button onclick='native.openSettings()'>点了没反应？去设置里打开</button><button onclick='native.openInspector()'>先不了，只选一张图看参数</button></div></div>`;
+}
+async function loadFacets() { try { S.facets = await api('/api/facets'); } catch (e) { S.facets = null; } renderChips(); }
+
+// ===== 查询和网格 =====
+function queryBody(page) {
+  const b = { source: S.source, family: S.family, prompt: S.q, prompt_scope: S.scope, sort: S.sort, starred_only: S.star, page, page_size: PAGE_SIZE };
+  if (S.star && S.keep.size) b.keep_ids = [...S.keep];
+  if (S.folder) b.subdir = S.folder;
+  if (S.origin !== 'all') b.origin = S.origin;
+  if (S.similar) { b.similar_to = S.similar.id; b.similar_threshold = S.similar.th; b.similar_scope = S.similar.scope || 'all'; }
+  return b;
+}
+function resetAndLoad() {
+  S.gen++; S.items = []; S.page = 0; S.pages = 1; S.total = 0; newPending = false; S.loading = false; S.newCount = 0;
+  clearGrid(); $('more').textContent = '';
+  saveState(); renderChips();
+  loadMore();
+}
+async function loadMore() {
+  // 按「第几次重载」记谁在载入：重载以后旧的那次还没回来也不挡新的，旧结果回来时直接丢掉
+  if ((S.loading && S.loadingGen === S.gen) || S.page >= S.pages || S.scanning) return;
+  S.loading = true; const gen = S.gen; S.loadingGen = gen;
+  if (!S.items.length) renderStatus();
+  $('more').innerHTML = `<div class='spin' style='margin:0 auto'></div>`;
+  let r;
+  try { r = await api('/api/query', queryBody(S.page + 1)); }
+  catch (e) { if (gen === S.gen) { S.loading = false; $('more').textContent = '载入失败：' + e.message + '（往下拉再试一次）'; } return; }
+  if (gen !== S.gen) return;
+  S.loading = false;
+  if (r.error) { $('more').textContent = r.error; return; }
+  if (r.run_id) S.runId = safeId(r.run_id);
+  S.simInfo = r.similar || null;
+  S.page = r.page || S.page + 1; S.pages = r.pages || 1; S.total = r.total || 0;
+  const start = S.items.length;
+  S.items.push(...(r.items || []).map(cleanItem));
+  if (!window.kkFirstItemsAt && S.items.length) window.kkFirstItemsAt = Math.round(performance.now());   // 打开后第一屏图出来用了多久（排查启动慢用）
+  appendCards(start);
+  renderStatus();
+  $('more').textContent = S.items.length ? (S.page >= S.pages ? '没有更多了' : '') : '';
+  if (!S.items.length) { clearGrid(); $('grid').innerHTML = `<div class='empty' style='grid-column:1/-1'>${emptyText()}</div>`; }
+  else if (!isFull() && S.page < S.pages && moreVisible()) loadMore();   // 完整模式：图摆好以后再看要不要接着载（masPump）
+}
+function emptyText() {
+  if (S.q) return `没有找到包含「${esc(S.q)}」的图。<br>换个词试试，或者把来源 / 模型改回全部。`;
+  if (S.star) return '还没有打星标的图。<br>看图时点右上角的星星就能打星标。';
+  if (S.source !== 'all' || S.family) return '这个筛选条件下没有图。';
+  return native ? '相册里还没有图片，或者还没有允许读取相册。' : '这个图库里还没有图片。';
+}
+function moreVisible() { const r = $('more').getBoundingClientRect(); return r.top < innerHeight + 600; }
+function appendCards(from) {
+  const g = $('grid'), full = isFull(); const frag = document.createDocumentFragment();
+  if (full) masEnsure();
+  for (let i = from; i < S.items.length; i++) {
+    const it = S.items[i];
+    const d = document.createElement('div');
+    d.className = 'card' + (S.star && !it.starred ? ' unstarred' : '');
+    d.dataset.i = i;
+    // 完整模式的图要在放进页面之前就开始载（按载出来的比例决定放哪一列），所以不用 lazy
+    if (it.is_target) d.classList.add('target');
+    if (S.sel && S.sel.has(it.id)) d.classList.add('sel');
+    d.dataset.id = it.id;
+    const badge = it.trash ? `<span class='badge trash'>${trashLeft(it)}</span>` : S.similar && it.sim != null ? `<span class='badge sim'>${it.is_target ? '本图' : '相似 ' + it.sim + '%'}</span>` : it.anim ? `<span class='badge anim'>${it.anim === 'gif' ? 'GIF' : 'WebP'} 动图</span>` : it.tomato ? `<span class='badge tm'>混淆图</span>` : '';
+    d.innerHTML = `<img ${full ? '' : "loading='lazy' "}decoding='async' alt='' src='${thumbUrl(it)}'><span class='src ${esc(it.source)}'></span>${it.starred ? `<span class='star'>${ico('star', 'fill')}</span>` : ''}${it.lib ? `<span class='lib-tag'>${esc(it.lib)}</span>` : ''}${badge}<span class='selmark'></span>`;
+    if (full) mas.queue.push(d); else frag.appendChild(d);
+  }
+  if (full) masPump(); else g.appendChild(frag);
+}
+
+// ===== 显示方式：完整（瀑布流，每张按原比例，默认）/ 方格（裁成正方形，整齐） =====
+function isFull() { return S.layout !== 'square'; }
+let mas = { cols: [], h: [], queue: [], busy: false };
+function clearGrid() {
+  mas = { cols: [], h: [], queue: [], busy: false, gen: (mas.gen || 0) + 1 };
+  const g = $('grid'); g.innerHTML = ''; g.classList.toggle('full', isFull());
+}
+function masColCount() { if (S.cols > 0) return S.cols; const w = $('grid').clientWidth || innerWidth; return w >= 1100 ? 5 : w >= 800 ? 4 : w >= 500 ? 3 : 2; }
+// 方格的每行张数：选了就固定，自动 = 按屏幕宽度排（手机约 3 张）
+function applySquareCols() { $('grid').style.gridTemplateColumns = !isFull() && S.cols > 0 ? `repeat(${S.cols}, 1fr)` : ''; }
+function masEnsure() {
+  if (mas.cols.length) return;
+  const g = $('grid'); g.innerHTML = ''; g.classList.add('full');
+  for (let i = 0, n = masColCount(); i < n; i++) { const c = document.createElement('div'); c.className = 'mcol'; g.appendChild(c); mas.cols.push(c); mas.h.push(0); }
+}
+function masPlace(card, ar) {
+  let k = 0; for (let i = 1; i < mas.h.length; i++) if (mas.h[i] < mas.h[k] - 0.001) k = i;
+  mas.cols[k].appendChild(card); mas.h[k] += 1 / ar + 0.04; card.dataset.ar = ar;
+}
+// 按顺序一张张放：等这张的缩略图载出来知道比例，再放进最短的那一列（最多等 1.5 秒，没载出来先当正方形）
+function masPump() {
+  if (mas.busy) return;
+  const card = mas.queue.shift();
+  if (!card) { if (S.page < S.pages && moreVisible()) loadMore(); return; }
+  mas.busy = true; mas.cur = card;
+  const img = card.querySelector('img'), myGen = mas.gen;
+  let timer = 0, done = false;
+  const finish = ar => {
+    if (done) return; done = true; clearTimeout(timer);
+    if (myGen !== mas.gen) return;   // 这期间清空过网格
+    mas.cur = null;
+    if (!card.dataset.gone) masPlace(card, ar > 0 && isFinite(ar) ? Math.min(5, Math.max(0.2, ar)) : 1);   // 等的时候被删掉了就不放
+    mas.busy = false; masPump();
+  };
+  if (img.complete && img.naturalWidth) { finish(img.naturalWidth / img.naturalHeight); return; }
+  img.addEventListener('load', () => finish(img.naturalWidth / img.naturalHeight), { once: true });
+  img.addEventListener('error', () => finish(1), { once: true });
+  timer = setTimeout(() => finish(1), 1500);
+}
+// 转屏 / 窗口变宽变窄：列数变了就按原来的顺序重新摆
+let masResizeTimer = 0;
+addEventListener('resize', () => {
+  clearTimeout(masResizeTimer);
+  masResizeTimer = setTimeout(() => {
+    if (!isFull() || !mas.cols.length || masColCount() === mas.cols.length) return;
+    const cards = [...$('grid').querySelectorAll('.card')].sort((a, b) => a.dataset.i - b.dataset.i);
+    const rest = (mas.cur ? [mas.cur] : []).concat(mas.queue); clearGrid(); masEnsure();   // 正在等缩略图的那张也放回队列，不然转屏时会丢一张
+    for (const c of cards) masPlace(c, parseFloat(c.dataset.ar) || 1);
+    mas.queue = rest; masPump();
+  }, 250);
+});
+function openLayoutSheet() {
+  const set = (layout, cols) => { if (layout) S.layout = layout; if (cols !== undefined) S.cols = cols; saveState(); renderChips(); clearGrid(); applySquareCols(); appendCards(0); };
+  const opts = [{ group: '显示方式' },
+    { label: '完整（瀑布流）', note: '每张按原来的比例，整张都看得到', on: isFull(), pick: () => set('full') },
+    { label: '方格', note: '都裁成正方形，更整齐', on: !isFull(), pick: () => set('square') },
+    { group: '每行几张' },
+    { label: '自动（按屏幕宽度）', on: !(S.cols > 0), pick: () => set(null, 0) }];
+  for (const n of [2, 3, 4, 5, 6]) opts.push({ label: n + ' 张', on: S.cols === n, pick: () => set(null, n) });
+  openSheet('显示', opts);
+}
+function refreshCard(i) {
+  const el = $('grid').querySelector(`.card[data-i='${i}']`); const it = S.items[i]; if (!el || !it) return;
+  el.classList.toggle('unstarred', S.star && !it.starred);
+  const s = el.querySelector('.star');
+  if (it.starred && !s) el.insertAdjacentHTML('beforeend', `<span class='star'>${ico('star', 'fill')}</span>`);
+  if (!it.starred && s) s.remove();
+  if (it.tomato && !el.querySelector('.badge')) el.insertAdjacentHTML('beforeend', `<span class='badge tm'>混淆图</span>`);
+}
+$('grid').addEventListener('click', e => { const c = e.target.closest('.card'); if (!c) return; if (S.sel) toggleSel(+c.dataset.i); else openViewer(+c.dataset.i); });
+// 长按（电脑上是右键）进入多选
+$('grid').addEventListener('contextmenu', e => { const c = e.target.closest('.card'); if (!c) return; e.preventDefault(); if (!S.sel) enterSel(+c.dataset.i); else toggleSel(+c.dataset.i); });
+new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) loadMore(); }, { rootMargin: '700px 0px' }).observe($('more'));
+
+// ===== 筛选小条 =====
+function renderChips() {
+  const src = $('chipSrc'), fam = $('chipFam'), sort = $('chipSort');
+  src.querySelector('span').textContent = SOURCE_LABEL[S.source] || S.source; src.classList.toggle('set', S.source !== 'all');
+  fam.querySelector('span').textContent = S.family ? S.family.replace(/\*$/, ' 全部') : '全部模型'; fam.classList.toggle('set', !!S.family);
+  fam.hidden = ['none', 'anim', 'tomato', 'filtered'].includes(S.source);
+  const fo = $('chipFolder'), fopts = folderOptions();
+  fo.hidden = fopts.length <= 1;
+  const cur = fopts.find(o => o.on);
+  fo.querySelector('span').textContent = cur && cur.value ? cur.short || cur.label : (S.info && S.info.qq_library ? '全部目录' : '全部文件夹');
+  fo.classList.toggle('set', !!(cur && cur.value));
+  $('qScope').textContent = SCOPE_LABEL[S.scope] || '正向'; $('qScope').classList.toggle('set', S.scope !== 'pos');
+  document.querySelector('.chips').hidden = !!S.similar;
+  document.querySelector('.search').hidden = !!S.similar || !(S.searchOpen || S.q);
+  $('searchBtn').classList.toggle('on', !!S.q); $('searchBtn').hidden = !!S.similar;
+  sort.querySelector('span').textContent = SORT_LABEL[S.sort] || S.sort; sort.classList.toggle('set', S.sort !== 'new' && S.sort !== 'star_new');
+  $('starBtn').classList.toggle('on', S.star);
+  $('chipLayout').querySelector('span').textContent = (isFull() ? '完整' : '方格') + (S.cols > 0 ? ' · 每行 ' + S.cols + ' 张' : '');
+  $('q').value = S.q; $('qClear').hidden = !S.q;
+}
+function srcCount(k) {
+  const st = S.stats; if (!st) return '';
+  if (k === 'meta') return (st.all || 0) - (st.none || 0);
+  return st[k];
+}
+function openSourceSheet() {
+  const keys = ['all', 'meta', 'novelai', 'comfyui', 'other_ai', 'none'];
+  if (S.animCount > 0 || S.source === 'anim') keys.push('anim');
+  if (S.tomatoCount > 0 || S.source === 'tomato') keys.push('tomato');
+  if ((S.stats && S.stats.filtered > 0) || S.source === 'filtered') keys.push('filtered');
+  if (isPc() && (S.trashCount > 0 || S.source === 'trash')) keys.push('trash');
+  const cnt = k => k === 'anim' ? S.animCount : k === 'tomato' ? S.tomatoCount : k === 'trash' ? S.trashCount : srcCount(k);
+  const opts = keys.map(k => ({ label: SOURCE_LABEL[k], count: cnt(k), on: S.source === k, pick: () => { S.source = k; if (['none', 'anim', 'tomato', 'filtered', 'trash'].includes(k)) S.family = ''; resetAndLoad(); } }));
+  // 过滤图（同电脑版「选项 → 过滤图」）：有人删掉原参数后写进占位内容，打开后这些图只在「过滤图」里出现
+  opts.push({ group: '过滤图：有人删掉原来的参数，写进 👻👻👻、Cleaned、There\'s nothing here 这种占位内容' + (isPc() ? '（规则在电脑上改）' : '') });
+  opts.push({ label: '隐藏过滤图：' + (S.phOn ? '开' : '关'), note: S.phOn ? '命中规则的图只在「过滤图」里出现，点一下关掉' : '现在它们还混在列表里，点一下打开', on: S.phOn, pick: () => togglePh() });
+  openSheet('来源', opts);
+}
+// 文件夹：手机相册 = 相册里的文件夹（QQ、微信、下载…）；电脑的 QQ 图库 = 原图 / 缩略图目录；电脑的普通图库 = 子文件夹
+function folderOptions() {
+  const f = S.facets || {}, opts = [];
+  if (S.info && S.info.qq_library) {
+    const o = f.origins || {};
+    opts.push({ label: '全部目录', value: '', on: S.origin === 'all', pick: () => { S.origin = 'all'; } });
+    if (o.ori) opts.push({ label: '原图（Ori）', short: '原图', value: 'ori', count: o.ori, on: S.origin === 'ori', pick: () => { S.origin = 'ori'; } });
+    if (o.thumb) opts.push({ label: '缩略图（Thumb）', short: '缩略图', value: 'thumb', count: o.thumb, on: S.origin === 'thumb', pick: () => { S.origin = 'thumb'; } });
+    if (o.other) opts.push({ label: '其它', value: 'other', count: o.other, on: S.origin === 'other', pick: () => { S.origin = 'other'; } });
+    return opts.length > 1 ? opts : [];
+  }
+  const items = f.folders ? f.folders.map(x => ({ value: x.key, label: x.name, count: x.count, depth: 0 }))
+    : f.subdirs && f.subdirs.items ? f.subdirs.items.map(x => ({ value: x.path, label: x.name, count: x.count, depth: x.depth || 0 })) : [];
+  if (!items.length) return [];
+  opts.push({ label: '全部文件夹', value: '', on: !S.folder, pick: () => { S.folder = ''; } });
+  if (f.subdirs && f.subdirs.items) opts.push({ label: '（只看最外层的图）', value: '.', on: S.folder === '.', pick: () => { S.folder = '.'; } });
+  for (const x of items) opts.push({ label: x.label, value: x.value, count: x.count, sub: x.depth > 0, on: S.folder === x.value, pick: () => { S.folder = x.value; } });
+  return opts;
+}
+function openFolderSheet() {
+  const opts = folderOptions().map(o => Object.assign({}, o, { pick: () => { o.pick(); resetAndLoad(); window.scrollTo({ top: 0 }); } }));
+  openSheet(S.info && S.info.qq_library ? '目录' : '文件夹', opts);
+}
+function openScopeSheet() {
+  openSheet('搜哪部分提示词', [['pos', '只搜正向（默认）'], ['neg', '只搜负向'], ['all', '正向和负向都搜']].map(([k, l]) => ({ label: l, on: S.scope === k, pick: () => { S.scope = k; saveState(); renderChips(); if (S.q) resetAndLoad(); } })));
+}
+function familyList() {
+  const fs = (S.facets && S.facets.families) || [];
+  const src = S.source;
+  const map = new Map();
+  for (const f of fs) {
+    if (['novelai', 'comfyui', 'other_ai'].includes(src) && f.source !== src) continue;
+    const o = map.get(f.family) || { family: f.family, count: 0, rank: f.rank, nai: f.source === 'novelai' };
+    o.count += f.count || 0; o.rank = Math.min(o.rank, f.rank); map.set(f.family, o);
+  }
+  return [...map.values()].sort((a, b) => (a.nai !== b.nai ? (a.nai ? -1 : 1) : 0) || (a.rank - b.rank) || (b.count - a.count));
+}
+function openFamilySheet() {
+  const list = familyList();
+  const opts = [{ label: '全部模型', on: !S.family, pick: () => { S.family = ''; resetAndLoad(); } }];
+  let grp = null;
+  let major = null;
+  for (const f of list) {
+    const g = f.nai ? 'NovelAI' : 'ComfyUI / 其它';
+    if (g !== grp && list.some(x => x.nai) && list.some(x => !x.nai)) { opts.push({ group: g }); }
+    grp = g;
+    const mm = f.nai ? /^NAI V[\d.]+/.exec(f.family) : null;
+    if (mm && mm[0] !== major) {
+      // 每个 NAI 大版本前插一项「全部」（V4 不含 V4.5：后台按「后面是空格或括号」判断）
+      major = mm[0];
+      const total = list.filter(x => x.nai && (x.family === major || x.family.startsWith(major + ' ') || x.family.startsWith(major + '（') || x.family.startsWith(major + '('))).reduce((a, x) => a + x.count, 0);
+      opts.push({ label: major + ' 全部', count: total, on: S.family === major + '*', pick: () => { S.family = major + '*'; resetAndLoad(); } });
+    }
+    opts.push({ label: f.family, count: f.count, sub: !!mm, on: S.family === f.family, pick: () => { S.family = f.family; resetAndLoad(); } });
+  }
+  if (list.length === 0) opts.push({ group: S.facets ? '这里还没有认出模型的图' : '模型列表还没载入' });
+  openSheet('模型', opts);
+}
+function openSortSheet() {
+  const keys = S.star ? ['star_new', 'star_old', 'new', 'old', 'size_desc', 'size_asc'] : ['new', 'old', 'size_desc', 'size_asc'];
+  openSheet('排序', keys.map(k => ({ label: SORT_LABEL[k], on: S.sort === k, pick: () => { S.sort = k; resetAndLoad(); } })));
+}
+function toggleStarOnly() {
+  S.star = !S.star; S.keep.clear();
+  if (S.star && S.sort === 'new') S.sort = 'star_new';
+  if (!S.star && S.sort.startsWith('star_')) S.sort = 'new';
+  resetAndLoad(); window.scrollTo({ top: 0 });
+  toast(S.star ? '只看星标' : '显示全部', 'ok');
+}
+// 搜索框平时收起（省一行），点放大镜展开；搜着东西时一直显示
+function toggleSearch() {
+  const open = !(S.searchOpen || S.q);
+  if (!open && S.q) { clearSearch(); }   // 搜着东西时再点放大镜 = 清掉搜索并收起
+  S.searchOpen = open; renderChips();
+  if (open) setTimeout(() => $('q').focus(), 30);
+}
+let qTimer = 0;
+$('q').addEventListener('input', () => { $('qClear').hidden = !$('q').value; clearTimeout(qTimer); qTimer = setTimeout(applySearch, 450); });
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(qTimer); applySearch(); $('q').blur(); } });
+function applySearch() { const v = $('q').value.trim(); if (v === S.q) return; S.q = v; resetAndLoad(); window.scrollTo({ top: 0 }); }
+function clearSearch() { $('q').value = ''; S.searchOpen = false; applySearch(); renderChips(); }
+
+// ===== 图库切换（电脑：「已有图库」里的图库） =====
+function openLibSheet() {
+  const libs = (S.info && S.info.libraries) || [];
+  const opts = [];
+  if (S.info && S.info.in_app) { openAppLibSheet(); return; }
+  if (S.info && S.info.can_switch && libs.length) {
+    for (const l of libs) opts.push({ label: l.name || l.path, on: l.current, pick: () => switchLib(l) });
+  } else if (S.info && S.info.app === 'phone') {
+    opts.push({ group: '手机相册里的全部图片（包括 QQ、浏览器保存的图）' });
+    opts.push({ label: '选一张图看参数 / 解混淆', icon: 'image', pick: () => native.openInspector() });
+    if (S.perm === 'partial') opts.push({ label: '改成允许读取全部照片', pick: () => native.requestPerm() });
+  }
+  opts.push({ label: '刷新', icon: 'refresh', pick: () => { loadInfo().then(loadFacets).then(resetAndLoad); } });
+  openSheet(S.info && S.info.app === 'phone' ? '图库' : '切换电脑上的图库（电脑上显示的图库也会跟着切换）', opts);
+}
+async function switchLib(l) {
+  if (l.current) return;
+  try { const r = await api('/api/m/switch', { path: l.path }); if (r.error) { toast(r.error, 'err'); return; } }
+  catch (e) { toast(e.message, 'err'); return; }
+  toast('正在切换到「' + (l.name || l.path) + '」…', 'ok');
+  S.srcGen++; S.gen++; S.lastFolder = undefined;   // 正在载入的旧图库的列表 / 状态回答不要再用
+  S.family = ''; S.folder = ''; S.origin = 'all'; S.items = []; clearGrid(); S.dataVer = -2; S.scanning = true;
+  $('libName').textContent = l.name || l.path;
+  setStatus(`<div class='spin'></div><span>电脑正在载入图库…</span>`);
+  setTimeout(() => checkStatus(), 800);
+}
+
+// ===== App：看哪里的图（手机相册 / 配对过的电脑）、连接电脑 =====
+function openAppLibSheet() {
+  const info = S.info || {}, opts = [{ group: '看哪里的图' }];
+  for (const x of info.sources || []) opts.push({ label: x.name, on: x.current, icon: x.kind === 'pc' ? 'monitor' : 'image', pick: () => switchSource(x.key) });
+  opts.push({ label: '连接电脑…', icon: 'plus', pick: () => openConnect('') });
+  if (info.remote) {
+    const libs = info.libraries || [];
+    if (libs.length) {
+      opts.push({ group: '电脑上的图库（电脑上显示的图库也会跟着切换）' });
+      for (const l of libs) opts.push({ label: l.name || l.path, on: l.current, pick: () => switchLib(l) });
+    }
+    opts.push({ group: '' });
+    opts.push({ label: '不再连这台电脑', icon: 'x', pick: () => forgetPc(info.pc_id, info.pc_name) });
+  } else if (S.perm === 'partial') opts.push({ label: '改成允许读取全部照片', pick: () => native.requestPerm() });
+  opts.push({ label: '选一张图看参数 / 解混淆', icon: 'image', pick: () => native.openInspector() });
+  opts.push({ label: '刷新', icon: 'refresh', pick: () => reloadAll() });
+  openSheet('图库', opts);
+}
+async function reloadAll() {
+  dropLayers();   // 看图、多选、找相似图这些层都关掉（以前只改了状态，返回记录里还留着，之后按返回会出怪事）
+  S.srcGen++; S.gen++; S.lastFolder = undefined;
+  S.runId = ''; S.dataVer = -1; S.watchVer = -1; S.items = []; S.page = 0; S.pages = 1; S.total = 0; S.family = ''; S.keep.clear();
+  S.folder = ''; S.origin = 'all'; S.similar = null; exitSel(true); renderSimBar();
+  clearGrid(); $('more').textContent = ''; setStatus(`<div class='spin'></div><span>正在载入…</span>`);
+  await loadInfo(); await checkStatus();
+  if (!S.items.length && !S.scanning && !S.loading && !S.needPerm) { await loadFacets(); resetAndLoad(); }
+}
+async function switchSource(key) {
+  const r = await api('/api/app/source', { key });
+  if (r.error) { toast(r.error, 'err'); return; }
+  window.scrollTo({ top: 0 });
+  reloadAll();
+}
+async function forgetPc(id, name) {
+  if (!confirmTwice('forget', '再点一次「不再连这台电脑」才会删掉（之后要重新配对）')) return;
+  const r = await api('/api/app/forget', { id });
+  if (r.error) { toast(r.error, 'err'); return; }
+  toast('已经不再连「' + (name || '这台电脑') + '」', 'ok');
+  reloadAll();
+}
+let confirmAt = { k: '', t: 0 };
+function confirmTwice(k, msg) {
+  const now = Date.now();
+  if (confirmAt.k === k && now - confirmAt.t < 5000) { confirmAt = { k: '', t: 0 }; return true; }
+  confirmAt = { k, t: now }; toast(msg); setTimeout(openLibSheet, 50); return false;
+}
+let connState = { found: [], host: '', step: 'find', busy: false };
+function openConnect(host) {
+  if (layers[layers.length - 1] !== 'conn') { pushLayer('conn'); $('conn').hidden = false; document.body.classList.add('lock'); }
+  connState = { found: [], host: host || '', step: host ? 'code' : 'find', busy: false, err: '' };
+  renderConn();
+  if (!host) discoverPcs('');
+}
+async function discoverPcs(manual) {
+  connState.busy = true; connState.err = ''; renderConn();
+  const r = await api('/api/app/discover', { host: manual || '' });
+  connState.busy = false;
+  if (r.error) { connState.err = r.error; renderConn(); return; }
+  connState.found = r.found || []; connState.myIp = r.my_ip || '';
+  if (manual && connState.found.length === 1) { connState.host = connState.found[0].host; connState.name = connState.found[0].name; connState.step = 'code'; }
+  else if (manual) connState.err = '这个地址上没找到开着「手机访问」的扣扣米原图检索器';
+  renderConn();
+}
+function pickPc(i) { const f = connState.found[i]; connState.host = f.host; connState.name = f.name; connState.step = 'code'; connState.err = ''; renderConn(); setTimeout(() => { const c = $('connCode'); if (c) c.focus(); }, 50); }
+async function doPair() {
+  const code = ($('connCode').value || '').replace(/\D/g, '');
+  if (code.length !== 6) { connState.err = '配对码是 6 位数字'; renderConn(); return; }
+  connState.busy = true; connState.err = ''; renderConn();
+  const r = await api('/api/app/pair', { host: connState.host, code });
+  connState.busy = false;
+  if (r.error) { connState.err = r.error; renderConn(); return; }
+  toast('配对成功，正在打开电脑上的图库', 'ok');
+  history.back();
+  window.scrollTo({ top: 0 });
+  reloadAll();
+}
+function renderConn() {
+  const c = connState; let h = '';
+  if (c.step === 'find') {
+    h += `<div class='conn-tip'>1. 在电脑上打开扣扣米原图检索器 →「选项」→「手机访问…」，勾上<b>允许手机访问</b>。<br>2. 手机连上和电脑<b>同一个 Wi-Fi</b>。<br>3. 下面会列出找到的电脑，点它，再输电脑上显示的 6 位配对码。</div>`;
+    if (c.busy) h += `<div class='status' style='padding:4px 2px'><div class='spin'></div><span>正在找同一个 Wi-Fi 里的电脑…（几秒钟）</span></div>`;
+    else {
+      h += `<div class='conn-list'>` + (c.found.length ? c.found.map((f, i) => `<button class='conn-pc' onclick='pickPc(${i})'>${ico('monitor')}<span class='nm'><span>${esc(f.name || f.host)}</span><small>${esc(f.host)}${f.version ? ' · ' + esc(f.version) : ''}</small></span>${f.paired ? `<span class='tag'>配对过</span>` : ''}</button>`).join('')
+        : `<div class='conn-tip'>没找到电脑。看看电脑上「手机访问」开了没有、手机和电脑是不是连的同一个 Wi-Fi${c.myIp ? '（手机现在的地址是 ' + esc(c.myIp) + '）' : ''}。</div>`) + `</div>`;
+      h += `<button onclick="discoverPcs('')">${ico('refresh')}<span>重新找</span></button>`;
+    }
+    h += `<div class='conn-tip' style='margin-top:6px'>找不到的话，也可以直接输电脑上「手机访问」窗口里写的地址：</div><div class='row'><input id='connHost' inputmode='decimal' placeholder='例如 192.168.1.5'><button onclick="discoverPcs($('connHost').value)">连接</button></div>`;
+  } else {
+    h += `<div class='conn-tip'>电脑：<b>${esc(c.name || c.host)}</b>（${esc(c.host)}）<br>输入电脑上「手机访问」窗口里显示的 <b>6 位配对码</b>（10 分钟内有效）。</div>`;
+    h += `<input id='connCode' class='code' inputmode='numeric' maxlength='6' placeholder='000000' autocomplete='one-time-code' oninput="if(this.value.replace(/\D/g,'').length===6) doPair()">`;
+    h += `<button class='primary' ${c.busy ? 'disabled' : ''} onclick='doPair()'>${c.busy ? '正在配对…' : '配对'}</button>`;
+    h += `<button onclick="connState.step='find'; connState.err=''; renderConn(); if (!connState.found.length) discoverPcs('')">换一台电脑</button>`;
+  }
+  h += `<div class='err'>${esc(c.err || '')}</div>`;
+  const keep = $('connCode') ? $('connCode').value : '';
+  $('connBody').innerHTML = h;
+  if (keep && $('connCode')) $('connCode').value = keep;
+}
+
+// ===== 底部选择列表 =====
+function openSheet(title, opts) {
+  $('sheetTitle').textContent = title;
+  const list = $('sheetList'); list.innerHTML = '';
+  for (const o of opts) {
+    if (o.group !== undefined) { const g = document.createElement('div'); g.className = 'grp'; g.textContent = o.group; list.appendChild(g); continue; }
+    const b = document.createElement('button'); b.className = 'opt' + (o.on ? ' on' : '') + (o.sub ? ' sub' : '');
+    b.innerHTML = (o.icon ? ico(o.icon) : '') + (o.note ? `<span class='lbl'><span>${esc(o.label)}</span><span class='nt'>${esc(o.note)}</span></span>` : `<span>${esc(o.label)}</span>`) + (o.count != null && o.count !== '' ? `<span class='cnt'>${fmtNum(o.count)}</span>` : '');
+    // 等选择列表真的关掉（返回事件到了）再执行：要打开新一层的选项（找相似图、连接电脑…）不会被这次关闭顺手关掉
+    b.onclick = () => { if (layers[layers.length - 1] === 'sheet') { afterPop = o.pick; history.back(); } else o.pick(); };
+    list.appendChild(b);
+  }
+  pushLayer('sheet');
+  $('sheetMask').classList.add('show'); $('sheet').classList.add('show');
+  const on = list.querySelector('.opt.on'); if (on) on.scrollIntoView({ block: 'center' });
+}
+
+// ===== 返回键：看图、全屏、选择列表都是「一层」，返回键 / 系统返回手势一层层关 =====
+const layers = [];
+function layerDepth() { return layers.length; }
+function pushLayer(name) { layers.push(name); history.pushState({ kkLayer: layers.length }, ''); }
+function closeLayer(name) { if (layers[layers.length - 1] === name) history.back(); }
+// 一下子关掉所有层（看图、全屏、选择列表、多选、找相似图…），用于列表整个失效的时候
+let ignorePop = 0;
+function dropLayers() {
+  const n = layers.length; if (!n) return false;
+  $('sheetMask').classList.remove('show'); $('sheet').classList.remove('show');
+  $('lb').classList.remove('show'); lv.pts.clear();
+  if (!$('vw').hidden) { $('vw').hidden = true; S.cur = -1; }
+  $('conn').hidden = true; document.body.classList.remove('lock');
+  exitSel(true);
+  if (layers.includes('sim')) { S.similar = null; renderSimBar(); }
+  layers.length = 0; ignorePop++; history.go(-n);
+  return true;
+}
+addEventListener('popstate', () => {
+  if (ignorePop) { ignorePop--; return; }
+  const top = layers.pop();
+  if (top === 'sheet') { $('sheetMask').classList.remove('show'); $('sheet').classList.remove('show'); }
+  else if (top === 'lb') { $('lb').classList.remove('show'); lv.pts.clear(); }
+  else if (top === 'vw') { hideViewer(); }
+  else if (top === 'conn') { $('conn').hidden = true; document.body.classList.remove('lock'); }
+  else if (top === 'sel') { exitSel(true); }
+  else if (top === 'sim') { S.similar = null; renderSimBar(); resetAndLoad(); window.scrollTo({ top: 0 }); }
+  if (afterPop) { const f = afterPop; afterPop = null; f(); }   // 等这一层真的关了再做下一步（比如关掉看图再进入找相似图）
+});
+let afterPop = null;
+
+// ===== 看单张图 =====
+function openViewer(i) {
+  if (!S.items[i]) return;
+  if (layers[layers.length - 1] !== 'vw') { pushLayer('vw'); $('vw').hidden = false; document.body.classList.add('lock'); }
+  showItem(i);
+}
+function hideViewer() {
+  $('vw').hidden = true; document.body.classList.remove('lock');
+  const i = S.cur; S.cur = -1;
+  const el = $('grid').querySelector(`.card[data-i='${i}']`);
+  if (el) { const r = el.getBoundingClientRect(); if (r.top < 120 || r.bottom > innerHeight) el.scrollIntoView({ block: 'center' }); }
+  if (newPending) renderStatus();
+}
+let detailSeq = 0;
+function showItem(i) {
+  const it = S.items[i]; if (!it) return;
+  S.cur = i;
+  $('vwIdx').innerHTML = `${i + 1} / ${fmtNum(S.total || S.items.length)}<small>滑动换图 · 双击放大</small>`;
+  $('vwStar').classList.toggle('on', !!it.starred);
+  const img = $('vwImg'); $('vwLoading').hidden = false;
+  img.onload = () => { $('vwLoading').hidden = true; };
+  img.onerror = () => { $('vwLoading').hidden = false; $('vwLoading').textContent = '图片读不出来（文件可能已经不在了）'; };
+  $('vwLoading').textContent = '正在载入…';
+  img.removeAttribute('src'); img.src = imgUrl(it);
+  const src = effSource(it), fam = it._tm && !it._raw ? (it._tm.family || it._tm.model) : (it.family || it.model);
+  const m = [`<span class='pill ${esc(src)}'>${src === 'none' ? '无元数据' : (SOURCE_LABEL[src] || esc(src))}</span>`];
+  if (fam) m.push(`<span class='model'>${esc(fam)}</span>`);
+  if (it.date) m.push(`<span>${esc(it.date)}</span>`);
+  if (it.size) m.push(`<span>${fmtBytes(it.size)}</span>`);
+  if (it.w && it.h) m.push(`<span id='vwDims'>${it.w} × ${it.h}</span>`); else m.push(`<span id='vwDims'></span>`);
+  if (it.anim) m.push(`<span class='pill' style='color:var(--green)'>${it.anim === 'gif' ? 'GIF' : 'WebP'} 动图</span>`);
+  if (it.sim != null && S.similar) m.push(`<span style='color:var(--accent)'>${it.is_target ? '要找的这张' : '相似 ' + it.sim + '%'}</span>`);
+  if (it.sender_name || it.sender_qq) m.push(`<span class='sender'>${esc(it.sender_name || it.sender_qq)}${it.group_name ? ' · ' + esc(it.group_name) : ''}</span>`);
+  if (it.lib) m.push(`<span>图库：${esc(it.lib)}</span>`);
+  if (it.trash) m.push(`<div class='tm-note' style='flex-basis:100%;color:var(--red)'>在回收站里，${trashLeft(it)}，可以还原</div>`);
+  if (it.ph) m.push(`<div class='tm-note' style='flex-basis:100%'>命中过滤规则「${esc(it.ph)}」${S.phOn ? '' : '（过滤没打开，所以还在列表里）'}<button onclick='setPhException(S.items[S.cur], true)'>这张不是占位图</button></div>`);
+  else if (it.ph_exc) m.push(`<div class='tm-note' style='flex-basis:100%;color:var(--muted)'>已标成「不是占位图」（规则「${esc(it.ph_exc)}」）<button onclick='setPhException(S.items[S.cur], false)'>撤销</button></div>`);
+  // 混淆图：和电脑版一样显示还原后的样子，可以切回去看混淆的原样
+  if (it._tm || it.tomato) m.push(`<div class='tm-note' style='flex-basis:100%'>${it._raw ? '这是混淆后的原样' : (it._tm && it._tm.manual) || it._manualTm ? '已手动解混淆' : '小番茄混淆图，已自动还原'}<button onclick='toggleRaw()'>${it._raw ? '看还原后的' : '看混淆的原样'}</button></div>`);
+  $('vwMeta').innerHTML = m.join('');
+  // 一排按钮（按情况出现）。复制提示词在下面每一段旁边；分享有参数时会问带不带参数
+  const acts = [], app = !!(native && native.galleryAct);
+  if (app) acts.push(`<button onclick='shareMain()'>${ico('share')}<span>分享 ▾</span></button>`);
+  else acts.push(`<a class='btn' href='${imgUrl(it)}&dl=1' download>${ico('download')}<span>下载</span></a>`);
+  if (app && S.info && S.info.remote) acts.push(`<button onclick="native.galleryAct(String(S.items[S.cur].id), 'save')">${ico('download')}<span>存到手机</span></button>`);
+  acts.push(`<button onclick='openItemMore()'>${ico('more')}<span>更多</span></button>`);   // 找相似、混淆 / 解混淆
+  // 删除：电脑的图库进检索器的回收站（再点一次确认，一天后才真的删）；手机相册交给系统（进相册自带的回收站）
+  if (it.trash) {
+    acts.length = 0;
+    acts.push(`<button onclick='restoreItems([S.items[S.cur].id])'>${ico('undo')}<span>还原</span></button>`);
+    acts.push(`<button class='del' onclick='delClick(this, [S.items[S.cur].id], true)'>${ico('trash')}<span>彻底删除</span></button>`);
+  } else if (canDelete()) acts.push(`<button class='del' onclick='delClick(this, [S.items[S.cur].id])'>${ico('trash')}<span>删除</span></button>`);
+  $('vwActs').innerHTML = acts.join('');
+  $('vwBody').scrollTop = 0;
+  const seq = ++detailSeq;
+  // 电脑的图：分辨率要另外问；QQ 图库再问图片来源（谁先发的、在哪些群出现过）
+  $('vwSrc').innerHTML = '';
+  if (!(it.w && it.h) && S.info && S.info.app === 'pc') api('/api/img_dims?id=' + it.id).then(d => { if (seq === detailSeq && d && d.w) { it.w = num(d.w); it.h = num(d.h); const el = $('vwDims'); if (el) el.textContent = `${d.w} × ${d.h}`; } }).catch(() => {});
+  if (S.info && S.info.qq_library) api('/api/image_sources?id=' + it.id).then(d => { if (seq === detailSeq) $('vwSrc').innerHTML = srcInfoHtml(d); }).catch(() => {});
+  if (it._d) { $('vwDetail').innerHTML = detailHtml(it, it._d); fixCopyButtons(it); return; }
+  // 手机相册里没有元数据的图：看看是不是小番茄混淆图（App 当场检查，认出来就换成还原后的样子再显示一遍）
+  const unread = native && !isPc() && it.checked === false;   // 手机相册里还没轮到后台读的图：下面先读它（读完再看是不是混淆图）
+  if (native && !(S.info && S.info.remote) && it.source === 'none' && !it.anim && !it._tmChecked && !unread) {
+    it._tmChecked = true;
+    const was = it.tomato;
+    api('/api/app/tomato', { id: it.id }).then(r => {
+      if (!r || !r.tomato) return;
+      it._tm = r; it.tomato = true; it._d = null; refreshCardImg(it);
+      if (S.items[S.cur] === it) { showItem(S.cur); if (!was) toast('这张是小番茄混淆图，已自动还原', 'ok'); }
+    }).catch(() => {});
+  }
+  const effSrc = effSource(it);
+  $('vwDetail').innerHTML = effSrc === 'none' && !unread ? detailHtml(Object.assign({}, it, { source: 'none' }), null) : `<div class='dhint'>正在读取提示词…</div>`;
+  if (effSrc === 'none' && !unread) return;
+  api('/api/prompt_detail?id=' + it.id).then(d => {
+    if (seq !== detailSeq) return;
+    // 刚刚当场读出来的：把来源 / 模型补到列表项上，重画一次（标签、按钮、混淆检查都按读出来的算）
+    if (unread && d.item && d.item.checked) {
+      it.checked = true; it.source = d.item.source || 'none'; it.model = d.item.model || ''; it.family = d.item.family || '';
+      refreshCardSrc(it);
+      if (S.items[S.cur] === it) showItem(S.cur);
+      return;
+    }
+    if (d.error) { $('vwDetail').innerHTML = `<div class='dhint'>${esc(d.error)}</div>`; return; }
+    it._d = d; $('vwDetail').innerHTML = detailHtml(it, d); fixCopyButtons(it);
+  }).catch(e => { if (seq === detailSeq) $('vwDetail').innerHTML = `<div class='dhint'>读取提示词失败：${esc(e.message)}</div>`; });
+  if (i >= S.items.length - 5) loadMore();
+}
+async function step(d) {
+  let n = S.cur + d;
+  if (n < 0) { toast('已经是第一张'); return; }
+  if (n >= S.items.length) {
+    if (S.page < S.pages) { await loadMore(); }
+    if (n >= S.items.length) { toast('已经是最后一张'); return; }
+  }
+  showItem(n);
+}
+(function initSwipe() {
+  // 左右滑 = 换图；单击 = 回到图库；双击 = 全屏放大。
+  // 单击要等一下才知道是不是双击：第二下手指一按下就算双击（不等抬起），所以只等 200ms；按下的那一刻图片先变暗，不会觉得没反应
+  const box = $('vwImgBox'), img = $('vwImg'); let sx = 0, sy = 0, st = 0, lastTap = 0, lastX = 0, lastY = 0, tapTimer = 0, dbl = false;
+  const dim = on => { img.style.transition = 'opacity .12s'; img.style.opacity = on ? '0.55' : ''; };
+  box.addEventListener('touchstart', e => {
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); dbl = false;
+    if (e.touches.length === 1 && lastTap && st - lastTap < 260 && Math.hypot(sx - lastX, sy - lastY) < 40) {
+      dbl = true; lastTap = 0; clearTimeout(tapTimer); dim(false); openLb();
+    }
+  }, { passive: true });
+  box.addEventListener('touchend', e => {
+    if (dbl) { e.preventDefault(); dbl = false; return; }
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4 && Date.now() - st < 700) { lastTap = 0; clearTimeout(tapTimer); step(dx < 0 ? 1 : -1); return; }
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - st < 350) {
+      e.preventDefault();
+      const now = Date.now();
+      lastTap = now; lastX = t.clientX; lastY = t.clientY; clearTimeout(tapTimer); dim(true);
+      tapTimer = setTimeout(() => { dim(false); if (lastTap === now && layers[layers.length - 1] === 'vw') { lastTap = 0; closeLayer('vw'); } }, 200);
+    }
+  });
+  // 电脑上用鼠标：单击回图库、双击全屏
+  let clickTimer = 0;
+  box.addEventListener('click', e => { if ('ontouchstart' in window) return; clearTimeout(clickTimer); clickTimer = setTimeout(() => closeLayer('vw'), 250); });
+  box.addEventListener('dblclick', e => { if ('ontouchstart' in window) return; clearTimeout(clickTimer); openLb(); });
+})();
+async function toggleStarCur() {
+  const it = S.items[S.cur]; if (!it) return;
+  const want = !it.starred;
+  try { const r = await api('/api/star', { ids: [it.id], starred: want }); if (r && r.error) { toast(r.error, 'err'); return; } }
+  catch (e) { toast(e.message, 'err'); return; }
+  it.starred = want;
+  if (S.star && !want) S.keep.add(it.id);
+  $('vwStar').classList.toggle('on', want);
+  refreshCard(S.cur);
+  toast(want ? '已加星标' : '已取消星标', 'ok');
+}
+
+function srcInfoHtml(d) {
+  if (!d || !d.found) return d && d.ok && d.qq ? `<div class='dsec'><div class='src-info'><div>发送者：<b>${esc(d.name || d.qq)}</b>（${esc(d.qq)}）</div><div class='row2'>来自旧的映射表，聊天记录档案里没有这张图</div></div></div>` : '';
+  const kind = { d: '直接发送', f: '合并转发里', q: '被引用' };
+  const p = d.primary || {};
+  let h = `<div class='dsec'><div class='dsec-head' style='color:var(--blue)'>图片来源</div><div class='src-info'>`;
+  if (p.qq) h += `<div>首发：<b>${esc(p.name || p.qq)}</b>（${esc(p.qq)}）${p.group ? ' · ' + esc(p.group) : ''}</div><div class='row2'>${esc(p.time || '')}${p.kind && kind[p.kind] ? ' · ' + kind[p.kind] : ''}</div>`;
+  if (d.groups && d.groups.length) h += `<div class='row2'>出现在 ${d.groups.length} 个群：${d.groups.slice(0, 6).map(g => esc(g.name || g.id) + (g.count > 1 ? ` ×${num(g.count)}` : '')).join('、')}${d.groups.length > 6 ? '…' : ''}</div>`;
+  if (d.senders && d.senders.length > 1) h += `<div class='row2'>也发过的人：${d.senders.slice(0, 8).map(x => esc(x.name || x.qq)).join('、')}${d.senders.length > 8 ? '…' : ''}</div>`;
+  if (d.quote_count) h += `<div class='row2'>被引用 ${num(d.quote_count)} 次</div>`;
+  if (d.forward_count) h += `<div class='row2'>在合并转发里出现 ${num(d.forward_count)} 次</div>`;
+  return h + `</div></div>`;
+}
+
+// ===== 找相似图（电脑的图库：电脑那边算好了指纹；手机相册：App 在后台算） =====
+function startSimilar() {
+  const it = S.items[S.cur]; if (!it) return;
+  const target = { id: it.id, name: it.name, th: 90, scope: 'all' };
+  afterPop = () => {
+    S.similar = target; exitSel(true);
+    pushLayer('sim'); renderSimBar(); renderChips();
+    resetAndLoad(); window.scrollTo({ top: 0 });
+  };
+  history.back();   // 先关掉看图
+}
+function renderSimBar() {
+  const b = $('simbar');
+  if (!S.similar) { b.hidden = true; renderChips(); return; }
+  b.hidden = false;
+  b.innerHTML = `${ico('search', 'sm')}<span class='t'>找和「${esc(S.similar.name)}」相似的图</span><button onclick='openSimSheet()'>相似度 ≥${S.similar.th}%</button><button onclick='history.back()'>退出</button>`;
+}
+function openSimSheet() {
+  const opts = [95, 90, 85, 80, 70].map(t => ({ label: '相似度 ≥' + t + '%' + (t === 90 ? '（默认）' : t >= 95 ? '（几乎一样）' : t <= 80 ? '（宽松，可能混进别的图）' : ''), on: S.similar.th === t, pick: () => { S.similar.th = t; renderSimBar(); resetAndLoad(); } }));
+  if (isPc()) {
+    opts.push({ group: '' });
+    opts.push({ label: '在全部图库里找', on: S.similar.scope !== 'current', pick: () => { S.similar.scope = 'all'; resetAndLoad(); } });
+    opts.push({ label: '只在当前图库里找', on: S.similar.scope === 'current', pick: () => { S.similar.scope = 'current'; resetAndLoad(); } });
+  }
+  openSheet('找相似图', opts);
+}
+
+// ===== 多选：长按一张进入，点图勾选 / 取消；批量打星标、分享、存到手机 =====
+function enterSel(i) {
+  S.sel = new Set(); pushLayer('sel'); document.body.classList.add('selecting');
+  toggleSel(i);
+  toast('点图片勾选，返回键或左上角 × 退出', 'ok');
+}
+function exitSel(silent) {
+  if (!S.sel) return;
+  S.sel = null; document.body.classList.remove('selecting'); $('selbar').hidden = true; $('selHead').hidden = true;
+  $('grid').querySelectorAll('.card.sel').forEach(c => c.classList.remove('sel'));
+}
+function toggleSel(i) {
+  const it = S.items[i]; if (!it || !S.sel) return;
+  if (S.sel.has(it.id)) S.sel.delete(it.id); else S.sel.add(it.id);
+  const el = $('grid').querySelector(`.card[data-i='${i}']`); if (el) el.classList.toggle('sel', S.sel.has(it.id));
+  renderSelBar();
+}
+function renderSelBar() {
+  const n = S.sel ? S.sel.size : 0, b = $('selbar'), head = $('selHead');
+  b.hidden = head.hidden = !S.sel;
+  if (!S.sel) return;
+  const allSel = S.items.length > 0 && S.items.every(it => S.sel.has(it.id));
+  head.innerHTML = `<button class='icon-btn' onclick='history.back()' aria-label='退出多选'>${ico('x')}</button><span class='n'>已选 ${n} 张</span><button class='all' onclick='selAll()'>${allSel ? '取消全选' : '全选'}</button>`;
+  const dis = n ? '' : 'disabled';
+  const btn = (icon, label, onclick, cls) => `<button ${cls ? `class='${cls}' ` : ''}${dis} onclick="${onclick}">${ico(icon)}<span>${label}</span></button>`;
+  let h = '';
+  if (S.source === 'trash') {
+    h += btn('undo', '还原', 'restoreItems([...S.sel])');
+    h += btn('trash', '彻底删除', 'delClick(this, [...S.sel], true)', 'del');
+  } else {
+    // 星标合成一个：选中的都已经有星标时是「取消星标」
+    const allStarred = n > 0 && S.items.every(it => !S.sel.has(it.id) || it.starred);
+    h += allStarred ? btn('star', '取消星标', 'selStar(false)') : btn('star', '星标', 'selStar(true)');
+    if (native && native.galleryActMulti) h += btn('share', '分享', "selApp('share')");
+    if (native && native.galleryActMulti && S.info && S.info.remote) h += btn('download', '存到手机', "selApp('save')");
+    if (native && native.galleryActMulti) h += btn('more', '更多', 'openSelMore()');
+    if (canDelete()) h += btn('trash', '删除', 'delClick(this, [...S.sel])', 'del');
+  }
+  b.innerHTML = h;
+}
+// 全选 = 选上已经载出来的全部图；都选上了再点 = 取消全选
+function selAll() {
+  const allSel = S.items.length > 0 && S.items.every(it => S.sel.has(it.id));
+  S.items.forEach((it, i) => { if (allSel) S.sel.delete(it.id); else S.sel.add(it.id); const el = $('grid').querySelector(`.card[data-i='${i}']`); if (el) el.classList.toggle('sel', !allSel); });
+  renderSelBar();
+}
+async function selStar(on) {
+  const ids = [...S.sel], sel = new Set(ids);   // 等回答时可能已经退出多选（S.sel 变成 null）
+  try { const r = await api('/api/star', { ids, starred: on }); if (r && r.error) { toast(r.error, 'err'); return; } }
+  catch (e) { toast(e.message, 'err'); return; }
+  S.items.forEach((it, i) => { if (sel.has(it.id)) { it.starred = on; if (S.star && !on) S.keep.add(it.id); refreshCard(i); } });
+  renderSelBar();   // 「星标 / 取消星标」按钮跟着变
+  toast((on ? '已给 ' : '已取消 ') + ids.length + ' 张' + (on ? '加星标' : '的星标'), 'ok');
+}
+function selApp(what) {
+  const ids = [...S.sel]; if (!ids.length) return;
+  if (ids.length > 100) { toast('一次最多 100 张', 'err'); return; }
+  if (what !== 'share') { native.galleryActMulti(ids.join(','), what); return; }
+  const anyMeta = S.items.some(it => S.sel.has(it.id) && hasMeta(it));
+  openSheet(`分享 ${ids.length} 张图`, SHARE_OPTS(w => native.galleryActMulti(ids.join(','), w), anyMeta, ids.length));
+}
+
+// 多选「更多」：批量生成混淆图、批量去掉参数（分享或存到手机）
+function openSelMore() {
+  const ids = [...S.sel]; if (!ids.length) return;
+  if (ids.length > 100) { toast('一次最多 100 张', 'err'); return; }
+  const run = what => native.galleryActMulti(ids.join(','), what);
+  const anyMeta = S.items.some(it => S.sel.has(it.id) && hasMeta(it));
+  // 分享相关的都在「分享」里；这里放存到手机的
+  const opts = [
+    { label: `存 ${ids.length} 张混淆图到手机`, note: '小番茄混淆，存到相册的「扣扣米」文件夹', icon: 'download', pick: () => run('save_tomato') }
+  ];
+  if (anyMeta) opts.push({ label: `去掉参数后存到手机`, note: '提示词和隐写都删掉，存到相册的「扣扣米」文件夹', icon: 'download', pick: () => run('save_clean') });
+  openSheet(`已选 ${ids.length} 张`, opts);
+}
+
+// ===== 复制 =====
+function copyText(text, what) {
+  if (!text) return;
+  const done = () => toast('已复制' + (what || ''), 'ok');
+  if (native && native.copyText) { native.copyText(text); done(); return; }
+  if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done, () => legacyCopy(text) ? done() : toast('复制失败', 'err')); return; }
+  if (legacyCopy(text)) done(); else toast('复制失败：浏览器不让复制，可以长按提示词手动复制', 'err');
+}
+function legacyCopy(text) {
+  // 用 http 打开电脑上的网页时浏览器不给剪贴板接口，退回老办法
+  const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  ta.remove(); return ok;
+}
+// ===== 分享：没有参数直接分享；有参数时问带不带 =====
+// 分享菜单：原图 /（有参数时）去掉参数 / 混淆图
+const SHARE_OPTS = (act, meta, n) => {
+  const o = [];
+  if (meta) {
+    o.push({ label: '分享原图（带参数）', note: '对方能看到提示词、模型这些生成参数', icon: 'share', pick: () => act('share') });
+    o.push({ label: '去掉参数再分享', note: '提示词和藏在像素里的隐写都会删掉，画面看起来一样', icon: 'x', pick: () => act('share_clean') });
+  } else o.push({ label: '分享原图', icon: 'share', pick: () => act('share') });
+  o.push({ label: n > 1 ? `分享 ${n} 张混淆图` : '分享混淆图', note: '用小番茄的方法打乱后再发，QQ 不容易吞图；对方用小番茄或扣扣米 App 能还原', icon: 'shuffle', pick: () => act('share_tomato') });
+  return o;
+};
+function shareMain() {
+  const it = S.items[S.cur]; if (!it) return;
+  openSheet('分享这张图', SHARE_OPTS(what => native.galleryAct(String(it.id), what), hasMeta(it), 1));
+}
+// ===== 混淆（小番茄）：生成混淆图发出去；认错了可以切回原样 =====
+function openItemMore() {
+  const it = S.items[S.cur]; if (!it) return;
+  const app = !!(native && native.galleryAct);
+  const act = what => native.galleryAct(String(it.id), what);
+  const opts = [];
+  if (app && S.info && S.info.takoma) opts.push({ label: '导入到 Takoma', note: '复制这张图（带参数）并打开 Takoma；在 Takoma 的「图&参考」里点「粘贴图片」，长按输入框选「粘贴」', icon: 'share', pick: () => act('takoma') });
+  opts.push({ label: '找相似图', note: isPc() ? '在电脑的图库里找同一张图的其它版本（压缩过、转过、翻转过的也算）' : '在手机相册里找同一张图的其它版本（压缩过、转过、翻转过的也算）', icon: 'search', pick: () => startSimilar() });
+  opts.push({ group: '小番茄混淆：打乱后再发，QQ 不容易吞图；对方用小番茄或扣扣米 App 能还原。打乱过的图会自动还原（分享混淆图在「分享」里）' });
+  if (app && hasMeta(it)) opts.push({ label: '去掉参数后存到手机', note: '提示词和隐写都删掉，存到相册的「扣扣米」文件夹', icon: 'download', pick: () => act('save_clean') });
+  if (app) opts.push({ label: '存混淆图到手机', note: '存到相册的「扣扣米」文件夹', icon: 'download', pick: () => act('save_tomato') });
+  if (it._tm || it.tomato) {
+    opts.push({ label: it._raw ? '看还原后的样子' : '看混淆的原样', icon: 'image', pick: () => toggleRaw() });
+    opts.push({ label: '这张不是混淆图（还原错了）', icon: 'x', pick: () => setTomato(it, false) });
+  } else if (!it.anim) {
+    opts.push({ label: '解混淆', note: '自动没认出来的混淆图，可以在这里手动还原', icon: 'shuffle', pick: () => setTomato(it, true) });
+  }
+  openSheet(it.name || '这张图', opts);
+}
+// 手动解混淆 / 不是混淆图：手机相册问 App，电脑的图库问电脑（同电脑版的「解混淆」「不是混淆图？」）
+async function setTomato(it, on) {
+  if (on) toast('正在解混淆…');
+  let r;
+  try { r = isPc() ? await api('/api/tomato_mark', { id: it.id, tomato: on }) : await api('/api/app/tomato', on ? { id: it.id, force: true } : { id: it.id, off: true }); }
+  catch (e) { toast(e.message, 'err'); return; }
+  if (r && r.error) { toast(r.error, 'err'); return; }
+  it.tomato = on; it._tm = on && !isPc() ? r : null; it._manualTm = on; it._raw = false; it._d = null; it._tmChecked = true;
+  refreshCardImg(it);
+  if (S.items[S.cur] === it) showItem(S.cur);
+  if (!on) { toast('已改回原样', 'ok'); return; }
+  const bad = (r && r.ratio > 1.1) || (r && r.warn);
+  toast(bad ? '解出来不太像原图：这张可能本来就没有混淆，可以在「更多」里选「这张不是混淆图」改回来' : '已解混淆', bad ? 'err' : 'ok');
+}
+// 后台认出了新的混淆图：已经显示的图换成还原后的缩略图，加「混淆图」角标
+async function refreshTomatoFlags() {
+  const ids = S.items.filter(it => !it.tomato).map(it => it.id).slice(0, 3000);
+  if (!ids.length) return;
+  let r; try { r = await api('/api/tomato_flags', { ids }); } catch (e) { return; }
+  if (!r || !r.ids || !r.ids.length) return;
+  const hit = new Set(r.ids);
+  for (const it of S.items) {
+    if (!hit.has(it.id)) continue;
+    it.tomato = true; it._d = null;
+    refreshCardImg(it);
+    if (S.items[S.cur] === it && layers.includes('vw')) showItem(S.cur);
+  }
+}
+function refreshCardSrc(it) {
+  const i = S.items.indexOf(it); if (i < 0) return;
+  const el = $('grid').querySelector(`.card[data-i='${i}'] .src`); if (el) el.className = 'src ' + it.source;
+}
+function refreshCardImg(it) {
+  const i = S.items.indexOf(it); if (i < 0) return;
+  const el = $('grid').querySelector(`.card[data-i='${i}']`); if (!el) return;
+  const img = el.querySelector('img'); if (img) img.src = thumbUrl(it);
+  const b = el.querySelector('.badge.tm'); if (!it.tomato && b) b.remove();
+  refreshCard(i);
+}
+
+// ===== 过滤图：总开关 /「这张不是占位图」（手机相册问 App，电脑的图库问电脑） =====
+async function togglePh() {
+  let r;
+  try { r = await api('/api/ph_switch', { on: !S.phOn }); } catch (e) { toast(e.message, 'err'); return; }
+  if (!r || r.error) { toast((r && r.error) || '没改成', 'err'); return; }
+  S.phOn = !!r.filter_on;
+  toast(S.phOn ? '已打开：命中过滤规则的图只在「过滤图」里出现' : '已关掉：过滤图回到普通列表里', 'ok');
+  await checkStatus(true); await loadFacets(); resetAndLoad();
+}
+async function setPhException(it, add) {
+  let r;
+  try { r = await api('/api/ph_exception', { id: it.id, add }); } catch (e) { toast(e.message, 'err'); return; }
+  if (!r || r.error) { toast((r && r.error) || '没改成', 'err'); return; }
+  it.ph = r.ph || ''; it.ph_exc = r.ph_exc || '';
+  if (S.items[S.cur] === it) showItem(S.cur);
+  toast(add ? '记下了：这张不再当成占位图' : '已撤销', 'ok');
+  checkStatus(true);
+}
+
+// ===== 删除 =====
+function isPc() { return !!(S.info && S.info.app === 'pc'); }
+function canDelete() { return isPc() || !!(native && native.galleryDelete); }
+function trashLeft(it) {
+  const m = it.trash ? it.trash.left_min : 0;
+  return m > 90 ? Math.round(m / 60) + ' 小时后删除' : m > 0 ? m + ' 分钟后删除' : '马上删除';
+}
+// 电脑版同款「再点一次确认」：第一次点按钮变红，4 秒内再点才执行
+let delArm = null;
+function delClick(btn, ids, purge) {
+  if (!ids.length) return;
+  if (!isPc() && !purge) { deleteItems(ids, false); return; }   // 手机相册：系统会弹确认框
+  if (delArm && delArm.btn === btn && Date.now() - delArm.t > 400) { clearTimeout(delArm.timer); delArm = null; btn.classList.remove('arm'); deleteItems(ids, !!purge); return; }
+  if (delArm) disarmDel();
+  const label = btn.querySelector('span:not(.n)') || btn;
+  delArm = { btn, t: Date.now(), old: label.textContent, label, timer: setTimeout(disarmDel, 4000) };
+  btn.classList.add('arm');
+  label.textContent = purge ? '再点彻底删除' : '再点一次删除';
+  toast(purge ? '彻底删除后找不回来，再点一次确认' : '删除后进检索器的回收站，一天后才真的删掉。再点一次确认', '');
+}
+function disarmDel() { if (!delArm) return; clearTimeout(delArm.timer); delArm.btn.classList.remove('arm'); delArm.label.textContent = delArm.old; delArm = null; }
+async function deleteItems(ids, purge) {
+  if (!isPc()) { native.galleryDelete(ids.join(',')); return; }   // 结果由 App 调 kk.deleted 告诉网页
+  let r;
+  try { r = await api(purge ? '/api/trash/purge' : '/api/delete_images', { ids, run_id: S.runId }); }
+  catch (e) { toast(e.message, 'err'); return; }
+  if (!r || r.error) { toast((r && r.error) || '删除失败', 'err'); return; }
+  const gone = purge ? ids : (r.deleted_ids || ids);
+  removeItems(gone);
+  toast(purge ? `已彻底删除 ${r.ok_count != null ? r.ok_count : gone.length} 张` : `已放进回收站 ${gone.length} 张（一天后才真的删掉）`, 'ok');
+  checkStatus(true);
+}
+async function restoreItems(ids) {
+  let r;
+  try { r = await api('/api/trash/restore', { ids, run_id: S.runId }); } catch (e) { toast(e.message, 'err'); return; }
+  if (!r || r.error) { toast((r && r.error) || '还原失败', 'err'); return; }
+  removeItems(ids);
+  toast(`已还原 ${r.restored != null ? r.restored : ids.length} 张` + (r.gone ? `（${r.gone} 张文件已经不在了）` : ''), 'ok');
+  checkStatus(true);
+}
+// 从列表里拿掉这些图（网格、看图、多选一起更新）
+function removeItems(ids) {
+  const gone = new Set(ids.map(Number)); if (!gone.size) return;
+  const curId = S.items[S.cur] ? S.items[S.cur].id : null;
+  const before = S.items.length;
+  S.items = S.items.filter(it => !gone.has(it.id));
+  S.total = Math.max(0, S.total - (before - S.items.length));
+  const idx = new Map(S.items.map((it, i) => [it.id, i]));
+  $('grid').querySelectorAll('.card').forEach(el => { const id = +el.dataset.id; if (gone.has(id)) el.remove(); else if (idx.has(id)) el.dataset.i = idx.get(id); });
+  // 瀑布流里还在排队等放进页面的卡片也要改编号 / 去掉
+  if (mas.cur) { const id = +mas.cur.dataset.id; if (gone.has(id)) mas.cur.dataset.gone = '1'; else if (idx.has(id)) mas.cur.dataset.i = idx.get(id); }
+  mas.queue = mas.queue.filter(el => { const id = +el.dataset.id; if (gone.has(id)) return false; if (idx.has(id)) el.dataset.i = idx.get(id); return true; });
+  if (S.sel) { for (const id of gone) S.sel.delete(id); renderSelBar(); }
+  if (layers.includes('vw')) {
+    if (!S.items.length) { closeLayer('vw'); }
+    else if (curId != null && gone.has(curId)) showItem(Math.min(S.cur, S.items.length - 1));
+    else if (curId != null) { S.cur = idx.get(curId); showItem(S.cur); }
+  }
+  renderStatus();
+  if (!S.items.length && S.page < S.pages) loadMore();
+}
+function toggleRaw() { const it = S.items[S.cur]; if (!it) return; it._raw = !it._raw; it._d = null; showItem(S.cur); }
+function fixCopyButtons(it) {
+  const d = it._d || {}, pos = $('vwCopyPos'), all = $('vwCopyAll');
+  if (pos) pos.hidden = !(d.positive || (!it._d && it.prompt));
+  if (all) all.hidden = !(d.raw || it.prompt);
+}
+function curDetail() { const it = S.items[S.cur]; return it ? it._d : null; }
+function copyDetail(kind, i) {
+  const d = curDetail(); if (!d) return;
+  const text = kind === 'char' ? ((d.characters[i] || {}).prompt || '') : (d[kind] || '');
+  copyText(text, kind === 'negative' ? '负向提示词' : (kind === 'char' ? `角色 ${i + 1} 提示词` : '正向提示词'));
+}
+function copyMain() {
+  const it = S.items[S.cur]; if (!it) return;
+  const d = it._d;
+  if (d && d.positive) copyText(d.positive, '正向提示词');
+  else if (it.prompt) copyText(it.prompt, '提示词');
+  else toast('这张图没有提示词', 'err');
+}
+function copyAll() {
+  const it = S.items[S.cur]; if (!it) return;
+  const raw = (it._d && it._d.raw) || it.prompt;
+  if (raw) copyText(raw, '全部元数据'); else toast('这张图没有元数据', 'err');
+}
+function appAct(what) { const it = S.items[S.cur]; if (it && native && native.galleryAct) native.galleryAct(String(it.id), what); }
+
+// ===== 提示词展示（和电脑版 detailHtml / fmtPrompt / tokHtml 相同） =====
+function tokHtml(tok, n, kind) {
+  if (!tok || typeof n !== 'number') return '';
+  let over = false;
+  if (tok.tokenizer === 'T5') {
+    const lim = tok.limit || 0;
+    if (lim > 0 && kind !== 'neg') { if (tok.combined) over = tok.total > lim; else if (kind === 'pos') over = n > lim; }
+  }
+  return `<span class='dtok${over ? ' over' : ''}'>${tok.estimated ? '≈' : ''}${n} tok${over ? '（超上限）' : ''}</span>`;
+}
+function detailSection(cls, title, text, copyCall, tokSpan) {
+  return `<div class='dsec ${cls}'><div class='dsec-head'>${title}${tokSpan || ''}<button class='dcopy' onclick="${copyCall}">复制</button></div><div class='dtext'>${fmtPrompt(text)}</div></div>`;
+}
+function detailFoldSection(cls, title, text, copyCall, tokSpan) {
+  return `<details class='dsec dfold ${cls}'><summary class='dsec-head'>${ico('chev-right', 'sm')}${title}${tokSpan || ''}<button class='dcopy' onclick="event.preventDefault(); event.stopPropagation(); ${copyCall}">复制</button></summary><div class='dtext'>${fmtPrompt(text)}</div></details>`;
+}
+function detailHtml(it, d) {
+  if (!d) return it.source === 'none'
+    ? `<div class='dsec'><div class='dhint'>这张图里没有找到 AI 生图的元数据。<br>可能是截图、普通照片，或者被压缩 / 转发时元数据丢了。</div></div>`
+    : (it.prompt ? `<div class='dsec'><div class='dtext'>${esc(it.prompt)}</div></div>` : `<div class='dhint'>（没有提示词元数据）</div>`);
+  let h = d.stealth ? `<div class='dhint'>${ico('search', 'sm')} 这张图的元数据藏在像素里（隐写）</div>` : '';
+  if (!d.positive && !d.negative && !(d.characters && d.characters.length)) h += `<div class='dhint'>（这张图没有提示词，只有参数 / 工作流）</div>`;
+  const tk = d.tok || null;
+  if (d.positive) h += detailSection('pos', '正向提示词', d.positive, `copyDetail('positive')`, tokHtml(tk, tk && tk.positive, 'pos'));
+  if (d.negative) h += detailFoldSection('neg', '负向提示词', d.negative, `copyDetail('negative')`, tokHtml(tk, tk && tk.negative, 'neg'));
+  if (d.characters && d.characters.length) {
+    h += `<div class='dsec chars'><div class='dsec-head'>NAI 角色词 (${d.characters.length})</div>` + d.characters.map((c, i) =>
+      `<div class='dchar'><div class='dchar-title'>角色 ${i + 1}${c.position ? ' · 位置 ' + esc(c.position) : ''}${tokHtml(tk, tk && tk.chars && tk.chars[i] ? tk.chars[i].prompt : undefined, 'char')}<button class='dcopy' onclick="copyDetail('char', ${i})">复制</button></div><div class='dtext'>${fmtPrompt(c.prompt)}</div>${c.negative ? `<details class='dchar-neg'><summary>${ico('chev-right', 'sm')}负向${tokHtml(tk, tk && tk.chars && tk.chars[i] ? tk.chars[i].negative : undefined, 'neg')}</summary><div>${fmtPrompt(c.negative)}</div></details>` : ''}</div>`
+    ).join('') + `</div>`;
+  }
+  if (d.loras && d.loras.length) h += `<div class='dsec lora'><div class='dsec-head'>LoRA (${d.loras.length})</div>` + d.loras.map(l => `<span class='lora-chip'>${esc(l.name)}${l.weight ? `<b>×${esc(l.weight)}</b>` : ''}</span>`).join('') + `</div>`;
+  if (d.params && d.params.length) h += `<div class='dsec params'><div class='dsec-head'>参数</div><div class='pgrid'>` + d.params.map(p => `<span class='pk'>${esc(p[0])}</span><span class='pv'>${esc(p[1])}</span>`).join('') + `</div></div>`;
+  const raw = d.raw || it.prompt;
+  if (raw) h += `<details class='draw'><summary>原始元数据文本<button class='dcopy' onclick="event.preventDefault(); event.stopPropagation(); copyAll()">复制全部</button></summary><div class='dsec'><div class='dtext'>${esc(raw)}</div></div></details>`;
+  return h;
+}
+function fmtPrompt(t) {
+  let s = esc(t);
+  s = s.replace(/(-?\d+(?:\.\d+)?)::([\s\S]*?)::/g, (m, n, body) => {
+    const w = parseFloat(n), a = Math.round(Math.min(100, 35 + Math.abs(w - 1) * 90));
+    return '\u0010' + (w >= 1 ? 'up' : 'dn') + '|' + a + '\u0011' + n + '\u0012' + body + '\u0013';
+  });
+  s = s.replace(/(-?\d+(?:\.\d+)?)::/g, (m, n) => '\u0001' + n + '\u0002');
+  s = s.replace(/::/g, '\u0003');
+  s = s.replace(/[{}\[\]]/g, m => '\u0004' + m + '\u0005');
+  s = s.replace(/:(\d+(?:\.\d+)?)\)/g, (m, n) => ':\u000e' + n + '\u000f)');
+  s = s.replace(/(artist:\s*[^,:\u0001-\u0013]+)/gi, '\u0006$1\u0007');
+  return s
+    .replace(/\u0010(up|dn)\|(\d+)\u0011([^\u0012]*)\u0012([^\u0013]*)\u0013/g, (m, dir, a, n, body) => `<span class='wseg ${dir}' style='--a:${a}%'><b class='w mark'>${n}::</b>${body}<b class='w mark'>::</b></span>`)
+    .replace(/\u0001([^\u0002]*)\u0002/g, (m, n) => `<b class='w ${parseFloat(n) >= 1 ? 'up' : 'dn'}'>${n}::</b>`)
+    .replace(/\u0003/g, `<b class='w mark'>::</b>`)
+    .replace(/\u0004(.)\u0005/g, (m, c) => `<b class='w ${c === '{' || c === '}' ? 'up' : 'dn'}'>${c}</b>`)
+    .replace(/\u000e([^\u000f]*)\u000f/g, (m, n) => `<b class='w ${parseFloat(n) >= 1 ? 'up' : 'dn'}'>${n}</b>`)
+    .replace(/\u0006([^\u0007]*)\u0007/g, `<span class='artist'>$1</span>`);
+}
+
+// ===== 全屏看图：双指缩放、单指拖动、双击放大 / 还原 =====
+const lv = { s: 1, tx: 0, ty: 0, fit: 1, w: 0, h: 0, pts: new Map(), last: null, tapAt: 0 };
+function openLb() {
+  const it = S.items[S.cur]; if (!it) return;
+  const img = $('lbImg');
+  pushLayer('lb'); $('lb').classList.add('show');
+  $('lbRes').textContent = '';
+  img.onload = () => { lv.w = img.naturalWidth; lv.h = img.naturalHeight; img.style.width = lv.w + 'px'; img.style.height = lv.h + 'px'; $('lbRes').textContent = `${lv.w} × ${lv.h}`; lbFit(); };
+  img.src = imgUrl(it);
+  if (img.complete && img.naturalWidth) img.onload();
+}
+function closeLbByTap() { if (layers[layers.length - 1] === 'lb') history.back(); }
+function lbFit() {
+  const W = innerWidth, H = innerHeight;
+  lv.fit = Math.min(W / lv.w, H / lv.h, 1);
+  lv.s = lv.fit; lv.tx = (W - lv.w * lv.s) / 2; lv.ty = (H - lv.h * lv.s) / 2; lbApply();
+}
+function lbApply() { $('lbImg').style.transform = `translate(${lv.tx}px, ${lv.ty}px) scale(${lv.s})`; }
+function lbZoomAt(ns, cx, cy) {
+  ns = Math.max(lv.fit * 0.8, Math.min(lv.fit * 12 + 4, ns));
+  lv.tx = cx - (cx - lv.tx) * ns / lv.s; lv.ty = cy - (cy - lv.ty) * ns / lv.s; lv.s = ns; lbApply();
+}
+(function initLb() {
+  const box = $('lb');
+  let tapTimer = 0, down = null, multi = false;
+  box.addEventListener('pointerdown', e => {
+    if (e.target.closest('.close')) return;
+    box.setPointerCapture(e.pointerId);
+    lv.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    lv.last = null;
+    if (lv.pts.size > 1) multi = true;
+    if (lv.pts.size === 1) { multi = false; down = { x: e.clientX, y: e.clientY, t: Date.now() }; }
+  });
+  box.addEventListener('pointermove', e => {
+    if (!lv.pts.has(e.pointerId)) return;
+    const prev = lv.pts.get(e.pointerId);
+    lv.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (lv.pts.size === 1) { lv.tx += e.clientX - prev.x; lv.ty += e.clientY - prev.y; lbApply(); return; }
+    const [a, b] = [...lv.pts.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    if (lv.last) { lv.tx += cx - lv.last.cx; lv.ty += cy - lv.last.cy; lbZoomAt(lv.s * dist / lv.last.dist, cx, cy); }
+    lv.last = { dist, cx, cy };
+  });
+  const up = e => {
+    const wasTap = down && !multi && lv.pts.size === 1 && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10 && Date.now() - down.t < 350;
+    lv.pts.delete(e.pointerId); lv.last = null; if (lv.s < lv.fit) lbFit();
+    // 点一下（不是拖、不是捏）= 马上退出全屏（放大用双指捏，不再等着判断双击）
+    if (wasTap && e.type === 'pointerup') closeLbByTap();
+    if (!lv.pts.size) down = null;
+  };
+  box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+  addEventListener('resize', () => { if (box.classList.contains('show') && lv.w) lbFit(); });
+})();
+
+// ===== 启动 =====
+(async function init() {
+  setTimeout(applySquareCols, 0);
+  if (native && native.ready) native.ready();
+  if (native && native.openInspector) $('pickBtn').hidden = false;
+  loadState(); renderChips();
+  history.replaceState({ kkLayer: 0 }, '');
+  await loadInfo();
+  await checkStatus();
+  if (!S.items.length && !S.scanning && !S.loading && !S.needPerm) { await loadFacets(); resetAndLoad(); }
+  startStatusLoop();
+  setInterval(() => { startStatusLoop(); }, 30000);
+})();
+</script>
+</body>
+</html>

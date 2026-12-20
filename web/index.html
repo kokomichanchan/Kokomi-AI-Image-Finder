@@ -601,6 +601,39 @@
   .fld-row input[type=text] { flex: 1; min-width: 0; }
   .fld-err { font-size: 12px; color: var(--red); min-height: 0; }
   .qce-detect { font-size: 12px; margin-top: 6px; padding: 7px 11px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); }
+  /* 手机连接教程 / 新功能介绍 */
+  .lg-ill { display: flex; justify-content: center; padding: 4px 0 2px; }
+  .lg-ill svg { width: 260px; height: 96px; }
+  .lg-steps { display: flex; gap: 6px; justify-content: center; }
+  .lg-steps i { width: 26px; height: 4px; border-radius: 2px; background: var(--btn); }
+  .lg-steps i.on { background: var(--accent); }
+  .lg-h { font-size: 16px; font-weight: 700; }
+  .lg-list { margin: 0; padding-left: 18px; color: var(--muted); line-height: 1.8; }
+  .lg-list b { color: var(--text); }
+  .lg-note { font-size: 12.5px; color: var(--faint); line-height: 1.7; }
+  .lg-ok { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: var(--radius); background: color-mix(in srgb, var(--green) 10%, var(--card)); border: 1px solid color-mix(in srgb, var(--green) 35%, transparent); color: color-mix(in srgb, var(--green) 70%, var(--text)); }
+  .lg-wait { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .lg-spin { width: 14px; height: 14px; border: 2px solid var(--btn); border-top-color: var(--accent); border-radius: 50%; animation: lgSpin 0.8s linear infinite; flex: none; }
+  @keyframes lgSpin { to { transform: rotate(360deg); } }
+  .lg-trouble summary { cursor: pointer; color: var(--accent); font-size: 12.5px; }
+  .lg-trouble ol { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+  /* 手机访问（LanAccess.cs） */
+  .lan-modal .modal-body { gap: 10px; }
+  .lan-switch { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); cursor: pointer; }
+  .lan-switch b { font-size: 14px; white-space: nowrap; }
+  .lan-switch .grow { flex: 1; color: var(--dim); font-size: 12px; }
+  .lan-pair { display: flex; gap: 16px; align-items: center; padding: 4px 0; }
+  .lan-qr { flex: none; background: #fff; border-radius: 8px; padding: 6px; line-height: 0; }
+  .lan-code { font-size: 30px; font-weight: 800; letter-spacing: 6px; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .lan-steps { font-size: 12.5px; color: var(--muted); line-height: 1.75; }
+  .lan-steps ol { margin: 4px 0 0; padding-left: 18px; }
+  .lan-url { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12.5px; color: var(--text); user-select: all; word-break: break-all; }
+  .lan-sub { font-size: 12px; color: var(--faint); }
+  .lan-devs { display: flex; flex-direction: column; }
+  .lan-dev { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--border); font-size: 12.5px; }
+  .lan-dev .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lan-dev .tm { color: var(--faint); white-space: nowrap; }
+  .lan-dev button { padding: 3px 10px; font-size: 12px; }
   .qce-detect.ok { border-color: color-mix(in srgb, var(--green) 40%, transparent); } .qce-detect.bad { border-color: color-mix(in srgb, var(--red) 45%, transparent); color: color-mix(in srgb, var(--red) 65%, var(--text)); }
   .qce-detect .tip { color: var(--dim); }
   .grp-list { border: 1px solid var(--border); border-radius: var(--radius); max-height: 260px; overflow-y: auto; background: var(--panel); }
@@ -764,6 +797,11 @@
       <label class='chk' title='有人把原来的元数据删掉，再写上 👻👻👻、Cleaned、19irl, 5olo 这类占位内容。&#10;打开后，命中过滤规则的图归到来源「过滤图」，其它地方（全部来源、NovelAI、模型筛选、搜索）都不再出现'><input type='checkbox' id='chkPhFilter' onchange='onPhFilterChange()' /> 过滤占位元数据图</label>
       <div class='opt-thumb'><button onclick='openPhModal()' title='自己设定什么样的元数据算占位（黑名单）'><svg class='i'><use href='#i-sliders'/></svg><span>编辑过滤规则…</span></button></div>
       <div class='opt-note' id='phStatus'></div>
+      <div class='ff-head'>开机</div>
+      <label class='chk' title='登录 Windows 以后自动在托盘里启动（不打开网页），打开网页时图库已经载好了。托盘图标右键菜单里也能开关'><input type='checkbox' id='chkAutoStart' onchange='onAutoStartChange()' /> 开机自动启动</label>
+      <div class='ff-head'>手机访问</div>
+      <div class='opt-thumb'><button onclick='closeOptMenu(); openLanModal()' title='同一个 Wi-Fi 里的手机用浏览器看这里的图库：能看图、搜索、看参数、打星标、找相似图，删图和电脑上一样先进回收站；不能移动文件、改设置'><svg class='i'><use href='#i-globe'/></svg><span>手机访问…</span></button></div>
+      <div class='opt-note' id='lanOptStatus'></div>
       <div class='ff-head'>缩略图缓存</div>
       <div class='opt-thumb'>
         <button id='btnThumbCache' onclick='clearThumbCache()' title='缩略图缓存占用（点击清空）'><svg class='i'><use href='#i-trash'/></svg><span class='t' id='thumbCacheText'>缩略图 …</span></button>
@@ -1048,6 +1086,20 @@
       </details>
     </div>
     <div class='modal-foot'><button onclick='closeQceSettings()'>取消</button><button class='primary' onclick='saveQceSettings()'>保存</button></div>
+  </div>
+</div>
+<div id='lanGuide' class='modal-mask' style='display:none;' onmousedown='if (event.target === this) closeLanGuide()'>
+  <div class='modal small'>
+    <div class='modal-head'><svg class='i'><use href='#i-globe'/></svg><span id='lgTitle'>手机连接电脑</span><button class='x' onclick='closeLanGuide()' title='关闭'><svg class='i'><use href='#i-x'/></svg></button></div>
+    <div class='modal-body' id='lgBody'></div>
+    <div class='modal-foot' id='lgFoot'></div>
+  </div>
+</div>
+<div id='lanModal' class='modal-mask' style='display:none;' onmousedown='if (event.target === this) closeLanModal()'>
+  <div class='modal small lan-modal'>
+    <div class='modal-head'><svg class='i'><use href='#i-globe'/></svg>手机访问<button class='x' onclick='closeLanModal()' title='关闭'><svg class='i'><use href='#i-x'/></svg></button></div>
+    <div class='modal-body' id='lanBody'>读取中…</div>
+    <div class='modal-foot'><button class='primary' onclick='closeLanModal()'>关闭</button></div>
   </div>
 </div>
 <div id='healthModal' class='modal-mask' style='display:none;' onmousedown='if (event.target === this) closeModal("healthModal")'>
@@ -1678,6 +1730,13 @@ async function init() {
   initDropInspect();
   initMasonry();
   initSideResizer();
+  const startTip = new URLSearchParams(location.search);
+  if (startTip.get('lan') === '1') { // 托盘「手机配对…」：还没配过手机就走教程，配过就直接打开「手机访问」
+    history.replaceState(null, '', '/');
+    api('/api/lan/status').then(s => setTimeout(() => (!s.error && (s.devices || []).length === 0) ? openLanGuide('wifi') : openLanModal(), 200));
+  }
+  if (cfg.first_run) markTipsSeen(); // 新用户不弹「新功能」介绍（它们本来就在引导和选项里）
+  else if (!startTip.get('lan') && !startTip.get('qce')) setTimeout(() => maybeShowFeatureTip(cfg), 1800);
   if (cfg.last_folder) await resumeOrScan(cfg.last_folder);
   loadMonthFolders();
   if (cfg.first_run) openGuide(); // 第一次打开（没用过任何图库）：引导选 QQ 聊天图片或图片文件夹
@@ -1879,6 +1938,15 @@ function libFavIndex(path) { const n = normPath(path); return n ? folderFavs.fin
 function libFavsUnder(path) { const n = normPath(path); if (!n) return []; return folderFavs.filter(f => { const p = normPath(f.path); return p === n || p.startsWith(n + '\\'); }); }
 function addedBadge(text) { return `<span class='go-added'>${esc(text || '已添加')}</span>`; }
 function switchToAddedLib(i) { closeGuide(); switchFolderFav(i); }
+// 引导里选到已经添加过的图库：这次选的类型和记着的不一样时，按这次的改（重扫一遍让后台记下）
+function switchToAddedLibAs(i, kind) {
+  const f = folderFavs[i]; if (!f) return;
+  if ((f.kind || 'folder') === kind) { switchToAddedLib(i); return; }
+  closeGuide();
+  pendingLibKind = { path: f.path, kind };
+  $('folderInput').value = f.path; $('chkRecursive').checked = true; updateFolderFavButton();
+  startScan();
+}
 async function guideGo(step) {
   guide.step = step;
   if (step === 'qce') {
@@ -2061,7 +2129,7 @@ async function guidePickFolder() {
   if (dup >= 0) { // 已经添加过：不重复添加，问要不要直接切换过去
     const f = folderFavs[dup];
     const c = await uiChoice('这个图库已经添加过了', `「${f.name}」已经在「已有图库」里了：\n${f.path}`, [{ key: '', label: '重新选择' }, { key: 'switch', label: '切换到它', cls: 'primary' }]);
-    if (c === 'switch') switchToAddedLib(dup);
+    if (c === 'switch') switchToAddedLibAs(dup, 'folder');
     return;
   }
   closeGuide();
@@ -2072,11 +2140,14 @@ async function guideFinishQq() {
   const path = m ? m.path : g.months.pic;
   if (!path) return;
   const dup = libFavIndex(path);
-  if (dup >= 0) { toast(`「${folderFavs[dup].name}」已经添加过了，直接切换过去`, 'ok', { timeout: 2500 }); switchToAddedLib(dup); return; }
+  if (dup >= 0) { toast(`「${folderFavs[dup].name}」已经添加过了，直接切换过去`, 'ok', { timeout: 2500 }); switchToAddedLibAs(dup, 'qq'); return; }
   closeGuide();
   applyGuidePath(path, true);
 }
+// 引导里选的「QQ 聊天图片 / 图片文件夹」：点扫描时一起告诉后台，记成这个图库的类型（决定显不显示 QQ 相关功能）
+let pendingLibKind = null;
 function applyGuidePath(path, isQq) {
+  pendingLibKind = { path, kind: isQq ? 'qq' : 'folder' };
   $('folderInput').value = path;
   $('chkRecursive').checked = true; // QQ 的图在「月份\Ori」「月份\Thumb」子文件夹里；普通文件夹也连子文件夹一起导入
   monthInfo = null; renderMonthSelect(); updateFolderFavButton();
@@ -2156,6 +2227,336 @@ function toggleOptMenu(e) {
   $('optPop').style.display = ''; $('optTrigger').classList.add('open');
   keepPopInView($('optPop'));
   refreshThumbCacheInfo();
+  api('/api/lan/status').then(s => { if (!s.error) lanOptNote(s); });
+  api('/api/autostart').then(s => { if (!s.error) $('chkAutoStart').checked = !!s.enabled; });
+}
+async function onAutoStartChange() {
+  const want = $('chkAutoStart').checked;
+  const s = await api('/api/autostart', { enabled: want });
+  if (s.error) toast(s.error, 'err');
+  $('chkAutoStart').checked = !!s.enabled;
+  if (!s.error) toast(s.enabled ? '已打开开机自动启动：登录 Windows 后会在托盘里启动' : '已关闭开机自动启动', 'ok');
+}
+
+// ===== 二维码（手机访问的配对地址用）：字节模式、纠错 M、版本 1~10、自动选掩码；只用来画配对网址，不联网 =====
+const QR = (() => {
+  const ECC_M = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];
+  const BLK_M = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
+  function rawModules(ver) {
+    let r = (16 * ver + 128) * ver + 64;
+    if (ver >= 2) { const n = Math.floor(ver / 7) + 2; r -= (25 * n - 10) * n - 55; if (ver >= 7) r -= 36; }
+    return r;
+  }
+  function dataCodewords(ver) { return Math.floor(rawModules(ver) / 8) - ECC_M[ver] * BLK_M[ver]; }
+  function gfMul(x, y) { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((y >>> i) & 1) * x; } return z & 0xFF; }
+  function rsDivisor(deg) {
+    const r = new Array(deg).fill(0); r[deg - 1] = 1; let root = 1;
+    for (let i = 0; i < deg; i++) { for (let j = 0; j < deg; j++) { r[j] = gfMul(r[j], root); if (j + 1 < deg) r[j] ^= r[j + 1]; } root = gfMul(root, 2); }
+    return r;
+  }
+  function rsRemainder(data, div) {
+    const r = new Array(div.length).fill(0);
+    for (const b of data) { const f = b ^ r.shift(); r.push(0); for (let i = 0; i < div.length; i++) r[i] ^= gfMul(div[i], f); }
+    return r;
+  }
+  function alignPos(ver, size) {
+    if (ver === 1) return [];
+    const n = Math.floor(ver / 7) + 2, step = Math.ceil((ver * 4 + 4) / (n * 2 - 2)) * 2, res = [6];
+    for (let p = size - 7; res.length < n; p -= step) res.splice(1, 0, p);
+    return res;
+  }
+  function encode(text) {
+    const bytes = Array.from(new TextEncoder().encode(text));
+    let ver = 1;
+    for (; ver <= 10; ver++) { const cc = ver <= 9 ? 8 : 16; if (4 + cc + bytes.length * 8 <= dataCodewords(ver) * 8) break; }
+    if (ver > 10) throw new Error('二维码内容太长');
+    const size = ver * 4 + 17, cap = dataCodewords(ver);
+    // 数据位
+    const bits = [];
+    const put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
+    put(4, 4); put(bytes.length, ver <= 9 ? 8 : 16); for (const b of bytes) put(b, 8);
+    put(0, Math.min(4, cap * 8 - bits.length)); put(0, (8 - bits.length % 8) % 8);
+    const data = []; for (let i = 0; i < bits.length; i += 8) { let v = 0; for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j]; data.push(v); }
+    for (let pad = 0xEC; data.length < cap; pad ^= 0xEC ^ 0x11) data.push(pad);
+    // 纠错 + 交织
+    const nb = BLK_M[ver], ecl = ECC_M[ver], raw = Math.floor(rawModules(ver) / 8), nShort = nb - raw % nb, shortLen = Math.floor(raw / nb);
+    const div = rsDivisor(ecl), blocks = [];
+    for (let i = 0, k = 0; i < nb; i++) {
+      const dat = data.slice(k, k + shortLen - ecl + (i < nShort ? 0 : 1)); k += dat.length;
+      const ecc = rsRemainder(dat, div); if (i < nShort) dat.push(0); blocks.push(dat.concat(ecc));
+    }
+    const cw = [];
+    for (let i = 0; i < blocks[0].length; i++) for (let j = 0; j < blocks.length; j++) if (i !== shortLen - ecl || j >= nShort) cw.push(blocks[j][i]);
+    // 功能图形
+    const mod = Array.from({ length: size }, () => new Array(size).fill(false));
+    const fn = Array.from({ length: size }, () => new Array(size).fill(false));
+    const set = (x, y, d) => { mod[y][x] = d; fn[y][x] = true; };
+    for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+    for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]])
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const x = cx + dx, y = cy + dy, d = Math.max(Math.abs(dx), Math.abs(dy));
+        if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, d !== 2 && d !== 4);
+      }
+    const ap = alignPos(ver, size);
+    for (let i = 0; i < ap.length; i++) for (let j = 0; j < ap.length; j++) {
+      if ((i === 0 && j === 0) || (i === 0 && j === ap.length - 1) || (i === ap.length - 1 && j === 0)) continue;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(ap[i] + dx, ap[j] + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+    }
+    const drawFormat = mask => {
+      const d = (0 << 3) | mask; let r = d;   // 纠错 M 的格式位是 00
+      for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+      const b = ((d << 10) | r) ^ 0x5412, g = i => ((b >>> i) & 1) === 1;
+      for (let i = 0; i <= 5; i++) set(8, i, g(i));
+      set(8, 7, g(6)); set(8, 8, g(7)); set(7, 8, g(8));
+      for (let i = 9; i < 15; i++) set(14 - i, 8, g(i));
+      for (let i = 0; i < 8; i++) set(size - 1 - i, 8, g(i));
+      for (let i = 8; i < 15; i++) set(8, size - 15 + i, g(i));
+      set(8, size - 8, true);
+    };
+    drawFormat(0);
+    if (ver >= 7) {
+      let r = ver; for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1F25);
+      const b = (ver << 12) | r;
+      for (let i = 0; i < 18; i++) { const bit = ((b >>> i) & 1) === 1, a = size - 11 + i % 3, c = Math.floor(i / 3); set(a, c, bit); set(c, a, bit); }
+    }
+    // 放数据
+    for (let right = size - 1, i = 0; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let v = 0; v < size; v++) for (let j = 0; j < 2; j++) {
+        const x = right - j, up = ((right + 1) & 2) === 0, y = up ? size - 1 - v : v;
+        if (!fn[y][x] && i < cw.length * 8) { mod[y][x] = ((cw[i >>> 3] >>> (7 - (i & 7))) & 1) === 1; i++; }
+      }
+    }
+    // 掩码：8 种都试，挑扣分最少的
+    const maskFn = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, (x, y) => x % 3 === 0, (x, y) => (x + y) % 3 === 0,
+      (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => x * y % 2 + x * y % 3 === 0,
+      (x, y) => (x * y % 2 + x * y % 3) % 2 === 0, (x, y) => ((x + y) % 2 + x * y % 3) % 2 === 0];
+    const applyMask = m => { for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (!fn[y][x] && maskFn[m](x, y)) mod[y][x] = !mod[y][x]; };
+    const penalty = () => {
+      let p = 0, dark = 0;
+      const line = get => {
+        let run = 1;
+        for (let i = 1; i <= size; i++) {
+          if (i < size && get(i) === get(i - 1)) run++;
+          else { if (run >= 5) p += run - 2; run = 1; }
+        }
+        for (let i = 0; i + 7 <= size; i++) {
+          if (get(i) && !get(i + 1) && get(i + 2) && get(i + 3) && get(i + 4) && !get(i + 5) && get(i + 6)) {
+            let before = true, after = true;
+            for (let k = 1; k <= 4; k++) { if (i - k >= 0 && get(i - k)) before = false; if (i + 6 + k < size && get(i + 6 + k)) after = false; }
+            if (before || after) p += 40;
+          }
+        }
+      };
+      for (let y = 0; y < size; y++) line(x => mod[y][x]);
+      for (let x = 0; x < size; x++) line(y => mod[y][x]);
+      for (let y = 0; y < size - 1; y++) for (let x = 0; x < size - 1; x++) { const c = mod[y][x]; if (c === mod[y][x + 1] && c === mod[y + 1][x] && c === mod[y + 1][x + 1]) p += 3; }
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (mod[y][x]) dark++;
+      const total = size * size;
+      p += Math.max(0, Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1) * 10;
+      return p;
+    };
+    let best = 0, bestP = Infinity;
+    for (let m = 0; m < 8; m++) { applyMask(m); drawFormat(m); const p = penalty(); if (p < bestP) { bestP = p; best = m; } applyMask(m); }
+    applyMask(best); drawFormat(best);
+    return { size, mod, ver, mask: best };
+  }
+  function svg(text, px) {
+    const q = encode(text), n = q.size + 8;
+    let d = '';
+    for (let y = 0; y < q.size; y++) for (let x = 0; x < q.size; x++) if (q.mod[y][x]) d += `M${x + 4},${y + 4}h1v1h-1z`;
+    return `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${n} ${n}' width='${px}' height='${px}' shape-rendering='crispEdges'><rect width='${n}' height='${n}' fill='#fff'/><path d='${d}' fill='#000'/></svg>`;
+  }
+  return { encode, svg };
+})();
+
+// ===== 升级后的「新功能」介绍：每个 key 只弹一次（记在配置 seen_tips 里）=====
+const FEATURE_TIPS = [{ key: 'lan_v1', open: () => openLanGuide('intro') }];
+function markTipsSeen() { for (const t of FEATURE_TIPS) api('/api/tip_seen', { key: t.key }); }
+function maybeShowFeatureTip(cfg, tries) {
+  tries = tries || 0;
+  const seen = cfg.seen_tips || [];
+  const t = FEATURE_TIPS.find(x => !seen.includes(x.key));
+  if (!t) return;
+  // 网页在后台（浏览器最小化 / 被挡住）：等看得见了再弹
+  if (document.hidden) { document.addEventListener('visibilitychange', function once() { if (!document.hidden) { document.removeEventListener('visibilitychange', once); setTimeout(() => maybeShowFeatureTip(cfg, tries), 800); } }); return; }
+  // 别的窗口开着（引导、大图、设置…）就不打扰，过一会儿再看（最多等 10 分钟，之后下次打开网页再说）
+  const busy = [...document.querySelectorAll('.modal-mask')].some(m => m.style.display && m.style.display !== 'none') || $('lightbox').style.display !== 'none' || isOptMenuOpen();
+  if (busy) { if (tries < 40) setTimeout(() => maybeShowFeatureTip(cfg, tries + 1), 15000); return; }
+  api('/api/tip_seen', { key: t.key });
+  t.open();
+}
+
+// ===== 手机连接电脑的教程：介绍 → 同一个 Wi-Fi → 允许手机访问 → 扫码 → 配好了 =====
+let lg = { step: 'intro', timer: 0, seq: -1, st: null, name: '' };
+const LG_ILL = `<svg viewBox='0 0 260 96' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' style='color:var(--accent)'>
+  <rect x='10' y='14' width='108' height='66' rx='6'/><path d='M46 90h36M64 80v10'/><rect x='18' y='22' width='92' height='50' rx='2' stroke-opacity='0.35'/>
+  <path d='M30 62l18-18 14 14 10-10 18 18' stroke-opacity='0.6'/><circle cx='42' cy='36' r='4' stroke-opacity='0.6'/>
+  <path d='M140 40c6-6 14-6 20 0M134 34c10-10 22-10 32 0M146 46c2-2 6-2 8 0' style='color:var(--blue)' stroke='var(--blue)'/>
+  <rect x='188' y='10' width='54' height='80' rx='9'/><path d='M208 18h14' stroke-opacity='0.5'/>
+  <rect x='195' y='26' width='17' height='17' rx='2' stroke-opacity='0.55'/><rect x='218' y='26' width='17' height='17' rx='2' stroke-opacity='0.55'/>
+  <rect x='195' y='49' width='17' height='17' rx='2' stroke-opacity='0.55'/><rect x='218' y='49' width='17' height='17' rx='2' stroke-opacity='0.55'/></svg>`;
+function openLanGuide(step) {
+  lg = { step: step || 'intro', timer: 0, seq: -1, st: null, name: '' };
+  closeOptMenu();
+  $('lanGuide').style.display = 'flex';
+  lgGo(lg.step);
+}
+function closeLanGuide(later) {
+  $('lanGuide').style.display = 'none'; clearInterval(lg.timer); lg.timer = 0;
+  if (later) toast('以后想用：「选项」→「手机访问…」，或者右键托盘图标 →「手机配对…」', 'ok');
+}
+async function lgGo(step) {
+  lg.step = step; clearInterval(lg.timer); lg.timer = 0;
+  if (step === 'enable' || step === 'scan') {
+    let s = await api('/api/lan/status');
+    if (!s.error && step === 'scan' && s.listening && !s.code) { const s2 = await api('/api/lan/pairing', {}); if (!s2.error) s = s2; }
+    lg.st = s; if (lg.seq < 0 && !s.error) lg.seq = s.pair_seq;
+  }
+  if (step === 'scan') lg.timer = setInterval(lgPoll, 2000);
+  lgRender();
+}
+async function lgPoll() {
+  if ($('lanGuide').style.display === 'none') { clearInterval(lg.timer); return; }
+  const s = await api('/api/lan/status'); if (s.error) return;
+  if (s.listening && !s.code) { const s2 = await api('/api/lan/pairing', {}); if (!s2.error) { lg.st = s2; lgRender(); } return; }
+  if (s.pair_seq !== lg.seq) { lg.seq = s.pair_seq; lg.name = s.last_pair_name || '一台手机'; lg.st = s; lgGo('done'); return; }
+  lg.st = s; if (lg.step === 'scan') lgRender();
+}
+async function lgEnable() {
+  const s = await api('/api/lan/config', { enabled: true });
+  if (s.error) { toast(s.error, 'err'); return; }
+  lg.st = s; lg.seq = s.pair_seq; lgRender(); lanOptNote(s);
+}
+async function lgAutoStart() {
+  const s = await api('/api/autostart', { enabled: true });
+  if (s.error) { toast(s.error, 'err'); return; }
+  toast('已打开开机自动启动', 'ok'); lgRender();
+}
+function lgStepsBar(n) { return `<div class='lg-steps'>${[1, 2, 3].map(i => `<i class='${i <= n ? 'on' : ''}'></i>`).join('')}</div>`; }
+function lgRender() {
+  const s = lg.st || {}, url = (s.urls || [])[0] || '';
+  let title = '手机连接电脑', b = '', f = '';
+  if (lg.step === 'intro') {
+    title = '新功能：用手机看电脑上的图库';
+    b = `<div class='lg-ill'>${LG_ILL}</div>
+      <ul class='lg-list'><li>躺在沙发、床上，用手机翻电脑里的<b>整个图库</b>：搜提示词、按来源和模型筛、看大图和参数、打星标</li>
+      <li><b>不用装 App</b>，手机浏览器扫个码就能用，苹果手机也行</li>
+      <li>只在你家的 Wi-Fi 里用，<b>要配对</b>才能看；手机上删图和电脑上一样先进回收站（一天内能还原），移动不了电脑上的文件</li></ul>
+      <div class='lg-note'>大约 1 分钟，三步就好。</div>`;
+    f = `<button onclick='closeLanGuide(true)'>以后再说</button><button class='primary' onclick="lgGo('wifi')">试试看</button>`;
+  } else if (lg.step === 'wifi') {
+    b = `${lgStepsBar(1)}<div class='lg-h'>第 1 步：手机和电脑连同一个 Wi-Fi</div>
+      <ul class='lg-list'><li>手机连上家里的 Wi-Fi（不要用流量）</li><li>电脑连同一个 Wi-Fi，或者插网线连同一个路由器，也可以</li></ul>
+      <div class='lg-note'>公司、学校、酒店、商场的 Wi-Fi，还有路由器的「访客网络」，常常不让设备互相访问，可能连不上。</div>`;
+    f = `<button onclick='closeLanGuide()'>取消</button><button class='primary' onclick="lgGo('enable')">好了，下一步</button>`;
+  } else if (lg.step === 'enable') {
+    b = `${lgStepsBar(2)}<div class='lg-h'>第 2 步：允许手机访问</div>`;
+    if (s.error) b += `<div class='qce-detect bad'>${esc(s.error)}</div>`;
+    else if (s.listening) b += `<div class='lg-ok'>${ico('check-square', 'sm')}已经打开了</div><div class='lg-note'>如果刚才 Windows 弹出了「Windows 安全中心警报」（是否允许访问网络），要点<b>允许</b>，不然手机连不上。</div>`;
+    else {
+      b += `<div class='lg-note'>点下面的按钮，检索器会在 Wi-Fi 里开一个只给配对过的手机用的入口。</div>
+        <div><button class='primary' onclick='lgEnable()'>${ico('globe', 'sm')}打开「允许手机访问」</button></div>
+        <div class='lg-note'>点了以后 Windows 可能会弹出「Windows 安全中心警报」，问要不要允许扣扣米原图检索器访问网络，要点<b>允许</b>。${s.enabled && s.error ? '' : ''}</div>`;
+      if (s.enabled && !s.listening) b += `<div class='qce-detect bad'>没打开：${esc(s.error || '未知原因')}</div>`;
+    }
+    f = `<button onclick="lgGo('wifi')">上一步</button><button class='primary' ${s.listening ? '' : 'disabled'} onclick="lgGo('scan')">下一步</button>`;
+  } else if (lg.step === 'scan') {
+    b = `${lgStepsBar(3)}<div class='lg-h'>第 3 步：用手机扫码</div>`;
+    if (!s.listening) b += `<div class='qce-detect bad'>「允许手机访问」没有打开，回上一步打开它。</div>`;
+    else if (!url) b += `<div class='qce-detect bad'>没找到这台电脑在局域网里的地址：电脑是不是没连 Wi-Fi 或网线？</div>`;
+    else {
+      let qr = ''; try { qr = QR.svg((s.pair_urls || [])[0] || url, 168); } catch (e) { qr = ''; }
+      b += `<div class='lan-pair'>${qr ? `<div class='lan-qr'>${qr}</div>` : ''}<div class='lan-steps'>
+          <ol><li>打开手机<b>相机</b>（或浏览器的「扫一扫」），对准左边的二维码</li><li>点弹出来的链接，用浏览器打开</li><li>手机上出现图库就成功了</li></ol>
+          <div class='lan-sub' style='margin-top:6px'>扫不了码：在手机浏览器打开 <span class='lan-url'>${esc(url)}</span>，输入配对码</div><div class='lan-code' style='font-size:24px'>${esc(s.code || '')}</div></div></div>
+        <div class='lg-wait'><span class='lg-spin'></span>等手机连上…（连上了这里会自动往下走）</div>
+        <details class='lg-trouble'><summary>扫了打不开？</summary><ol>
+          <li>手机和电脑是不是连的<b>同一个 Wi-Fi</b>（手机没用流量）</li>
+          <li>Windows 防火墙挡住了：打开「Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙」，找到「扣扣米原图检索器」，把后面的勾都勾上</li>
+          <li>路由器的「访客网络」「AP 隔离」会让设备之间互相看不见，换成主 Wi-Fi</li>
+          ${(s.urls || []).length > 1 ? `<li>电脑有好几个网络地址，换一个试：${s.urls.slice(1).map(u => `<span class='lan-url'>${esc(u)}</span>`).join('、')}</li>` : ''}
+          <li>用微信 / QQ 扫码打开的，换成手机自带的相机或浏览器扫</li></ol></details>`;
+    }
+    f = `<button onclick="lgGo('enable')">上一步</button><button onclick='closeLanGuide()'>关闭</button>`;
+  } else if (lg.step === 'done') {
+    title = '手机连上了';
+    b = `<div class='lg-ok'>${ico('check-square', 'sm')}已经配对：${esc(lg.name)}</div>
+      <ul class='lg-list'><li>以后在手机浏览器里打开 <span class='lan-url'>${esc(url)}</span> 就行，不用再扫码</li>
+      <li>在手机浏览器的菜单里点「<b>添加到桌面 / 主屏幕</b>」，以后像 App 一样一点就开</li>
+      <li>电脑要开着，扣扣米原图检索器也要开着（在托盘里就行）</li>
+      <li>不用了可以在「选项 → 手机访问…」关掉，或者删掉某台手机</li></ul>
+      <div id='lgAuto'></div>`;
+    f = `<button class='primary' onclick='closeLanGuide()'>完成</button>`;
+    api('/api/autostart').then(a => { const el = $('lgAuto'); if (el && !a.error && !a.enabled) el.innerHTML = `<div class='lg-note'>想开机就能用？<a href='javascript:void 0' onclick='lgAutoStart()'>打开「开机自动启动」</a>，登录 Windows 后检索器自动在托盘里开着。</div>`; });
+  }
+  $('lgTitle').textContent = title; $('lgBody').innerHTML = b; $('lgFoot').innerHTML = f;
+}
+
+// ===== 手机访问（LanAccess.cs）：开关、二维码 / 配对码、已配对的手机 =====
+let lanTimer = 0, lanSeq = -1;
+async function openLanModal() {
+  $('lanModal').style.display = 'flex'; lanSeq = -1;
+  await lanRefresh(true);
+  clearInterval(lanTimer);
+  lanTimer = setInterval(() => { if (!document.hidden && $('lanModal').style.display !== 'none') lanRefresh(false); }, 2000);
+}
+function closeLanModal() { $('lanModal').style.display = 'none'; clearInterval(lanTimer); lanTimer = 0; }
+async function lanRefresh(first) {
+  let s = await api('/api/lan/status');
+  if (s.error) { $('lanBody').textContent = '读取失败：' + s.error; return; }
+  if (first && s.listening && !s.code) { const s2 = await api('/api/lan/pairing', {}); if (!s2.error) s = s2; } // 打开窗口时配对码过期了就换一组
+  if (lanSeq >= 0 && s.pair_seq !== lanSeq) toast(`手机配对成功：${s.last_pair_name || '一台手机'}`, 'ok');
+  lanSeq = s.pair_seq;
+  lanRender(s); lanOptNote(s);
+}
+function lanOptNote(s) {
+  const el = $('lanOptStatus'); if (!el) return;
+  el.textContent = !s.enabled ? '关着' : !s.listening ? '打不开：' + (s.error || '未知原因') : `开着 · ${s.devices.length} 台手机配对过`;
+}
+async function lanToggle(on) {
+  const s = await api('/api/lan/config', { enabled: on });
+  if (s.error) { toast(s.error, 'err'); return; }
+  lanSeq = s.pair_seq; lanRender(s); lanOptNote(s);
+  if (on && s.listening) toast('手机访问已打开。如果 Windows 问「是否允许访问网络」，请选「允许」', 'ok');
+}
+async function lanNewCode() { const s = await api('/api/lan/pairing', {}); if (!s.error) { lanSeq = s.pair_seq; lanRender(s); } }
+async function lanRemove(id, all) {
+  const s = await api('/api/lan/remove', all ? { all: true } : { id });
+  if (s.error) { toast(s.error, 'err'); return; }
+  lanRender(s); lanOptNote(s); toast(all ? '已删除全部配对过的手机' : '已删除，这台手机要重新配对才能再看', 'ok');
+}
+function lanAgo(ms) {
+  if (!ms) return '';
+  const d = (Date.now() - ms) / 60000;
+  if (d < 15) return '刚刚'; if (d < 60) return Math.round(d) + ' 分钟前'; if (d < 1440) return Math.round(d / 60) + ' 小时前';
+  return Math.round(d / 1440) + ' 天前';
+}
+function lanRender(s) {
+  let h = `<label class='lan-switch'><input type='checkbox' ${s.enabled ? 'checked' : ''} onchange='lanToggle(this.checked)'><b>允许手机访问</b><span class='grow'>同一个 Wi-Fi 里的手机用浏览器看这里的图库：能看图、搜索、看参数、打星标、找相似图、切换已有图库，删图先进回收站；不能移动文件、开关 QCE、改设置</span></label>`;
+  h += `<div class='lan-sub'>第一次用？<a href='javascript:void 0' onclick="closeLanModal(); openLanGuide('wifi')">跟着教程一步步来</a></div>`;
+  if (s.enabled && !s.listening) h += `<div class='qce-detect bad'>打不开手机访问：${esc(s.error || '未知原因')}</div>`;
+  if (s.listening) {
+    const url = (s.urls || [])[0] || '';
+    if (!url) h += `<div class='qce-detect bad'>没找到这台电脑在局域网里的地址：电脑是不是没连 Wi-Fi 或网线？</div>`;
+    else if (s.code) {
+      let qr = '';
+      try { qr = QR.svg((s.pair_urls || [])[0] || url, 168); } catch (e) { qr = ''; }
+      h += `<div class='lan-pair'>${qr ? `<div class='lan-qr' title='用手机相机或扫一扫扫这个二维码'>${qr}</div>` : ''}<div class='lan-steps'>
+        <div class='lan-sub'>配对码（${Math.max(1, Math.ceil(s.code_left / 60))} 分钟内有效，只能用一次）</div><div class='lan-code'>${esc(s.code)}</div>
+        <ol><li>手机连上和这台电脑<b>同一个 Wi-Fi</b></li><li>用手机相机或「扫一扫」扫左边的二维码，就配对好了</li>
+        <li>扫不了的话：在手机浏览器里打开 <span class='lan-url'>${esc(url)}</span>，输入上面的配对码</li></ol></div></div>`;
+      if ((s.urls || []).length > 1) h += `<div class='lan-sub'>这台电脑有好几个网络地址，手机打不开时可以换一个试：${s.urls.slice(1).map(u => `<span class='lan-url'>${esc(u)}</span>`).join('、')}</div>`;
+    } else h += `<div class='lan-steps'>配对码已经过期。已经配对过的手机直接打开 <span class='lan-url'>${esc(url)}</span> 就行；要配新手机，<a href='javascript:void 0' onclick='lanNewCode()'>生成新的配对码</a>。</div>`;
+    h += `<div class='lan-sub'>手机打不开的话，多半是被 Windows 防火墙挡了：第一次打开（以及升级新版本以后）Windows 会问「是否允许访问网络」，要选<b>允许</b>。公司、学校、酒店这类公共 Wi-Fi 常常不让设备互相访问。</div>`;
+  }
+  const devs = s.devices || [];
+  if (devs.length) {
+    h += `<div class='lan-devs'><div class='lan-sub' style='margin-bottom:4px'>配对过的手机（${devs.length}）：删掉以后，它要重新配对才能再看</div>` +
+      devs.map(d => `<div class='lan-dev'><span class='nm'>${esc(d.name || '手机')}</span><span class='tm'>${d.last ? '上次 ' + lanAgo(d.last) : ''}</span><button onclick="lanRemove('${esc(d.id)}', false)">删除</button></div>`).join('') +
+      (devs.length > 1 ? `<div class='lan-dev' style='justify-content:flex-end'><button onclick='lanRemove("", true)'>全部删除</button></div>` : '') + `</div>`;
+  }
+  $('lanBody').innerHTML = h;
 }
 document.addEventListener('mousedown', e => { if (isOptMenuOpen() && !$('optMenu').contains(e.target)) closeOptMenu(); });
 // 鼠标停在「选项」上时，提示里列出现在勾了哪些（收起来以后一眼看不到）
@@ -2520,12 +2921,15 @@ async function startScan() {
   hideScanGuide();
   const prevFolder = lastScannedFolder;
   isScanning = true;
+  const kind = pendingLibKind && normPath(pendingLibKind.path) === normPath(folder) ? pendingLibKind.kind : '';
   const r = await api('/api/scan', {
     folder: folder, recursive: $('chkRecursive').checked,
     stealth: $('chkStealth').checked,
     fast_alpha: $('chkFastAlpha').checked,
-    dedupe: $('chkDedupe').checked
+    dedupe: $('chkDedupe').checked,
+    kind   // 引导里选的「QQ 聊天图片 / 图片文件夹」（没经过引导时为空，后台沿用已有图库里记着的类型）
   });
+  if (!r.error) pendingLibKind = null;
   if (r.error) {
     // 后台没接受（例如文件夹已经不在了）：路径框退回正在看的图库，界面状态不变（审查 B11）
     isScanning = false;
