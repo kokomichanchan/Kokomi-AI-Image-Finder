@@ -44,13 +44,14 @@ namespace TiefseeFilterApp
         /// 扫描时自动加入「已有图库」：已在列表里就不加（检查和加入在同一把锁里，两处同时调用也不会重复）；
         /// 已有的 QQ 图库名字还是「QQ 号码 · …」而现在能查到昵称时，顺便补上昵称（用户改过的名字不动）。
         /// </summary>
-        private static void AutoAddLibrary(string folder)
+        private static void AutoAddLibrary(string folder, string kindChoice = "")
         {
             try
             {
                 string p = NormDir(folder);
                 if (p.Length == 0 || !Directory.Exists(p)) return;
-                var fav = BuildFolderFav(p);   // 可能要查昵称，放在锁外
+                if (kindChoice != "qq" && kindChoice != "folder") kindChoice = "";
+                var fav = BuildFolderFav(p, kindChoice);   // 可能要查昵称，放在锁外
                 bool changed = false;
                 lock (_stateLock)
                 {
@@ -58,10 +59,13 @@ namespace TiefseeFilterApp
                     var same = _config.folder_favs.FirstOrDefault(f => f != null && string.Equals(NormDir(f.path), p, StringComparison.OrdinalIgnoreCase));
                     if (same != null)
                     {
-                        if (same.kind == "qq" && fav.kind == "qq" && same.name != fav.name && same.name.StartsWith("QQ " + same.qq + " · ", StringComparison.Ordinal) && !fav.name.StartsWith("QQ ", StringComparison.Ordinal))
+                        if (kindChoice.Length > 0 && same.kind != kindChoice)
+                        { same.kind = kindChoice; same.qq = fav.qq; same.name = fav.name; changed = true; }   // 用户在引导里换了类型：照这次选的
+                        else if (same.kind == "qq" && fav.kind == "qq" && same.name != fav.name && same.name.StartsWith("QQ " + same.qq + " · ", StringComparison.Ordinal) && !fav.name.StartsWith("QQ ", StringComparison.Ordinal))
                         { same.name = fav.name; changed = true; }
                     }
                     else if (_config.folder_favs.Count < 100) { _config.folder_favs.Add(fav); changed = true; }
+                    if (changed && string.Equals(NormDir(_currentFolder ?? ""), p, StringComparison.OrdinalIgnoreCase)) _isQqLibrary = CurrentLibraryIsQqLocked();   // 正在看的就是它：马上按新的类型显示
                 }
                 if (!changed) return;
                 SaveConfig();

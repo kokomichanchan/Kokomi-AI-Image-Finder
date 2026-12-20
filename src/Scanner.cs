@@ -729,20 +729,33 @@ namespace TiefseeFilterApp
         {
             var stats = NewEmptyStats();
             var qqCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            int ntqq = 0;
             foreach (var r in _records)
             {
                 stats["all"] = stats["all"] + 1;
                 int c;
                 stats.TryGetValue(r.source, out c); stats[r.source] = c + 1;
                 if (!string.IsNullOrEmpty(r.sender_qq)) { qqCounts.TryGetValue(r.sender_qq, out c); qqCounts[r.sender_qq] = c + 1; }
-                if (!string.IsNullOrEmpty(r.origin_tag) || !string.IsNullOrEmpty(r.md5)) ntqq++;
             }
             _stats = stats; _qqCounts = qqCounts;
-            _isQqLibrary = IsQqLibraryFolder(_currentFolder) || (_records.Count > 0 && ntqq * 10 >= _records.Count * 3);
+            _isQqLibrary = CurrentLibraryIsQqLocked();
         }
 
-        // 当前图库是不是 QQ 缓存图（2026-12-03）：路径在 QQ 的 nt_qq 目录下，或三成以上的图在 Ori / Thumb 目录里、文件名是 QQ 的 32 位编码。
+        /// <summary>
+        /// 当前图库要不要显示 QQ 相关功能（2026-12-20 用户定的规则）：「已有图库」里记着的类型说了算——
+        /// 引导里选「QQ 聊天图片」= qq，选「图片文件夹」= folder；不在列表里的（手输路径）只看路径是不是 QQ 的缓存目录。不再按文件名猜。
+        /// 调用时持有 _stateLock。
+        /// </summary>
+        private static bool CurrentLibraryIsQqLocked()
+        {
+            string cur = NormDir(_currentFolder ?? "");
+            if (cur.Length == 0) return false;
+            if (_config != null && _config.folder_favs != null)
+                foreach (var f in _config.folder_favs)
+                    if (f != null && string.Equals(NormDir(f.path ?? ""), cur, StringComparison.OrdinalIgnoreCase)) return f.kind == "qq";
+            return IsQqLibraryFolder(_currentFolder);
+        }
+
+        // 当前图库是不是 QQ 聊天图片（2026-12-20 起按用户在引导里的选择，见 CurrentLibraryIsQqLocked）。
         // 不是时网页隐藏 QQ 专属的功能（去重、发送者、群、Ori/Thumb 目录、QQ 收藏、QCE）。
         private static bool _isQqLibrary = true;
 

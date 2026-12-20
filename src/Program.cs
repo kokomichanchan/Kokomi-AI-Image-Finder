@@ -129,6 +129,8 @@ namespace TiefseeFilterApp
             // 启动即在后台：自动备份 → 清理上次残留的翻看队列 → 载入缓存与来源档案并扫描上次的图库（打开网页时通常已经可用，审查 P2）
             var startupThread = new Thread(StartupBackgroundWork) { IsBackground = true, Name = "Startup", Priority = ThreadPriority.BelowNormal };
             startupThread.Start();
+            try { FixAutoStartPath(); } catch { }   // 开机启动指向旧版本文件名时改成现在这个
+            if (_startedByAutoStart) LogInfo("这次是开机自动启动的");
             StartUpdateChecker(); // 启动约 30 秒后查一次 GitHub 上有没有新版本（可在网页里关掉）
 
             _uiForm = new Form();
@@ -140,6 +142,7 @@ namespace TiefseeFilterApp
                 _uiForm.Hide();
                 InitTray(url);
                 ThreadPool.QueueUserWorkItem(delegate { AcceptLoop(); });
+                StartLanAccessIfEnabled(); // 手机访问（LanAccess.cs，默认关）
                 _bgTimer = new System.Threading.Timer(BackgroundTick, null, 3000, 4000);
                 StartThumbCacheStatsScan();
                 if (_openBrowserOnStart) OpenBrowser(url);
@@ -190,8 +193,10 @@ namespace TiefseeFilterApp
                 int p;
                 if (a.StartsWith("--port=", StringComparison.OrdinalIgnoreCase) && int.TryParse(a.Substring(7), out p) && p > 0 && p < 65536) Port = p;
                 else if (a.Equals("--no-browser", StringComparison.OrdinalIgnoreCase)) _openBrowserOnStart = false;
+                else if (a.Equals("--autostart", StringComparison.OrdinalIgnoreCase)) { _startedByAutoStart = true; _openBrowserOnStart = false; }   // 开机自动启动（AutoStart.cs）
                 else if (a.Equals("--dev", StringComparison.OrdinalIgnoreCase)) _devMode = true;
-                else if (a.Equals("--update-no-github", StringComparison.OrdinalIgnoreCase)) _updNoGithubForTest = true;   // 测试检查更新的 Gitee 备用
+                else if (a.Equals("--update-no-github", StringComparison.OrdinalIgnoreCase)) _updNoGithubForTest = true;
+                else if (a.Equals("--lan-loopback", StringComparison.OrdinalIgnoreCase)) _lanLoopbackForTest = true;   // 测试手机访问：只监听本机（不弹防火墙提示，手机经 adb reverse 连进来）   // 测试检查更新的 Gitee 备用
                 else if (a.StartsWith("--trash-seconds=", StringComparison.OrdinalIgnoreCase) && int.TryParse(a.Substring(16), out p) && p > 0) _trashSecondsOverride = p;
                 else if (a.StartsWith("--warm-seconds=", StringComparison.OrdinalIgnoreCase) && int.TryParse(a.Substring(15), out p) && p > 0) _warmKeepSecondsOverride = p;
             }
@@ -210,11 +215,20 @@ namespace TiefseeFilterApp
         {
             var menu = new ContextMenu();
             menu.MenuItems.Add("打开扣扣米原图检索器", delegate { OpenBrowser(url); });
+            menu.MenuItems.Add("手机配对…", delegate { OpenBrowser(url + "/?lan=1"); });   // 打开网页并弹出「手机访问」窗口（二维码 / 配对码）
             menu.MenuItems.Add("打开 QCE 网页", delegate
             {
                 // QCE 在运行就直接打开它的网页；没运行 / 没设置时打开检索器网页，由网页说明该怎么做（以前会打开一个打不开的网址，审查 B6）
                 try { var r = OpenQceWebOrLauncher(false); if (!r.ContainsKey("ok")) OpenBrowser(url + "/?qce=1"); } catch { OpenBrowser(url + "/?qce=1"); }
             });
+            menu.MenuItems.Add("-");
+            var autoItem = menu.MenuItems.Add("开机自动启动", delegate
+            {
+                bool want = !IsAutoStartOn();
+                string err = SetAutoStart(want);
+                if (err != null) { try { _trayIcon.ShowBalloonTip(5000, "扣扣米原图检索器", "设置开机启动失败：" + err, ToolTipIcon.Warning); } catch { } }
+            });
+            menu.Popup += delegate { autoItem.Checked = IsAutoStartOn(); };   // 网页里改了也会对上
             menu.MenuItems.Add("-");
             var verItem = menu.MenuItems.Add("版本 " + AppVersionText + "（" + KokomiBuild.BuildInfo.BuiltAt + " 编译）");   // 由 build.ps1 生成 obj\BuildInfo.cs
             verItem.Enabled = false;
@@ -382,6 +396,7 @@ namespace TiefseeFilterApp
             try { if (_bgTimer != null) _bgTimer.Dispose(); } catch { }
             StopImageWatcher();
             try { if (_listener != null) _listener.Stop(); } catch { }
+            StopLanListener();
             // 等正在写数据文件的线程写完再退出（审查 D2）；写入本身已是原子替换，这里只是尽量不在写到一半时退出。
             // 每把锁最多等 2 秒（部署脚本 / 安装包会在 6~8 秒后强制结束）。QCE 同步锁可能被长时间解析占用，不等它。
             WaitForLock(_cacheFileLock, 2500, "缓存");

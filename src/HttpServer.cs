@@ -25,10 +25,11 @@ namespace TiefseeFilterApp
         // === 本地 HTTP 服务 ===
         private static void AcceptLoop()
         {
-            while (_running) { try { var c = _listener.AcceptTcpClient(); NativeMethods.DisableHandleInheritance(c.Client); ThreadPool.QueueUserWorkItem(delegate { HandleClient(c); }); } catch { if (!_running) break; } }
+            while (_running) { try { var c = _listener.AcceptTcpClient(); NativeMethods.DisableHandleInheritance(c.Client); ThreadPool.QueueUserWorkItem(delegate { HandleClient(c, false); }); } catch { if (!_running) break; } }
         }
 
-        private static void HandleClient(TcpClient client)
+        /// <param name="lan">true = 手机访问端口（LanAccess.cs）上的连接：要配对凭据、只能用白名单里的接口</param>
+        private static void HandleClient(TcpClient client, bool lan)
         {
             using (client)
             {
@@ -61,6 +62,9 @@ namespace TiefseeFilterApp
                             int colon = lines[i].IndexOf(':');
                             if (colon > 0) headers[lines[i].Substring(0, colon).Trim()] = lines[i].Substring(colon + 1).Trim();
                         }
+                        // 手机访问的配对限次数按来源地址算（放在解析完请求头之后写，客户端自己带同名头也会被覆盖）
+                        var remoteEp = lan ? client.Client.RemoteEndPoint as IPEndPoint : null;
+                        headers["X-Kokomi-Remote-Ip"] = remoteEp != null && remoteEp.Address != null ? remoteEp.Address.ToString() : "";
                         int contentLength = 0;
                         int.TryParse(GetHeader(headers, "Content-Length"), out contentLength);
 
@@ -68,12 +72,13 @@ namespace TiefseeFilterApp
                         int qIdx = rawUrl.IndexOf('?');
                         if (qIdx >= 0) { path = rawUrl.Substring(0, qIdx); query = rawUrl.Substring(qIdx + 1); }
                         // 先做安全检查再读请求体（审查 H4）
-                        string reject = CheckRequestAllowed(method, path, headers);
+                        bool lanAuthed = false;
+                        string reject = lan ? CheckLanRequest(method, path, headers, out lanAuthed) : CheckRequestAllowed(method, path, headers);
                         if (reject != null) { SendStatus(ns, 403, reject); return; }
 
                         string bodyStr = "";
-                        bool isDropUpload = method == "POST" && path == "/api/inspect_drop"; // 拖进网页的图片：请求体是图片本身（DropInspect.cs）
-                        if (contentLength >= (isDropUpload ? MaxDropBytes : 10 * 1024 * 1024)) { SendStatus(ns, 413, isDropUpload ? "图片太大（最大 200MB）" : "请求体过大"); return; }
+                        bool isDropUpload = !lan && method == "POST" && path == "/api/inspect_drop"; // 拖进网页的图片：请求体是图片本身（DropInspect.cs）
+                        if (contentLength >= (isDropUpload ? MaxDropBytes : lan ? 1024 * 1024 : 10 * 1024 * 1024)) { SendStatus(ns, 413, isDropUpload ? "图片太大（最大 200MB）" : "请求体过大"); return; }
                         if (contentLength > 0)
                         {
                             byte[] bodyBytes = new byte[contentLength];
@@ -97,7 +102,7 @@ namespace TiefseeFilterApp
                         }
                         if (isDropUpload) { SendJson(ns, new Dictionary<string, object> { { "error", "没有收到图片内容" } }); return; }
 
-                        try { RouteRequest(ns, method, path, query, bodyStr); }
+                        try { if (lan) RouteLanRequest(ns, method, path, query, bodyStr, headers, lanAuthed); else RouteRequest(ns, method, path, query, bodyStr); }
                         catch (Exception ex)
                         {
                             if (IsClientDisconnect(ex)) throw;
@@ -167,6 +172,10 @@ namespace TiefseeFilterApp
             {
                 // 禁止被其它网页嵌入（点击劫持，审查 H4）
                 if (path == "/") { SendBytes(ns, 200, "text/html; charset=utf-8", GetIndexHtmlBytes(), "Cache-Control: no-store, no-cache\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\n"); return; }
+                if (path == "/m") { SendBytes(ns, 200, "text/html; charset=utf-8", GetMobileHtmlBytes(), "Cache-Control: no-store, no-cache\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\n"); return; } // 手机网页（电脑上也能打开预览）
+                if (path == "/api/m/info") { SendJson(ns, GetMobileInfo()); return; }
+                if (path == "/api/lan/status") { SendJson(ns, GetLanStatus()); return; } // 手机访问（LanAccess.cs）：只有本机端口能用
+                if (path == "/api/autostart") { SendJson(ns, AutoStartStatus(null)); return; } // 开机自动启动（AutoStart.cs）
                 if (path == "/api/move_undo_info") { SendJson(ns, GetMoveUndoInfo()); return; }
                 if (path == "/api/sync_health") { SendJson(ns, GetSyncHealth()); return; }
                 if (path == "/api/tiefsee_icon") { byte[] tico = GetTiefseeIconPng(); if (tico == null) { SendStatus(ns, 404, "Not Found"); return; } SendBytes(ns, 200, "image/png", tico, "Cache-Control: max-age=86400\r\n"); return; }
@@ -191,7 +200,7 @@ namespace TiefseeFilterApp
                         { "fast_alpha_only", _config.fast_alpha_only }, { "dedupe_ori_thumb", _config.dedupe_ori_thumb },
                         { "fav_qqs", favSnap }, { "fav_counts", GetFavCounts() },
                         { "thumb_cache_limit_mb", _config.thumb_cache_limit_mb },
-                        { "folder_favs", FolderFavsSnapshot() }, { "first_run", IsFirstRun() }
+                        { "folder_favs", FolderFavsSnapshot() }, { "first_run", IsFirstRun() }, { "seen_tips", _config.seen_tips ?? new List<string>() }
                     });
                     return;
                 }
@@ -328,12 +337,31 @@ namespace TiefseeFilterApp
                     SendJson(ns, new Dictionary<string, object> { { "path", p } });
                     return;
                 }
+                if (path == "/api/m/switch") { SendJson(ns, SwitchLibraryFromMobile(GetBodyStr(body, "path", ""))); return; }
+                if (path == "/api/autostart") { SendJson(ns, AutoStartStatus(SetAutoStart(GetBodyBool(body, "enabled", false)))); return; }
+                if (path == "/api/tip_seen")   // 「新功能」介绍弹过了：记下来不再弹
+                {
+                    string key = GetBodyStr(body, "key", "").Trim();
+                    if (key.Length > 0 && key.Length <= 40)
+                        lock (_stateLock)
+                        {
+                            var list = new List<string>(_config.seen_tips ?? new List<string>());
+                            if (!list.Contains(key)) { list.Add(key); _config.seen_tips = list; }
+                        }
+                    SaveConfig();
+                    SendJson(ns, new Dictionary<string, object> { { "ok", true } });
+                    return;
+                }
+                if (path == "/api/lan/config") { SendJson(ns, SetLanEnabled(GetBodyBool(body, "enabled", false))); return; }
+                if (path == "/api/lan/pairing") { SendJson(ns, NewLanPairing()); return; }
+                if (path == "/api/lan/remove") { SendJson(ns, RemoveLanDevice(GetBodyStr(body, "id", ""), GetBodyBool(body, "all", false))); return; }
                 if (path == "/api/update_check") { CheckUpdateNow(); SendJson(ns, GetUpdateStatus()); return; }
                 if (path == "/api/update_install") { SendJson(ns, StartUpdateInstall()); return; }
                 if (path == "/api/update_settings") { SendJson(ns, SaveUpdateSettings(body)); return; }
                 if (path == "/api/ph_rules") { SendJson(ns, SavePhRules(body)); return; }
                 if (path == "/api/ph_preview") { SendJson(ns, PreviewPhRule(body)); return; }
                 if (path == "/api/ph_exception") { SendJson(ns, SetPhException(body)); return; }
+                if (path == "/api/ph_switch") { SendJson(ns, SavePhRules(new Dictionary<string, object> { { "filter_on", GetBodyBool(body, "on", false) } })); return; } // 只开关过滤（手机用，改不了规则）
                 if (path == "/api/ph_reset") { SendJson(ns, ResetPhRules()); return; }
                 if (path == "/api/tiefsee_set") { SendJson(ns, SetTiefseePath(GetBodyStr(body, "path", ""))); return; }
                 if (path == "/api/qq_pick_root")
@@ -482,7 +510,7 @@ namespace TiefseeFilterApp
                     _config.last_recursive = recursive; _config.last_stealth = stealth;
                     SaveConfig();
                     StartScan(folder, recursive, stealth, fastAlpha, dedupe);
-                    AutoAddLibrary(folder); // 扫描过的图库自动加入「已有图库」（v2.4）
+                    AutoAddLibrary(folder, GetBodyStr(body, "kind", "")); // 扫描过的图库自动加入「已有图库」（v2.4）；kind = 引导里选的「QQ 聊天图片 / 图片文件夹」
                     SendJson(ns, new Dictionary<string, object> { { "ok", true }, { "folder_favs", FolderFavsSnapshot() } });
                     return;
                 }
@@ -558,7 +586,7 @@ namespace TiefseeFilterApp
         private static void SendStatus(NetworkStream ns, int code, string msg) { SendBytes(ns, code, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(msg), null); }
         private static void SendBytes(NetworkStream ns, int code, string contentType, byte[] data, string extraHeaders)
         {
-            string reason = code == 200 ? "OK" : (code == 403 ? "Forbidden" : (code == 404 ? "Not Found" : "Error"));
+            string reason = code == 200 ? "OK" : code == 302 ? "Found" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Error";
             string header = "HTTP/1.1 " + code + " " + reason + "\r\n" + "Content-Type: " + contentType + "\r\nContent-Length: " + data.Length + "\r\nConnection: close\r\n" + (extraHeaders ?? "") + "\r\n";
             byte[] hBytes = Encoding.ASCII.GetBytes(header);
             ns.Write(hBytes, 0, hBytes.Length);

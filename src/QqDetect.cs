@@ -250,12 +250,14 @@ namespace TiefseeFilterApp
             return "";
         }
 
-        private static FolderFav BuildFolderFav(string path)
+        /// <summary>kind：引导里选的「qq / folder」，空 = 按路径判断（QQ 的 nt_qq\nt_data\Pic 下面算 QQ 聊天图片）。</summary>
+        private static FolderFav BuildFolderFav(string path, string kind = "")
         {
             string p = (path ?? "").Trim().TrimEnd('\\', '/');
             if (p.Length == 2 && p[1] == ':') p += "\\";
             string qq, month;
-            if (ParseQqPicPath(p, out qq, out month))
+            bool isQqPath = ParseQqPicPath(p, out qq, out month);
+            if (isQqPath && kind != "folder")
             {
                 string nick = QqNickOf(qq);
                 return new FolderFav { path = p, kind = "qq", qq = qq, name = (nick.Length > 0 ? nick + "（" + qq + "）" : "QQ " + qq) + " · " + (month.Length > 0 ? month : "全部月份") };
@@ -270,7 +272,7 @@ namespace TiefseeFilterApp
                     name = parent + "\\" + name;
             }
             catch { }
-            return new FolderFav { path = p, kind = "folder", name = name };
+            return new FolderFav { path = p, kind = kind == "qq" ? "qq" : "folder", qq = kind == "qq" && isQqPath ? qq : "", name = name };
         }
 
         private static List<FolderFav> FolderFavsSnapshot()
