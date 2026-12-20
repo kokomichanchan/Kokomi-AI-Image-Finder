@@ -274,9 +274,11 @@ if (-not $csc) { Fail '未找到系统自带的 .NET Framework 4.x 编译器 csc
 
 $sources = @(Get-ChildItem -Path (Join-Path $Root 'src') -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
 $indexHtml = Join-Path $Root 'web\index.html'
+$mobileHtml = Join-Path $Root 'web\mobile.html'
 $appIcon = Join-Path $Root 'assets\app.ico'
 if ($sources.Count -eq 0) { Fail '未找到 src\*.cs 源码文件。' }
 if (-not (Test-Path $indexHtml)) { Fail '未找到 web\index.html。' }
+if (-not (Test-Path $mobileHtml)) { Fail '未找到 web\mobile.html（手机网页）。' }
 if (-not (Test-Path $appIcon)) { Fail '未找到 assets\app.ico（可运行 tools\make_icon_from_image.ps1 用 assets\app_source.jpg 重新生成）。' }
 
 New-Item -ItemType Directory -Force -Path $ObjDir | Out-Null
@@ -285,32 +287,35 @@ if (Test-Path $TmpExe) { Remove-Item -LiteralPath $TmpExe -Force }
 # 网页脚本语法检查（装了 Node.js 才做）：页面脚本只要有一处语法错误，整页按钮和筛选都会失灵，宁可停止部署也不发出去
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
 if ($nodeCmd) {
-    $htmlText = [IO.File]::ReadAllText($indexHtml, [Text.Encoding]::UTF8)
-    $si = 0; $skipped = 0
-    $jsTypes = @('', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript', 'application/x-javascript', 'module')
-    # 所有 <script ...>…</script>（含带属性的）；跳过外链脚本（src=）和非 JS 的 type（如 application/json、text/template）
-    foreach ($sm in [regex]::Matches($htmlText, '<script\b([^>]*)>([\s\S]*?)</script\s*>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
-        $attrs = $sm.Groups[1].Value
-        if ($attrs -match '(^|\s)src\s*=') { $skipped++; continue }
-        $sType = ''
-        if ($attrs -match '(^|\s)type\s*=\s*["'']?\s*([^"''\s>]*)') { $sType = $Matches[2].ToLowerInvariant() }
-        if ($jsTypes -notcontains $sType) { $skipped++; continue }
-        $ext = if ($sType -eq 'module') { '.mjs' } else { '.js' }   # .mjs 让 node 按 ES 模块语法检查
-        $tmpJs = Join-Path $ObjDir ("index_script_$si$ext"); $si++
-        [IO.File]::WriteAllText($tmpJs, $sm.Groups[2].Value, (New-Object Text.UTF8Encoding $false))
-        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        $nodeOut = & $nodeCmd.Source --check $tmpJs 2>&1
-        $nodeCode = $LASTEXITCODE
-        $ErrorActionPreference = $prevEap
-        if ($nodeCode -ne 0) {
-            $nodeOut | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
-            Fail 'web\index.html 里的网页脚本有语法错误（见上方），已停止部署。正在运行的旧版程序未受影响。'
+    foreach ($htmlFile in @($indexHtml, $mobileHtml)) {
+    $htmlName = 'web\' + (Split-Path $htmlFile -Leaf)
+        $htmlText = [IO.File]::ReadAllText($htmlFile, [Text.Encoding]::UTF8)
+        $si = 0; $skipped = 0
+        $jsTypes = @('', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript', 'application/x-javascript', 'module')
+        # 所有 <script ...>…</script>（含带属性的）；跳过外链脚本（src=）和非 JS 的 type（如 application/json、text/template）
+        foreach ($sm in [regex]::Matches($htmlText, '<script\b([^>]*)>([\s\S]*?)</script\s*>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+            $attrs = $sm.Groups[1].Value
+            if ($attrs -match '(^|\s)src\s*=') { $skipped++; continue }
+            $sType = ''
+            if ($attrs -match '(^|\s)type\s*=\s*["'']?\s*([^"''\s>]*)') { $sType = $Matches[2].ToLowerInvariant() }
+            if ($jsTypes -notcontains $sType) { $skipped++; continue }
+            $ext = if ($sType -eq 'module') { '.mjs' } else { '.js' }   # .mjs 让 node 按 ES 模块语法检查
+            $tmpJs = Join-Path $ObjDir ("$([IO.Path]::GetFileNameWithoutExtension($htmlFile))_script_$si$ext"); $si++
+            [IO.File]::WriteAllText($tmpJs, $sm.Groups[2].Value, (New-Object Text.UTF8Encoding $false))
+            $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            $nodeOut = & $nodeCmd.Source --check $tmpJs 2>&1
+            $nodeCode = $LASTEXITCODE
+            $ErrorActionPreference = $prevEap
+            if ($nodeCode -ne 0) {
+                $nodeOut | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+                Fail "$htmlName 里的网页脚本有语法错误（见上方），已停止部署。正在运行的旧版程序未受影响。"
+            }
         }
+        # 一段都没找到 = 页面结构被改坏了（或匹配规则失效），不能当成「检查通过」
+        if ($si -eq 0) { Fail "$htmlName 里没有找到任何内联网页脚本（<script>…</script>），页面多半被改坏了，已停止部署。正在运行的旧版程序未受影响。" }
+        $skipNote = if ($skipped -gt 0) { "，跳过外链 / 非 JS 脚本 $skipped 段" } else { '' }
+        Write-Host "  $htmlName 网页脚本语法检查通过（node --check，$si 段$skipNote）"
     }
-    # 一段都没找到 = 页面结构被改坏了（或匹配规则失效），不能当成「检查通过」
-    if ($si -eq 0) { Fail 'web\index.html 里没有找到任何内联网页脚本（<script>…</script>），页面多半被改坏了，已停止部署。正在运行的旧版程序未受影响。' }
-    $skipNote = if ($skipped -gt 0) { "，跳过外链 / 非 JS 脚本 $skipped 段" } else { '' }
-    Write-Host "  网页脚本语法检查通过（node --check，$si 段$skipNote）"
 } else {
     Write-Host '  未安装 Node.js，跳过网页脚本语法检查'
 }
@@ -347,6 +352,7 @@ $cscArgs = @(
     '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll',
     '/r:System.Xaml.dll', "/r:$($wpfRefs[0])", "/r:$($wpfRefs[1])", "/r:$($wpfRefs[2])", "/r:$($wpfRefs[3])",
     "/resource:$indexHtml,TiefseeFilterApp.web.index.html",
+    "/resource:$mobileHtml,TiefseeFilterApp.web.mobile.html",
     "/resource:$(Join-Path $Root 'assets/tokenizer/clip_merges.txt.gz'),TiefseeFilterApp.tok.clip_merges.gz",
     "/resource:$(Join-Path $Root 'assets/tokenizer/t5_vocab.txt.gz'),TiefseeFilterApp.tok.t5_vocab.gz",
     "/win32icon:$appIcon", "/resource:$appIcon,TiefseeFilterApp.app.ico"
