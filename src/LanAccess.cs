@@ -174,6 +174,13 @@ namespace TiefseeFilterApp
                 SendBytes(ns, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(NewJson().Serialize(hello)), lanHeaders);
                 return;
             }
+            // 手机 App 在「连接电脑」里点了这台电脑：在电脑上弹出配对码窗口（LanPairPopup.cs）。不用配对就能问，回答里没有配对码
+            if (method == "POST" && path == "/api/lan/pair_ask")
+            {
+                var ask = LanPairAsk(GetHeader(headers, "User-Agent"), GetHeader(headers, "X-Kokomi-Remote-Ip"));
+                SendBytes(ns, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(NewJson().Serialize(ask)), lanHeaders);
+                return;
+            }
             if (method == "POST" && path == "/api/lan/pair")
             {
                 string err;
@@ -438,7 +445,7 @@ namespace TiefseeFilterApp
                 { "enabled", _config.lan_enabled }, { "listening", listening }, { "error", err ?? "" }, { "port", port },
                 { "urls", ips.Select(ip => "http://" + ip + ":" + port + "/").ToList() },
                 { "pair_urls", key.Length > 0 ? ips.Select(ip => "http://" + ip + ":" + port + "/pair?k=" + key).ToList() : new List<string>() },
-                { "code", code }, { "code_left", left }, { "pair_seq", seq }, { "last_pair_name", lastName },
+                { "code", code }, { "code_left", left }, { "pair_seq", seq }, { "last_pair_name", lastName }, { "ask", LanAskInfo() },
                 { "devices", devices }
             };
         }
@@ -549,7 +556,7 @@ button{font:inherit;font-weight:700;font-size:16px;background:#f5f3c2;color:#0e0
 </style></head><body><div class='box'>
 <h1>和电脑配对</h1>
 " + (badKey ? "<p class='warn'>这个二维码已经用过或过期了。</p>" : "") + @"
-<p>在电脑上打开扣扣米原图检索器 →「选项」→「手机访问」，把上面显示的 <b>6 位配对码</b> 输在这里（也可以直接用手机相机扫那里的二维码）。</p>
+<p>在电脑上打开扣扣米原图检索器，点顶栏的「手机」→「手机访问…」，把上面显示的 <b>6 位配对码</b> 输在这里（也可以直接用手机相机扫那里的二维码）。</p>
 <input id='c' inputmode='numeric' maxlength='6' autocomplete='one-time-code' placeholder='000000'>
 <button id='b'>配对</button><div class='err' id='e'></div>
 </div><script>

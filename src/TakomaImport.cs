@@ -87,7 +87,10 @@ namespace TiefseeFilterApp
         }
 
         /// <summary>所有浏览器窗口里标题以 Takoma 生图页开头的标签（Firefox 只能看当前标签）。</summary>
-        private static List<TakomaTab> FindTakomaTabs()
+        private static List<TakomaTab> FindTakomaTabs() { return FindBrowserTabs(TkIsTakomaTitle); }
+
+        /// <summary>所有浏览器窗口里标题符合 match 的标签（Firefox 只能看当前标签）。手机请求配对时找检索器自己的网页也用它（LanPairAsk.cs）。</summary>
+        private static List<TakomaTab> FindBrowserTabs(Func<string, bool> match)
         {
             var res = new List<TakomaTab>();
             var winCond = new OrCondition(new PropertyCondition(AutomationElement.ClassNameProperty, "Chrome_WidgetWin_1"),
@@ -103,21 +106,21 @@ namespace TiefseeFilterApp
                     try { proc = System.Diagnostics.Process.GetProcessById(pid).ProcessName.ToLowerInvariant(); } catch { continue; }
                     if (w.Current.ClassName == "MozillaWindowClass")
                     {
-                        if (Array.IndexOf(TakomaFirefoxBrowsers, proc) >= 0 && TkIsTakomaTitle(TkWindowTitle(hwnd)))
+                        if (Array.IndexOf(TakomaFirefoxBrowsers, proc) >= 0 && match(TkWindowTitle(hwnd)))
                             res.Add(new TakomaTab { Window = w, Hwnd = hwnd, Pid = pid, Process = proc, Selected = true, Firefox = true });
                         continue;
                     }
                     if (Array.IndexOf(TakomaChromiumBrowsers, proc) < 0) continue;
                     foreach (AutomationElement t in w.FindAll(TreeScope.Descendants, tabCond))
                     {
-                        if (!TkIsTakomaTitle(t.Current.Name)) continue;
+                        if (!match(t.Current.Name)) continue;
                         bool sel = false; object p;
                         if (t.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) { try { sel = ((SelectionItemPattern)p).Current.IsSelected; } catch { } }
                         res.Add(new TakomaTab { Tab = t, Window = w, Hwnd = hwnd, Pid = pid, Process = proc, Selected = sel });
                     }
                 }
                 catch (ElementNotAvailableException) { }   // 窗口刚好关了
-                catch (Exception ex) { LogWarn("导入到 Takoma：读取浏览器标签出错：" + ex.Message); }
+                catch (Exception ex) { LogWarn("读取浏览器标签出错：" + ex.Message); }
             }
             return res;
         }

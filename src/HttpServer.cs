@@ -174,7 +174,8 @@ namespace TiefseeFilterApp
                 if (path == "/") { SendBytes(ns, 200, "text/html; charset=utf-8", GetIndexHtmlBytes(), "Cache-Control: no-store, no-cache\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\n"); return; }
                 if (path == "/m") { SendBytes(ns, 200, "text/html; charset=utf-8", GetMobileHtmlBytes(), "Cache-Control: no-store, no-cache\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\n"); return; } // 手机网页（电脑上也能打开预览）
                 if (path == "/api/m/info") { SendJson(ns, GetMobileInfo()); return; }
-                if (path == "/api/lan/status") { SendJson(ns, GetLanStatus()); return; } // 手机访问（LanAccess.cs）：只有本机端口能用
+                if (path == "/api/lan/status") { SendJson(ns, GetLanStatus()); return; }
+                if (path == "/api/lan/ask_wait") { SendJson(ns, LanAskWait(ParseQueryInt(query, "seq", -1))); return; } // 网页等手机来请求配对（长轮询，LanPairAsk.cs） // 手机访问（LanAccess.cs）：只有本机端口能用
                 if (path == "/api/autostart") { SendJson(ns, AutoStartStatus(null)); return; } // 开机自动启动（AutoStart.cs）
                 if (path == "/api/move_undo_info") { SendJson(ns, GetMoveUndoInfo()); return; }
                 if (path == "/api/sync_health") { SendJson(ns, GetSyncHealth()); return; }
