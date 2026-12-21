@@ -274,6 +274,11 @@
   .pager input.page-input { width: 64px; text-align: center; font-weight: 600; }
   .pager .pg-total { font-size: 12px; color: var(--faint); }
   .pager input[type=date] { width: 132px; }
+  /* 网格上面的小翻页：靠右，叠在第一行日期标题的右边，不单独占一行；第一行不是日期标题（不按日期分组 / 找相似图等）时才自己占一条窄行 */
+  .pager.pager-top { align-self: flex-end; padding: 0 0 0 10px; gap: 4px; height: 24px; margin-bottom: -24px; position: relative; z-index: 3; background: var(--bg); }
+  .pager.pager-top.alone { margin-bottom: 6px; }
+  .pager.pager-top button { padding: 2px 7px; font-size: 12px; }
+  .pager.pager-top input.page-input { width: 50px; padding: 1px 4px; font-size: 12px; }
   .empty { text-align: center; color: var(--dim); margin-top: 72px; font-size: 14px; line-height: 1.8; }
 
   /* 网格顶部的提示条：新图到来 / 后台断开 / 数据文件问题 */
@@ -540,6 +545,8 @@
   .opt-thumb { display: flex; gap: 6px; padding: 4px 8px 6px; }
   /* 「显示」下拉（v1.46）：每页 / 每行 / 排列 / 按日期分组，一行一项 */
   .ff-pop.view-pop { left: 0; right: auto; width: 200px; gap: 2px; }
+  .ff-pop.phone-pop { width: 300px; }
+  .phone-pop .ff-item .i { flex: none; }
   .view-pop .view-row { display: flex; padding: 2px 6px; }
   .view-pop .view-row select, .view-pop .view-row button { flex: 1; min-width: 0; }
   .view-pop .view-row button { justify-content: center; }
@@ -626,6 +633,12 @@
   .lan-qr { flex: none; background: #fff; border-radius: 8px; padding: 6px; line-height: 0; }
   .lan-code { font-size: 30px; font-weight: 800; letter-spacing: 6px; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1.2; }
   .lan-steps { font-size: 12.5px; color: var(--muted); line-height: 1.75; }
+  /* 手机请求配对：大字配对码 */
+  .pa-who { font-size: 15px; font-weight: 700; color: var(--text); }
+  .pa-code { font-size: 52px; font-weight: 800; letter-spacing: 8px; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1.15; margin: 14px 0 6px; }
+  .pa-code.done { color: var(--green); letter-spacing: 0; }
+  .pa-sub { font-size: 13px; color: var(--muted); }
+  .pa-note { font-size: 12px; color: var(--faint); margin-top: 12px; }
   .lan-steps ol { margin: 4px 0 0; padding-left: 18px; }
   .lan-url { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12.5px; color: var(--text); user-select: all; word-break: break-all; }
   .lan-sub { font-size: 12px; color: var(--faint); }
@@ -634,6 +647,11 @@
   .lan-dev .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lan-dev .tm { color: var(--faint); white-space: nowrap; }
   .lan-dev button { padding: 3px 10px; font-size: 12px; }
+  .lan-app { display: flex; gap: 14px; align-items: center; padding: 10px 12px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); }
+  .lan-app .lan-qr { padding: 5px; }
+  .lan-app-txt { font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+  .lan-app-txt b { color: var(--text); font-size: 13.5px; }
+  .lan-app-qrtip { font-size: 11px; color: var(--faint); text-align: center; margin-top: 4px; line-height: 1.3; }
   .qce-detect.ok { border-color: color-mix(in srgb, var(--green) 40%, transparent); } .qce-detect.bad { border-color: color-mix(in srgb, var(--red) 45%, transparent); color: color-mix(in srgb, var(--red) 65%, var(--text)); }
   .qce-detect .tip { color: var(--dim); }
   .grp-list { border: 1px solid var(--border); border-radius: var(--radius); max-height: 260px; overflow-y: auto; background: var(--panel); }
@@ -749,6 +767,7 @@
   <symbol id='i-plus' viewBox='0 0 24 24'><path d='M12 5v14M5 12h14'/></symbol>
   <symbol id='i-minus' viewBox='0 0 24 24'><path d='M5 12h14'/></symbol>
   <symbol id='i-cube' viewBox='0 0 24 24'><path d='M21 8l-9-5-9 5 9 5z'/><path d='M3 8v8l9 5 9-5V8M12 13v8'/></symbol>
+  <symbol id='i-phone' viewBox='0 0 24 24'><rect x='6.5' y='2.5' width='11' height='19' rx='2.2'/><path d='M10.5 18.3h3'/></symbol>
   <symbol id='i-globe' viewBox='0 0 24 24'><circle cx='12' cy='12' r='9'/><path d='M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18'/></symbol>
   <symbol id='i-import' viewBox='0 0 24 24'><path d='M12 3v10M8 9l4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'/></symbol>
   <symbol id='i-link' viewBox='0 0 24 24'><path d='M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7'/><path d='M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'/></symbol>
@@ -818,6 +837,13 @@
     <button id='btnScan' onclick='startScan()' title='重新扫描当前目录（已读过的图秒过）'><svg class='i'><use href='#i-refresh'/></svg><span class='t'>扫描 / 刷新</span></button>
     <span class='sep'></span>
     <button onclick='pickTiefsee()' id='btnTiefsee' title='选择 Tiefsee.exe 的位置（看图软件 Tiefsee4）'><svg class='i'><use href='#i-sliders'/></svg><span class='t'>绑定 Tiefsee</span></button>
+    <span class='ff-menu' id='phoneMenu'>
+      <button id='phoneTrigger' onclick='togglePhoneMenu(event)' title='手机：用手机浏览器看这里的图库（手机访问），或者下载安卓 App'><svg class='i'><use href='#i-phone'/></svg><span class='t'>手机</span><svg class='i sm'><use href='#i-chev-down'/></svg></button>
+      <div id='phonePop' class='ff-pop phone-pop' style='display:none;'>
+        <div class='ff-item' onclick='closePhoneMenu(); openLanModal()' title='同一个 Wi-Fi 里的手机用浏览器看这里的图库：能看图、搜索、看参数、打星标、找相似图，删图和电脑上一样先进回收站；不能移动文件、改设置'><svg class='i'><use href='#i-globe'/></svg><div class='ff-text'><div class='ff-name'>手机访问…</div><div class='ff-path' id='phoneLanNote'>同一个 Wi-Fi 里，手机用浏览器看这里的图库</div></div></div>
+        <div class='ff-item' onclick='closePhoneMenu(); openAppDownload()' title='安卓 App：手机相册当图库，也能连这台电脑看图库'><svg class='i'><use href='#i-download'/></svg><div class='ff-text'><div class='ff-name'>下载安卓 App…</div><div class='ff-path'>手机相册当图库，也能连这台电脑看图库</div></div></div>
+      </div>
+    </span>
     <button class='help-btn' onclick='openHelp()' title='帮助（?）：快捷键、检查更新、使用说明和下载地址（GitHub / Gitee）'><svg class='i'><use href='#i-help'/></svg><span class='t'>帮助</span></button>
     <button class='danger' onclick='shutdownApp()' title='清理临时视图并退出后台程序'><svg class='i'><use href='#i-power'/></svg><span class='t'>退出</span></button>
   </div>
@@ -974,6 +1000,13 @@
     <div id='similarBar'></div>
     <div id='trashBar'></div>
     <div id='noticeBar'></div>
+    <div id='pagerTop' class='pager pager-top' style='display:none;'>
+      <button class='icon' onclick='gotoPage(1)' title='第一页'><svg class='i sm'><use href='#i-chevs-left'/></svg></button>
+      <button class='icon' onclick='changePage(-1)' title='上一页'><svg class='i sm'><use href='#i-chev-left'/></svg></button>
+      <span class='pg-total'>第</span><input id='pageInputTop' class='page-input' type='text' inputmode='numeric' title='输入页码后按回车跳转' /><span id='pageInfoTop' class='pg-total'></span>
+      <button class='icon' onclick='changePage(1)' title='下一页'><svg class='i sm'><use href='#i-chev-right'/></svg></button>
+      <button class='icon' onclick='gotoPage(Infinity)' title='最后一页'><svg class='i sm'><use href='#i-chevs-right'/></svg></button>
+    </div>
     <div id='grid' class='grid'></div>
     <div id='emptyHint' class='empty'>点左上角「选择图库目录」开始：可以选 QQ 聊天图片（自动找到 QQ 的位置）或任意图片文件夹。<br>也可以直接把图片拖进这个页面，查看它的提示词等元数据。</div>
     <div id='pager' class='pager' style='display:none;'>
@@ -1100,6 +1133,20 @@
     <div class='modal-head'><svg class='i'><use href='#i-globe'/></svg>手机访问<button class='x' onclick='closeLanModal()' title='关闭'><svg class='i'><use href='#i-x'/></svg></button></div>
     <div class='modal-body' id='lanBody'>读取中…</div>
     <div class='modal-foot'><button class='primary' onclick='closeLanModal()'>关闭</button></div>
+  </div>
+</div>
+<div id='pairAskModal' class='modal-mask' style='display:none;' onmousedown='if (event.target === this) closePairAsk()'>
+  <div class='modal small lan-modal'>
+    <div class='modal-head'><svg class='i'><use href='#i-phone'/></svg>手机请求配对<button class='x' onclick='closePairAsk()' title='关闭'><svg class='i'><use href='#i-x'/></svg></button></div>
+    <div class='modal-body' id='pairAskBody'></div>
+    <div class='modal-foot'><button onclick='closePairAsk(); openLanModal()'>打开「手机访问」设置</button><button class='primary' onclick='closePairAsk()'>关闭</button></div>
+  </div>
+</div>
+<div id='appModal' class='modal-mask' style='display:none;' onmousedown='if (event.target === this) closeModal("appModal")'>
+  <div class='modal small lan-modal'>
+    <div class='modal-head'><svg class='i'><use href='#i-phone'/></svg>下载安卓 App<button class='x' onclick='closeModal("appModal")' title='关闭'><svg class='i'><use href='#i-x'/></svg></button></div>
+    <div class='modal-body' id='appBody'></div>
+    <div class='modal-foot'><button class='primary' onclick='closeModal("appModal")'>关闭</button></div>
   </div>
 </div>
 <div id='healthModal' class='modal-mask' style='display:none;' onmousedown='if (event.target === this) closeModal("healthModal")'>
@@ -1735,6 +1782,8 @@ async function init() {
     history.replaceState(null, '', '/');
     api('/api/lan/status').then(s => setTimeout(() => (!s.error && (s.devices || []).length === 0) ? openLanGuide('wifi') : openLanModal(), 200));
   }
+  if (startTip.get('lan') === 'ask') { history.replaceState(null, '', '/'); openPairAskIfRecent(); } // 手机请求配对时电脑新开的网页
+  lanAskLoop();
   if (cfg.first_run) markTipsSeen(); // 新用户不弹「新功能」介绍（它们本来就在引导和选项里）
   else if (!startTip.get('lan') && !startTip.get('qce')) setTimeout(() => maybeShowFeatureTip(cfg), 1800);
   if (cfg.last_folder) await resumeOrScan(cfg.last_folder);
@@ -1761,8 +1810,10 @@ function initInputs() {
   bind('promptInput', scheduleQuery);
   $('folderInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); startScan(); } }); // 粘贴路径后按回车直接扫描
   bind('qqInput', onQqInput);
-  $('pageInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); gotoPage(parseInt($('pageInput').value, 10)); } });
-  $('pageInput').addEventListener('input', () => { $('pageInput').value = $('pageInput').value.replace(/\D/g, ''); });
+  ['pageInput', 'pageInputTop'].forEach(id => {   // 网格上面和下面各一个页码框
+    $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); gotoPage(parseInt($(id).value, 10)); } });
+    $(id).addEventListener('input', () => { $(id).value = $(id).value.replace(/\D/g, ''); });
+  });
 }
 // ===== 图库类型（v2.0）：不是 QQ 缓存图库时隐藏 QQ 专属功能（去重、群、Ori/Thumb 目录、发送者、QQ 收藏、QCE、图片来源），
 // 状态文字和提示挪到筛选那一行；隐藏掉的筛选条件同时清空，免得看不见的条件还在生效。返回是否清掉了筛选条件。
@@ -2404,7 +2455,7 @@ function openLanGuide(step) {
 }
 function closeLanGuide(later) {
   $('lanGuide').style.display = 'none'; clearInterval(lg.timer); lg.timer = 0;
-  if (later) toast('以后想用：「选项」→「手机访问…」，或者右键托盘图标 →「手机配对…」', 'ok');
+  if (later) toast('以后想用：顶栏「手机」→「手机访问…」，或者右键托盘图标 →「手机配对…」', 'ok');
 }
 async function lgGo(step) {
   lg.step = step; clearInterval(lg.timer); lg.timer = 0;
@@ -2485,7 +2536,7 @@ function lgRender() {
       <ul class='lg-list'><li>以后在手机浏览器里打开 <span class='lan-url'>${esc(url)}</span> 就行，不用再扫码</li>
       <li>在手机浏览器的菜单里点「<b>添加到桌面 / 主屏幕</b>」，以后像 App 一样一点就开</li>
       <li>电脑要开着，扣扣米原图检索器也要开着（在托盘里就行）</li>
-      <li>不用了可以在「选项 → 手机访问…」关掉，或者删掉某台手机</li></ul>
+      <li>不用了可以在顶栏「手机 → 手机访问…」关掉，或者删掉某台手机</li></ul>
       <div id='lgAuto'></div>`;
     f = `<button class='primary' onclick='closeLanGuide()'>完成</button>`;
     api('/api/autostart').then(a => { const el = $('lgAuto'); if (el && !a.error && !a.enabled) el.innerHTML = `<div class='lg-note'>想开机就能用？<a href='javascript:void 0' onclick='lgAutoStart()'>打开「开机自动启动」</a>，登录 Windows 后检索器自动在托盘里开着。</div>`; });
@@ -2511,6 +2562,8 @@ async function lanRefresh(first) {
   lanRender(s); lanOptNote(s);
 }
 function lanOptNote(s) {
+  const pn = $('phoneLanNote');
+  if (pn) pn.textContent = !s.enabled ? '关着 · 打开后手机用浏览器就能看这里的图库' : !s.listening ? '打不开：' + (s.error || '未知原因') : `开着 · ${s.devices.length} 台手机配对过`;
   const el = $('lanOptStatus'); if (!el) return;
   el.textContent = !s.enabled ? '关着' : !s.listening ? '打不开：' + (s.error || '未知原因') : `开着 · ${s.devices.length} 台手机配对过`;
 }
@@ -2556,9 +2609,87 @@ function lanRender(s) {
       devs.map(d => `<div class='lan-dev'><span class='nm'>${esc(d.name || '手机')}</span><span class='tm'>${d.last ? '上次 ' + lanAgo(d.last) : ''}</span><button onclick="lanRemove('${esc(d.id)}', false)">删除</button></div>`).join('') +
       (devs.length > 1 ? `<div class='lan-dev' style='justify-content:flex-end'><button onclick='lanRemove("", true)'>全部删除</button></div>` : '') + `</div>`;
   }
+  h += lanAppCard();
   $('lanBody').innerHTML = h;
 }
+// 安卓 App 下载（单独的仓库；二维码指向 Gitee 国内镜像的发布页，手机上点安装包就能下载）
+const ANDROID_GITEE = 'https://gitee.com/kokomichan/Kokomi-AI-Image-Finder-Android/releases';
+const ANDROID_GITHUB = 'https://github.com/kokomichanchan/Kokomi-AI-Image-Finder-Android/releases/latest';
+function lanAppCard(standalone) {
+  let qr = ''; try { qr = QR.svg(ANDROID_GITEE, standalone ? 156 : 124); } catch (e) { qr = ''; }
+  return `<div class='lan-app'>${qr ? `<div><div class='lan-qr' title='用安卓手机扫这个二维码下载 App'>${qr}</div><div class='lan-app-qrtip'>扫码下载 App</div></div>` : ''}<div class='lan-app-txt'>
+    <b>${standalone ? '用安卓手机扫左边的二维码下载' : '安卓手机也可以装 App'}</b>（${standalone ? '苹果手机用' : '可选，苹果手机用上面的'}浏览器方式就行${standalone ? `：<a href='javascript:void 0' onclick='closeModal("appModal"); openLanModal()'>手机访问</a>` : ''}）<br>
+    App 能把手机相册当图库用（读参数、解混淆、找相似图都在手机上完成），也能连这台电脑看图库：打开 App 左上角菜单 →「连接电脑…」，会自动在 Wi-Fi 里找到这台电脑，输一次配对码就行（${standalone ? `要先在<a href='javascript:void 0' onclick='closeModal("appModal"); openLanModal()'>「手机访问」</a>里打开「允许手机访问」，配对码也在那里` : '要先打开上面的「允许手机访问」'}）。<br>
+    <span class='lan-sub'>下载地址：<a href='${ANDROID_GITEE}' target='_blank' rel='noopener noreferrer'>Gitee（国内镜像）</a> · <a href='${ANDROID_GITHUB}' target='_blank' rel='noopener noreferrer'>GitHub</a>　安装时手机会问是否允许「安装未知来源的应用」，选允许</span></div></div>`;
+}
 document.addEventListener('mousedown', e => { if (isOptMenuOpen() && !$('optMenu').contains(e.target)) closeOptMenu(); });
+// 顶栏「手机」下拉：手机访问 + 下载安卓 App
+function isPhoneMenuOpen() { return $('phonePop').style.display !== 'none'; }
+function closePhoneMenu() { $('phonePop').style.display = 'none'; $('phoneTrigger').classList.remove('open'); }
+function togglePhoneMenu(e) {
+  if (e) e.stopPropagation();
+  if (isPhoneMenuOpen()) { closePhoneMenu(); return; }
+  closeFolderFavMenu(); closeOptMenu(); closeViewMenu(); closeStarScopeMenu();
+  $('phonePop').style.display = ''; $('phoneTrigger').classList.add('open');
+  keepPopInView($('phonePop'));
+  api('/api/lan/status').then(s => { if (!s.error) lanOptNote(s); });
+}
+document.addEventListener('mousedown', e => { if (isPhoneMenuOpen() && !$('phoneMenu').contains(e.target)) closePhoneMenu(); });
+// ===== 手机请求配对：手机 App 在「连接电脑」里点了这台电脑 → 电脑把这个网页切到前台，在这里显示配对码 =====
+// 网页一直挂着一个 /api/lan/ask_wait（等最多 25 秒，有请求马上回答）；收到后弹出配对码，并把标签页标题改成「📱 手机请求配对 · …」，
+// 电脑靠这个标题在浏览器里找到这个标签、切到前台（LanPairAsk.cs）。配对成功后显示「已配对」，3 秒后自己关掉。
+let pairAsk = null;   // { seq, name, pairSeq, doneAt, timer, title }
+async function lanAskLoop() {
+  let seq = -1;
+  while (true) {
+    let r = null;
+    try { r = await api('/api/lan/ask_wait?seq=' + seq); } catch (e) { r = null; }
+    if (!r || r.error || typeof r.ask_seq !== 'number') { await new Promise(z => setTimeout(z, 5000)); continue; }
+    if (seq >= 0 && r.ask_seq !== seq) showPairAsk(r.ask_name || '');
+    seq = r.ask_seq;
+  }
+}
+async function openPairAskIfRecent() {
+  let s; try { s = await api('/api/lan/status'); } catch (e) { return; }
+  const a = s && s.ask; if (a && a.ask_at && Date.now() - a.ask_at < 3 * 60000) showPairAsk(a.ask_name || '');
+}
+async function showPairAsk(name) {
+  let st = null; try { st = await api('/api/lan/status'); } catch (e) { }
+  if (!pairAsk) pairAsk = { title: document.title };
+  pairAsk.name = name; pairAsk.pairSeq = st && typeof st.pair_seq === 'number' ? st.pair_seq : -1; pairAsk.doneAt = 0;
+  if (!document.title.startsWith('📱')) document.title = '📱 手机请求配对 · ' + pairAsk.title;
+  $('pairAskModal').style.display = 'flex';
+  renderPairAsk(st);
+  clearInterval(pairAsk.timer);
+  pairAsk.timer = setInterval(async () => { let s2 = null; try { s2 = await api('/api/lan/status'); } catch (e) { } renderPairAsk(s2); }, 1000);
+}
+function renderPairAsk(st) {
+  if (!pairAsk) return;
+  const who = `<div class='pa-who'>手机「${esc(pairAsk.name || '?')}」想连接这台电脑</div>`;
+  if (pairAsk.doneAt) { if (Date.now() - pairAsk.doneAt > 3000) closePairAsk(); return; }
+  if (st && !st.error && pairAsk.pairSeq >= 0 && st.pair_seq !== pairAsk.pairSeq) {
+    pairAsk.doneAt = Date.now();
+    $('pairAskBody').innerHTML = `<div class='pa-who'>已配对：${esc(st.last_pair_name || pairAsk.name)}</div><div class='pa-code done'>✓</div><div class='pa-sub'>现在可以在手机上看这台电脑里的图库了。这个窗口 3 秒后自己关掉。</div>`;
+    if (document.title.startsWith('📱')) document.title = pairAsk.title;
+    return;
+  }
+  let body;
+  if (!st || st.error) body = `<div class='pa-code'>— — —</div><div class='pa-sub'>读不到配对码，可以点下面「打开「手机访问」设置」看。</div>`;
+  else if (!st.listening) body = `<div class='pa-code'>— — —</div><div class='pa-sub'>「手机访问」已经关掉了。</div>`;
+  else if (st.code && st.code_left > 0) {
+    const m = Math.floor(st.code_left / 60), sec = String(st.code_left % 60).padStart(2, '0');
+    body = `<div class='pa-code'>${esc(st.code.slice(0, 3))} ${esc(st.code.slice(3))}</div><div class='pa-sub'>在手机上输入这 6 位配对码。还剩 ${m}:${sec}（用一次就换新的）</div>`;
+  } else body = `<div class='pa-code'>— — —</div><div class='pa-sub'>配对码过期了：在手机上再点一次这台电脑，会显示新的。</div>`;
+  $('pairAskBody').innerHTML = who + body + `<div class='pa-note'>不是你的手机？关掉就行：不输入配对码，谁也连不上这台电脑。</div>`;
+}
+function closePairAsk() {
+  $('pairAskModal').style.display = 'none';
+  if (!pairAsk) return;
+  clearInterval(pairAsk.timer);
+  if (document.title.startsWith('📱')) document.title = pairAsk.title;
+  pairAsk = null;
+}
+function openAppDownload() { $('appBody').innerHTML = lanAppCard(true); $('appModal').style.display = 'flex'; }
 // 鼠标停在「选项」上时，提示里列出现在勾了哪些（收起来以后一眼看不到）
 function updateOptSummary() {
   const items = [...$('optPop').querySelectorAll('label.chk')].filter(l => !(document.body.classList.contains('non-qq') && l.classList.contains('qq-only')));
@@ -3186,7 +3317,7 @@ function renderGrid(opts) {
   if (opts.keepScroll && isMasonry()) grid.querySelectorAll('.card').forEach(el => { const tb = el.querySelector('.thumb-box'); prevBox[el.dataset.id] = { span: el.style.gridRowEnd || '', ar: (tb && tb.dataset.ar) || '' }; });
   $('selBar').style.display = checkedIds.size > 0 ? 'flex' : 'none'; // 只有勾选了图片才显示，平时把空间让给图片
   if (currentItems.length === 0) {
-    grid.innerHTML = ''; empty.style.display = 'block'; pager.style.display = 'none';
+    grid.innerHTML = ''; empty.style.display = 'block'; pager.style.display = 'none'; $('pagerTop').style.display = 'none';
     empty.textContent = inTrash() && !activeFilterList().some(f => f.key !== 'source') ? '回收站是空的。删除的图片会先放在这里，1 天后才彻底删除' : $('sourceFilter').value === 'anim' && animIncomplete() ? `后台正在识别动图（已检查 ${animInfo.done} / ${animInfo.total} 张），认出来的会自动出现在这里` : $('sourceFilter').value === 'tomato' && !activeFilterList().some(f => f.key !== 'source') ? '还没有认出混淆图：网格里显示过的图会在后台检查是不是小番茄混淆图（每张只查一次），认出来的会自动出现在这里；没认出来的可以在大图里点「解混淆」' : similarState ? '没有找到相似的图：可以在上方把「相似程度」改成「宽松」试试；后台相似图索引没建完时，没算到的图也找不到' : activeFilterList().length ? '没有符合筛选条件的图片（可以在上方关掉几个筛选条件，或点「重置」）'
       : (lastScannedFolder ? '这个文件夹里没有找到图片（图片在子文件夹里的话，勾上「包含子目录」再点「扫描 / 刷新」）' : '还没有选图库：点左上角「选择图库目录」开始，或者把图片拖进来查看元数据');
     refreshCheckedUI(); return;
@@ -3219,9 +3350,11 @@ function renderGrid(opts) {
     return sep + `<div class='card ${selectedItem && selectedItem.id === it.id ? 'active' : ''} ${checkedIds.has(it.id) ? 'checked' : ''} ${it.starred ? 'starred' : ''} ${starOnly && !it.starred ? 'unstarred' : ''} ${it.is_target ? 'sim-target' : ''}' data-id='${it.id}'${cardStyle} draggable='true' onclick='onCardClick(event, ${idx}, this)' ondblclick='onCardDblClick(event, ${idx}, this)'><div class='thumb-box'${boxAttr}><img src='${thumbUrl(it)}' loading='lazy' alt='' draggable='false' /><span class='sel-box' title='勾选 / 取消勾选' onclick='onSelBoxClick(event, ${idx})'></span><span class='star-badge ${it.starred ? 'on' : ''}' title='星标 / 取消星标' onclick='event.stopPropagation();toggleStarIdx(${idx})'>${ico('star')}</span><span class='badge b-${esc(it.source)}'>${SOURCE_LABEL[it.source] || esc(it.source)}${animTag}</span>${oriBadge}${it.sender_qq ? `<span class='qq-badge ${fav ? 'is-fav' : ''}' title='${esc(qqTip)}' onclick='event.stopPropagation();filterByCardQq(${idx})'>${fav ? ico('pin', 'sm') : ''}${esc(senderLabel(it))}</span>` : ''}</div><div class='card-foot' title='${esc(it.path)}'>${esc(it.name)}</div>${it.lib ? `<div class='card-lib' title='这张图在图库「${esc(it.lib)}」里（不是现在打开的图库）'>${ico('folder', 'sm')}<span>${esc(it.lib)}</span></div>` : ''}${it.model ? `<div class='card-model' title='${modelTip}' onclick='event.stopPropagation();filterByCardModel(${idx})'>${ico('cube', 'sm')}<span>${esc(it.model)}</span></div>` : ''}</div>`;
   }).join('');
   const totalPages = Math.max(1, Math.ceil(totalMatched / pageSize));
-  pager.style.display = totalPages > 1 ? 'flex' : 'none';
-  $('pageInput').value = String(currentPage);
+  pager.style.display = $('pagerTop').style.display = totalPages > 1 ? 'flex' : 'none';
+  $('pageInput').value = $('pageInputTop').value = String(currentPage);
   $('pageInfo').textContent = `/ ${totalPages} 页（每页 ${pageSize} 张）`;
+  $('pageInfoTop').textContent = `/ ${totalPages} 页`;
+  $('pagerTop').classList.toggle('alone', !(grid.firstElementChild && grid.firstElementChild.classList.contains('date-sep')));
   const sortVal2 = $('sortSelect').value;
   $('jumpDate').disabled = !(sortVal2 === 'new' || sortVal2 === 'old');
   refreshCheckedUI();
@@ -3313,9 +3446,9 @@ function changePage(delta) { gotoPage(currentPage + delta); }
 function gotoPage(n) {
   const total = totalPagesNow();
   if (!isFinite(n)) n = total;
-  if (!(n >= 1)) { $('pageInput').value = String(currentPage); return; }
+  if (!(n >= 1)) { $('pageInput').value = $('pageInputTop').value = String(currentPage); return; }
   n = Math.min(total, Math.max(1, Math.floor(n)));
-  if (n === currentPage) { $('pageInput').value = String(currentPage); return; }
+  if (n === currentPage) { $('pageInput').value = $('pageInputTop').value = String(currentPage); return; }
   currentPage = n; runQuery(); document.querySelector('.gallery-wrap').scrollTop = 0;
 }
 async function jumpToDate() {
@@ -3688,12 +3821,13 @@ function refreshCheckedUI() {
 }
 function onGlobalKey(e) {
   if (isModalOpen()) {
-    if (e.key === 'Escape' && $('choiceModal').style.display === 'none') { if ($('qceModal').style.display !== 'none') closeQceSettings(); if ($('phModal').style.display !== 'none') { if (phView === 'list') closePhModal(); else renderPhList(); } ['healthModal', 'helpModal', 'guideModal'].forEach(closeModal); }
+    if (e.key === 'Escape' && $('choiceModal').style.display === 'none') { if ($('qceModal').style.display !== 'none') closeQceSettings(); if ($('phModal').style.display !== 'none') { if (phView === 'list') closePhModal(); else renderPhList(); } ['healthModal', 'helpModal', 'guideModal', 'appModal'].forEach(closeModal); if ($('pairAskModal').style.display !== 'none') closePairAsk(); }
     return;
   }
   if (e.key === 'Escape' && isQceMenuOpen()) { closeQceMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && isFolderFavMenuOpen()) { closeFolderFavMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && isOptMenuOpen()) { closeOptMenu(); e.preventDefault(); return; }
+  if (e.key === 'Escape' && isPhoneMenuOpen()) { closePhoneMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && isStarScopeMenuOpen()) { closeStarScopeMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && isViewMenuOpen()) { closeViewMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && document.querySelector('.side-dd.open')) { closeSideDd(); e.preventDefault(); return; }
@@ -4080,7 +4214,7 @@ const lbView = { scale: 1, tx: 0, ty: 0, fit: true, natW: 0, natH: 0, drag: null
 function openCardInLightbox(idx, cardEl) { selectCard(idx, cardEl); openLightbox(); }
 function openLightbox() {
   if (!selectedItem) { const c = document.querySelector('#grid .card'); if (!c) return; selectCard(0, c); }
-  hideScanGuide(); closeFolderFavMenu(); closeOptMenu(); closeStarScopeMenu(); closeViewMenu(); closeSideDd(); if (isQceMenuOpen()) closeQceMenu(); // 气泡和下拉菜单不能浮在大图上（审查 B14）
+  hideScanGuide(); closeFolderFavMenu(); closeOptMenu(); closeStarScopeMenu(); closeViewMenu(); closePhoneMenu(); closeSideDd(); if (isQceMenuOpen()) closeQceMenu(); // 气泡和下拉菜单不能浮在大图上（审查 B14）
   lbOpen = true;
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); // 焦点留在下面的按钮上时 Enter 会误触它
   lbInfoOn = infoDefaultFor(selectedItem); // 有元数据一律打开；无元数据按记住的开关（见 applyInfoRule）
@@ -4529,7 +4663,7 @@ let qceActivePoll = null;
 let qceQrShownVer = 0, qceQrAutoOpened = false, qceQrLastAutoVer = 0;
 let qceStatus = null, qceBusy = '', qceJobSeen = null, qceGroups = [], qceGroupChecked = new Set(), qceGroupsApiUp = false, qceGroupsLoaded = false;
 
-function isModalOpen() { return ['qceModal', 'choiceModal', 'healthModal', 'helpModal', 'guideModal', 'phModal'].some(id => $(id).style.display !== 'none'); }
+function isModalOpen() { return ['qceModal', 'choiceModal', 'healthModal', 'helpModal', 'guideModal', 'phModal', 'pairAskModal'].some(id => $(id).style.display !== 'none'); }
 function closeModal(id) { const m = $(id); if (m) m.style.display = 'none'; }
 function openHelp() { $('helpModal').style.display = 'flex'; renderUpdateBox(); }
 
