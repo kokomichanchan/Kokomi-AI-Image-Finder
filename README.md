@@ -30,7 +30,7 @@
 - ⭐ **星标**：收藏喜欢的图，按收藏时间排
 - 🚫 **过滤图**：参数被换成 `👻👻👻`、`Cleaned` 这类占位内容的图，可以单独收起来
 - 🗑️ **删除和回收站**：删错了一天内能还原
-- 📱 **手机上看**：同一个 Wi-Fi，手机浏览器扫个码就能翻电脑里的图库（安卓 App 即将发布）
+- 📱 **手机上看**：同一个 Wi-Fi，手机浏览器扫个码就能翻电脑里的图库；也有[安卓 App](https://github.com/kokomichanchan/Kokomi-AI-Image-Finder-Android)（[Gitee 镜像](https://gitee.com/kokomichan/Kokomi-AI-Image-Finder-Android)）
 - 💬 **QQ 聊天图片**：自动找到 QQ 的图片位置；配合 QCE 还能看到每张图是谁、在哪个群发的
 - ⚡ **快**：37 万张的图库，切换只要几秒
 
