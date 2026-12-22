@@ -40,7 +40,7 @@ namespace TiefseeFilterApp
                 if (starKeys.ContainsKey(StarKeyOf(r)) && (root == null || r.path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) && seen.Add(r)) res.Add(r);
             Dictionary<string, ImageRecord> byPath, byMd5;
             lock (_stateLock) { byPath = _recByPath; byMd5 = _recByMd5; }
-            foreach (var e in GetSimGlobal(false))
+            foreach (var e in SimGlobalForStars())
             {
                 if (e.Removed || !starKeys.ContainsKey(StarKeyOfSimEntry(e))) continue;
                 if (root != null && !e.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase) && !e.HashPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
@@ -79,7 +79,7 @@ namespace TiefseeFilterApp
             foreach (var f in favs) roots.Add(f == null || string.IsNullOrEmpty(f.path) ? null : StarScopeRoot(f.path));
             var perLib = new int[roots.Count];
             if (starKeys.Count > 0)
-                foreach (var e in GetSimGlobal(false))
+                foreach (var e in SimGlobalForStars())
                 {
                     if (e.Removed) continue;
                     string sk = StarKeyOfSimEntry(e);

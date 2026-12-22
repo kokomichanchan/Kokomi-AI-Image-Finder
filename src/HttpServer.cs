@@ -209,7 +209,8 @@ namespace TiefseeFilterApp
                 if (path == "/api/month_folders") { SendJson(ns, GetMonthFolders()); return; }
                 if (path == "/api/qq_detect") { SendJson(ns, DetectQqData()); return; }
                 if (path == "/api/update_status") { SendJson(ns, GetUpdateStatus()); return; }
-                if (path == "/api/tiefsee_detect") { SendJson(ns, DetectTiefseeForUi()); return; }
+                if (path == "/api/tiefsee_detect") { SendJson(ns, DetectTiefseeForUi(ParseQueryInt(query, "quick", 0) == 1)); return; }
+                if (path == "/api/tiefsee_env") { SendJson(ns, TiefseeEnvForUi()); return; }
                 if (path == "/api/qce/find") { SendJson(ns, FindQceForUi()); return; }
                 if (path == "/api/qce/status") { SendJson(ns, GetQceStatus()); return; }
                 if (path == "/api/qce/qr")
@@ -225,12 +226,12 @@ namespace TiefseeFilterApp
                 {
                     var rec = GetRecordById(ParseQueryInt(query, "id", -1));
                     string fileName, error;
-                    byte[] png = BuildMetadataPng(rec, out fileName, out error);
+                    byte[] png = BuildMetadataPng(rec != null ? MetaOf(rec) : null, out fileName, out error); // 自己没有参数、有带参数的同一张图：导出那份
                     if (png == null) { SendStatus(ns, 404, error ?? "导出失败"); return; }
                     SendBytes(ns, 200, "image/png", png, "Cache-Control: no-store\r\nContent-Disposition: " + BuildAttachmentDisposition(fileName) + "\r\n");
                     return;
                 }
-                if (path == "/api/facets") { SendJson(ns, GetFacets()); return; }
+                if (path == "/api/facets") { SendJson(ns, GetFacets(GetQueryParam(query, "source"))); return; }
                 if (path == "/api/star_scopes") { SendJson(ns, GetStarScopes()); return; } // 星标按钮旁的下拉：各图库的星标张数
                 if (path == "/api/thumb")
                 {
@@ -251,9 +252,14 @@ namespace TiefseeFilterApp
                 {
                     var rec = GetRecordById(ParseQueryInt(query, "id", -1));
                     if (rec == null) { SendJson(ns, new Dictionary<string, object> { { "error", "记录不存在，请刷新后重试" } }); return; }
-                    var detail = BuildPromptDetail(rec);
-                    detail["raw"] = rec.prompt ?? "";
-                    try { detail["tok"] = BuildTokenCounts(rec, detail); } catch (Exception ex) { LogWarn("计算提示词 token 数失败：" + ex.Message); } // 列表接口不再带完整提示词（审查 P6），复制全文 / 原始文本从这里取
+                    var twin = TwinOf(rec); // 自己没有参数、有带参数的同一张图：显示那份的参数，并写明是哪一份
+                    var src = twin ?? rec;
+                    var detail = BuildPromptDetail(src);
+                    detail["id"] = rec.id;
+                    detail["raw"] = src.prompt ?? "";
+                    if (twin != null) { detail["borrowed"] = new Dictionary<string, object> { { "name", twin.name }, { "path", twin.path }, { "size", twin.size }, { "lib", TwinLibOf(SameOf(rec)) } }; }
+                    if (rec.origin_tag != "drop") { try { detail["same_prompt"] = SamePromptEntries(rec).Count; } catch (Exception ex) { LogWarn("数同提示词的图失败：" + ex.Message); } }
+                    try { detail["tok"] = BuildTokenCounts(src, detail); } catch (Exception ex) { LogWarn("计算提示词 token 数失败：" + ex.Message); } // 列表接口不再带完整提示词（审查 P6），复制全文 / 原始文本从这里取
                     SendJson(ns, detail);
                     return;
                 }
@@ -261,7 +267,7 @@ namespace TiefseeFilterApp
                 {
                     var rec = GetRecordById(ParseQueryInt(query, "id", -1));
                     string fileName = null;
-                    byte[] json = rec != null ? ExportComfyWorkflow(rec, out fileName) : null;
+                    byte[] json = rec != null ? ExportComfyWorkflow(MetaOf(rec), out fileName) : null;
                     if (json == null) { SendStatus(ns, 404, "该图片没有可导出的 ComfyUI 工作流"); return; }
                     SendBytes(ns, 200, "application/json; charset=utf-8", json, "Cache-Control: no-store\r\nContent-Disposition: " + BuildAttachmentDisposition(fileName) + "\r\n");
                     return;
@@ -269,14 +275,14 @@ namespace TiefseeFilterApp
                 if (path == "/api/scan_status")
                 {
                     Dictionary<string, object> payload;
-                    List<ImageRecord> recsNow;
+                    List<ImageRecord> recsNow, recsAll; Dictionary<string, int> statsNow; int dataVer, watchVer;
                     lock (_stateLock)
                     {
-                        recsNow = _scanning ? null : _records;
+                        recsNow = _scanning ? null : _records; recsAll = _records; statsNow = _stats; dataVer = _dataVersion; watchVer = _watchVersion;
                         payload = new Dictionary<string, object>
                         {
                             { "scanning", _scanning }, { "total", _total }, { "done", _done },
-                            { "deduped", _dedupedCount }, { "stats", StatsWithPhLocked(_stats) }, { "version", _dataVersion }, { "sync_notice", _lastSyncNotice }, { "notice_seq", _syncNoticeSeq },
+                            { "deduped", _dedupedCount }, { "version", _dataVersion }, { "sync_notice", _lastSyncNotice }, { "notice_seq", _syncNoticeSeq },
                             // 前端据此判断后台是否已有该目录的数据（有则打开网页时不重扫），并同步复选框
                             { "folder", _currentFolder ?? "" }, { "recursive", _currentRecursive }, { "stealth", _currentStealth },
                             { "fast_alpha", _currentFastAlpha }, { "dedupe", _currentDedupe },
@@ -289,14 +295,18 @@ namespace TiefseeFilterApp
                             { "tomato_version", _tomatoVersion },   // 后台新认出了小番茄混淆图：网页刷新这一页的缩略图和标注
                             { "sim_done", _simDone }, { "sim_total", _simTotal }, { "sim_running", _simRunning }, { "sim_enabled", _config.sim_index },
                             { "sim_all_done", _simAllDone }, { "sim_all_total", _simAllTotal },
+                            // 同一张图（SameImage.cs）：分组有变化时 same_version 加 1，网页刷新列表和张数
+                            { "same_version", _sameVersion }, { "same_running", _sameRunning }, { "same_done", _sameDone }, { "same_total", _sameTotal },
                             // 动图识别进度：来源下拉「动图」的张数；网页正在看动图时 anim_version 变了就刷新
                             { "anim_count", _animCount }, { "anim_done", _animDone }, { "anim_total", _animTotal }, { "anim_running", _animRunning }, { "anim_version", _animVersion },
                             // 过滤图：规则 / 例外 / 参数变了 ph_version 就变，网页据此刷新计数和「过滤图」列表
-                            { "ph_version", _phVer }, { "ph_filter", _config.ph_filter }, { "ph_params_done", _prmDone }, { "ph_params_total", _prmTotal }, { "ph_params_running", _prmRunning },
+                            { "ph_version", _phVer + _prmStatVer }, { "ph_filter", _config.ph_filter }, { "ph_params_done", _prmDone }, { "ph_params_total", _prmTotal }, { "ph_params_running", _prmRunning },
+                            { "gen_version", _genVer }, // NAI 生成方式（图生图 / 重绘 / 参考 / Vibe）：后台又读出了一批
                             // 后台换了新版本（部署 / 升级后）：旧网页据此提示刷新
                             { "run_id", RunId }, { "build", KokomiBuild.BuildInfo.BuiltAt }, { "app_version", AppVersionText }
                         };
                     }
+                    payload["stats"] = StatsWithPh(statsNow, recsAll, dataVer, watchVer);
                     if (recsNow != null) payload["tomato_count"] = TomatoCountIn(recsNow); // 来源下拉「混淆图 (N)」：当前图库里认出的混淆图张数（扫描中不给，网页保留上次的）
                     payload["data_warnings"] = GetDataWarnings();
                     payload["fav_counts"] = GetFavCounts();
@@ -306,6 +316,7 @@ namespace TiefseeFilterApp
                 if (path == "/api/img")
                 {
                     var rec = GetRecordById(ParseQueryInt(query, "id", -1));
+                    if (ParseQueryInt(query, "par", 0) == 1) rec = TakeOutOf(rec); // 拖出去 / 下载 / 手机上分享：给带参数的那一份（只认 par=1：旧版手机 App 不知道会带参数，照旧给它自己那份）
                     if (rec == null || !File.Exists(rec.path)) { SendStatus(ns, 404, "Not Found"); return; }
                     byte[] imgBytes = null; string imgMime = null, imgName = null;
                     if (ParseQueryInt(query, "raw", 0) != 1 && IsTomatoRecord(rec)) // 小番茄混淆图：预览 / 大图 / 拖出都给还原后的 PNG（raw=1 = 原文件）
@@ -319,9 +330,8 @@ namespace TiefseeFilterApp
                     SendBytes(ns, 200, imgMime, imgBytes, "Cache-Control: private, max-age=600\r\nContent-Disposition: " + disp + "\r\n");
                     return;
                 }
-                if (path == "/api/ph_rules" && method == "GET") { SendJson(ns, GetPhRulesPayload()); return; }   // 过滤图规则（PlaceholderFilter.cs）
-                if (path == "/api/ph_explain") { SendJson(ns, ExplainPh(GetRecordById(ParseQueryInt(query, "id", -1)))); return; } // 这张图为什么（没）被过滤
-                if (path == "/api/drag_info") { SendJson(ns, GetDragInfo(GetRecordById(ParseQueryInt(query, "id", -1)))); return; }
+                if (path == "/api/ph_rules" && method == "GET") { SendJson(ns, GetPhRulesPayload(ParseQueryInt(query, "quick", 0) == 1)); return; }   // 过滤图规则（PlaceholderFilter.cs）
+                if (path == "/api/drag_info") { SendJson(ns, GetDragInfo(TakeOutOf(GetRecordById(ParseQueryInt(query, "id", -1))))); return; }
                 if (path == "/api/img_dims") { SendJson(ns, GetImageDims(GetRecordById(ParseQueryInt(query, "id", -1)))); return; }   // 分辨率（右栏 / 大图信息栏）
                 SendStatus(ns, 404, "Not Found");
                 return;
@@ -364,6 +374,7 @@ namespace TiefseeFilterApp
                 if (path == "/api/ph_exception") { SendJson(ns, SetPhException(body)); return; }
                 if (path == "/api/ph_switch") { SendJson(ns, SavePhRules(new Dictionary<string, object> { { "filter_on", GetBodyBool(body, "on", false) } })); return; } // 只开关过滤（手机用，改不了规则）
                 if (path == "/api/ph_reset") { SendJson(ns, ResetPhRules()); return; }
+                if (path == "/api/tiefsee_store") { SendJson(ns, OpenTiefseeStorePage()); return; }
                 if (path == "/api/tiefsee_set") { SendJson(ns, SetTiefseePath(GetBodyStr(body, "path", ""))); return; }
                 if (path == "/api/qq_pick_root")
                 {
@@ -418,8 +429,7 @@ namespace TiefseeFilterApp
                 {
                     var qi = DetectQce(_config.qce_dir);
                     if (qi.Edition == "unknown") { SendJson(ns, new Dictionary<string, object> { { "error", "还没有设置 QCE 所在文件夹" } }); return; }
-                    try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + qi.Dir + "\"") { UseShellExecute = true }); } catch { }
-                    SendJson(ns, new Dictionary<string, object> { { "ok", true } });
+                    SendJson(ns, OpenFolderInExplorer(qi.Dir));
                     return;
                 }
                 if (path == "/api/qce/start") { SendJson(ns, StartQce(GetBodyBool(body, "close_qq", false), GetBodyBool(body, "keep_qq", false))); return; }
@@ -480,6 +490,7 @@ namespace TiefseeFilterApp
                 if (path == "/api/copy_image" || path == "/api/copy_tomato")
                 {
                     var crec = GetRecordById(GetBodyInt(body, "id", -1));
+                    if (path == "/api/copy_image") crec = TakeOutOf(crec); // 有带参数的同一张图：复制那一份
                     if (crec != null && IsTomatoRecord(crec))
                     {
                         // 本身就是混淆图：复制图片 = 复制还原后的图；复制混淆图 = 把还原后的图重新混淆成 PNG
@@ -496,7 +507,7 @@ namespace TiefseeFilterApp
                     return;
                 }
                 if (path == "/api/takoma_focus") { SendJson(ns, FocusTakoma()); return; } // 左上角 Takoma 图标：已开着就切过去，没开再新开
-                if (path == "/api/takoma_import") { SendJson(ns, ImportToTakoma(GetRecordById(GetBodyInt(body, "id", -1)))); return; } // 复制图片 → 切到 Takoma → 替用户按 Ctrl+V
+                if (path == "/api/takoma_import") { SendJson(ns, ImportToTakoma(TakeOutOf(GetRecordById(GetBodyInt(body, "id", -1))))); return; } // 复制图片 → 切到 Takoma → 替用户按 Ctrl+V
                 if (path == "/api/tomato_flags") { SendJson(ns, GetTomatoFlags(GetBodyIntList(body, "ids"))); return; }
                 if (path == "/api/tomato_mark") { SendJson(ns, MarkTomato(GetRecordById(GetBodyInt(body, "id", -1)), GetBodyBool(body, "tomato", false))); return; }
                 if (path == "/api/drop_untomato") { SendJson(ns, ForceUntomatoDrop(GetRecordById(GetBodyInt(body, "id", -1)))); return; } // 拖入的图手动解混淆
@@ -520,6 +531,7 @@ namespace TiefseeFilterApp
                 {
                     var rec = GetRecordById(GetBodyInt(body, "id", -1));
                     if (rec == null || !File.Exists(rec.path)) { SendJson(ns, new Dictionary<string, object> { { "error", "未找到该图片文件，请点刷新重新同步" } }); return; }
+                    if (NeedInstallTiefsee(body)) { SendJson(ns, new Dictionary<string, object> { { "need_tiefsee", true } }); return; }
                     string viewPath = rec.path;
                     if (IsTomatoRecord(rec)) { try { viewPath = WriteTomatoRestoredFile(rec) ?? rec.path; } catch { } } // 混淆图：打开还原后的图
                     try { bool used = LaunchViewer(viewPath, GetBodyBool(body, "use_tiefsee", _config.use_tiefsee)); SendJson(ns, new Dictionary<string, object> { { "ok", true }, { "used_tiefsee", used }, { "tiefsee_exe", _config.tiefsee_exe ?? "" } }); }
@@ -528,14 +540,20 @@ namespace TiefseeFilterApp
                 }
                 if (path == "/api/open_filtered_tiefsee")
                 {
-                    var targets = ResolveTargetRecords(ParseFilterSpec(body), GetBodyIntList(body, "ids"));
+                    if (NeedInstallTiefsee(body)) { SendJson(ns, new Dictionary<string, object> { { "need_tiefsee", true } }); return; }
+                    var vspec = ParseFilterSpec(body); var vids = GetBodyIntList(body, "ids");
+                    var targets = ResolveTargetRecords(vspec, vids);
+                    // 网格里叠起来的相同的图，翻看时也只看最上面那张（展开着的照常全部看）
+                    if (vspec.stack && vids.Count == 0 && vspec.similar_to <= 0 && vspec.same_image_to <= 0 && vspec.ph_rule == null && !string.Equals(vspec.source, "trash", StringComparison.OrdinalIgnoreCase)) { Dictionary<ImageRecord, StackInfo> vi; Dictionary<int, ImageRecord> vh; targets = StackRecords(targets, vspec.open_stacks, out vi, out vh); }
                     SendJson(ns, OpenFilteredInViewer(targets, GetBodyInt(body, "selected_id", -1), GetBodyStr(body, "selected_path", ""), GetBodyInt(body, "fallback_id", -1), GetBodyBool(body, "use_tiefsee", _config.use_tiefsee)));
                     return;
                 }
                 if (path == "/api/batch_export")
                 {
                     var ids = GetBodyIntList(body, "ids");
-                    SendJson(ns, BatchExportMatched(GetBodyStr(body, "mode", "copy"), ResolveTargetRecords(ParseFilterSpec(body), ids), ids.Count > 0, GetBodyStr(body, "target_dir", "").Trim(), GetBodyInt(body, "expected_count", -1)));
+                    var xl = ResolveTargetRecords(ParseFilterSpec(body), ids);
+                    if (GetBodyBool(body, "same_one", false) && GetBodyStr(body, "mode", "copy") != "move") xl = OnePerSame(xl); // 相同的图只复制一份
+                    SendJson(ns, BatchExportMatched(GetBodyStr(body, "mode", "copy"), xl, ids.Count > 0, GetBodyStr(body, "target_dir", "").Trim(), GetBodyInt(body, "expected_count", -1)));
                     return;
                 }
                 // 批量复制 / 移动先选目标文件夹，前端再弹确认框（写清张数、条件、目标），确认后带着 target_dir 与 expected_count 执行
@@ -554,11 +572,12 @@ namespace TiefseeFilterApp
                 if (path == "/api/count")
                 {
                     var ids = GetBodyIntList(body, "ids");
-                    SendJson(ns, new Dictionary<string, object> { { "count", ResolveTargetRecords(ParseFilterSpec(body), ids).Count } });
+                    var cl = ResolveTargetRecords(ParseFilterSpec(body), ids);
+                    SendJson(ns, new Dictionary<string, object> { { "count", cl.Count }, { "count_one", OnePerSame(cl).Count } }); // count_one：相同的图只算一份
                     return;
                 }
-                if (path == "/api/open_folder") { string dir = GetBodyStr(body, "dir", ""); if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) try { Process.Start("explorer.exe", "\"" + dir + "\""); } catch { } SendJson(ns, new Dictionary<string, object> { { "ok", true } }); return; }
-                if (path == "/api/reveal") { var rec = GetRecordById(GetBodyInt(body, "id", -1)); if (rec != null && File.Exists(rec.path)) try { Process.Start("explorer.exe", "/select,\"" + rec.path + "\""); } catch { } SendJson(ns, new Dictionary<string, object> { { "ok", true } }); return; }
+                if (path == "/api/open_folder") { string dir = GetBodyStr(body, "dir", ""); SendJson(ns, OpenFolderInExplorer(dir)); return; }
+                if (path == "/api/reveal") { var rec = GetRecordById(GetBodyInt(body, "id", -1)); SendJson(ns, RevealInExplorer(rec == null ? "" : rec.path)); return; }
                 if (path == "/api/shutdown") { SendJson(ns, new Dictionary<string, object> { { "ok", true } }); ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(120); ShutdownApp(); }); return; }
             }
             SendStatus(ns, 404, "Not Found");

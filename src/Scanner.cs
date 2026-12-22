@@ -77,6 +77,7 @@ namespace TiefseeFilterApp
             if (restore != null)
             {
                 LogInfo("切回 10 分钟内看过的图库，直接显示 " + restore.Records.Count + " 张，后台核对文件夹：" + folder);
+                ScheduleTomatoMeta(12000);
                 ScheduleSimIndex(15000);
                 ScheduleAnimIndex(3000); ScheduleMetaRecheck(8000);
                 SchedulePrmIndex(6000);
@@ -454,13 +455,14 @@ namespace TiefseeFilterApp
 
         private static ImageRecord NewRecordFromCache(FileInfo fi, CacheEntry ce, string qq)
         {
+            ce = TomatoCe(fi.FullName, ce); // 混淆图：原文件里读不出参数、还原后读得出的，按还原后的算
             var r = new ImageRecord
             {
                 path = string.Equals(ce.p, fi.FullName, StringComparison.Ordinal) ? ce.p : fi.FullName, // 与缓存共用同一个路径字符串
                 name = fi.Name, sender_qq = string.IsNullOrEmpty(qq) ? "" : string.Intern(qq),
                 origin_tag = string.Intern(GetOriginTag(fi.FullName)), mtime = fi.LastWriteTimeUtc.Ticks, size = fi.Length
             };
-            r.md5 = ExtractNtqqMd5Key(r.path);
+            r.md5 = ExtractNtqqMd5Key(r.path); r.tomatoMeta = ce.tomato;
             string pr = ce.pr ?? "";
             if (ce.lower != null && ReferenceEquals(ce.lowerFor, pr))
             {
@@ -488,6 +490,11 @@ namespace TiefseeFilterApp
             };
             r.md5 = ExtractNtqqMd5Key(r.path);
             SetRecordText(r, meta.Source, meta.Model, meta.Prompt);
+            if (r.source == "none")
+            {
+                var t = TomatoMetaFor(r.path, r.mtime, r.size);
+                if (t != null) { SetRecordText(r, t.src, t.mdl, t.pr); r.tomatoMeta = true; }
+            }
             return r;
         }
 
@@ -536,6 +543,7 @@ namespace TiefseeFilterApp
                 var emptyChunks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
                 // 缓存命中的记录构建是纯 CPU 计算、彼此独立：分块并行（65 万个文件单线程要 9 秒多）
+                if (fileInfos.Count > 0) // 空文件夹：Partitioner 不接受 0 个，会报错中断，张数停在上一个图库
                 Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, fileInfos.Count, 4096), delegate(Tuple<int, int> range)
                 {
                     int hits = 0;
@@ -637,6 +645,8 @@ namespace TiefseeFilterApp
                 mark("去重");
                 ApplySourceArchive(finalList); // 首发者 / 昵称 / 群（档案优先于旧映射）
                 mark("来源档案");
+                PhPrewarm(finalList); // 过滤规则先判完再给网页用，免得第一次翻页时等
+                mark("过滤规则");
                 var byId = new Dictionary<int, ImageRecord>(finalList.Count);
                 foreach (var r in finalList) { r.id = Interlocked.Increment(ref _nextRecordId); byId[r.id] = r; }
 
@@ -659,8 +669,11 @@ namespace TiefseeFilterApp
                 mark("回收内存");
                 LogInfo(string.Format("扫描完成 {0}：文件 {1}，缓存命中 {2}，新解析 {3}，去重合并 {4}，结果 {5} 张，耗时 {6:F1} 秒（其中枚举 {7} ms），回收后托管内存 {8} MB；分步 ms：{9}",
                     folder, totalFiles, totalFiles - toParse.Count, toParse.Count, deduped, finalList.Count, secs, enumMs, liveMb, lap.ToString().Trim()));
+                ScheduleSameView(0); // 以前比出来的「同一张图」马上用上（新的等指纹算完再比）
                 ScheduleAnimIndex(5000); ScheduleMetaRecheck(8000);
-                SchedulePrmIndex(8000); // 过滤图要用的参数（尺寸 / 步数 / 种子 / 软件……） // 动图识别只读文件头，5 秒后就开始：15 秒后再在后台静默算相似图指纹，不跟刚打开的页面抢资源
+                SchedulePrmIndex(8000); // 过滤图要用的参数（尺寸 / 步数 / 种子 / 软件……）
+                ScheduleTomatoMeta(12000); // 以前认出来的混淆图：还原后再读一次参数
+                ScheduleSimIndex(15000); // 动图识别只读文件头，5 秒后就开始；相似图指纹和「同一张图」15 秒后再在后台静默算，不跟刚打开的页面抢资源（v1.43~v1.50 这一行丢了：图库没有新图进来就一直不算）
             }
             catch (Exception ex)
             {
@@ -673,6 +686,7 @@ namespace TiefseeFilterApp
         // 大图库扫描完会留下几百 MB 的临时对象。以前每次扫描完立刻做一次「压缩大对象堆」的完整回收，程序会整个停住 1.5~2 秒，
         // 正好卡在切换图库后网页第一次显示的时候。现在：只有文件数多（≥ 5 万）的扫描才做，延后 20 秒、并且 10 分钟内最多一次。
         private static int _gcScheduled;
+        private static volatile int _lastQueryTick; // 上一次查询列表的时间（Environment.TickCount）
         private static DateTime _lastCompactingGc = DateTime.MinValue;
 
         private static void ScheduleCompactingGc(int fileCount)
@@ -685,6 +699,8 @@ namespace TiefseeFilterApp
                 try
                 {
                     Thread.Sleep(20000);
+                    // 正在翻页 / 点来点去时先不做（会停住 1~2 秒）：等 6 秒没有新的查询，最多等 3 分钟
+                    for (int k = 0; k < 90 && _running && unchecked(Environment.TickCount - _lastQueryTick) < 6000; k++) Thread.Sleep(2000);
                     bool busy;
                     lock (_stateLock) { busy = _scanning; }
                     if (busy) return;   // 又开始扫描了：等那次扫描结束再安排

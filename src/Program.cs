@@ -196,6 +196,7 @@ namespace TiefseeFilterApp
                 else if (a.Equals("--autostart", StringComparison.OrdinalIgnoreCase)) { _startedByAutoStart = true; _openBrowserOnStart = false; }   // 开机自动启动（AutoStart.cs）
                 else if (a.Equals("--dev", StringComparison.OrdinalIgnoreCase)) _devMode = true;
                 else if (a.Equals("--update-no-github", StringComparison.OrdinalIgnoreCase)) _updNoGithubForTest = true;
+                else if (a.StartsWith("--tiefsee-only=", StringComparison.OrdinalIgnoreCase)) _tiefseeOnlyForTest = a.Substring(15).Trim('"');
                 else if (a.Equals("--lan-loopback", StringComparison.OrdinalIgnoreCase)) _lanLoopbackForTest = true;   // 测试手机访问：只监听本机（不弹防火墙提示，手机经 adb reverse 连进来）   // 测试检查更新的 Gitee 备用
                 else if (a.StartsWith("--trash-seconds=", StringComparison.OrdinalIgnoreCase) && int.TryParse(a.Substring(16), out p) && p > 0) _trashSecondsOverride = p;
                 else if (a.StartsWith("--warm-seconds=", StringComparison.OrdinalIgnoreCase) && int.TryParse(a.Substring(15), out p) && p > 0) _warmKeepSecondsOverride = p;
@@ -403,7 +404,7 @@ namespace TiefseeFilterApp
             WaitForLock(_starLock, 1000, "星标");
             WaitForLock(_configLock, 1000, "配置");
             FlushSourceArchiveOnExit(1500);
-            CancelSimIndex(); FlushSimIndex(); CancelAnimIndex(); FlushAnimIndex(); CancelPrmIndex(); FlushPrmIndex();
+            CancelSimIndex(); FlushSimIndex(); CancelAnimIndex(); FlushAnimIndex(); CancelPrmIndex(); FlushPrmIndex(); FlushSameIndex();
             // 清理「Tiefsee 翻看」的硬链接队列：最多花 1.5 秒，剩下的下次启动时清理
             CleanupViewDirs(1500);
             try
@@ -471,6 +472,12 @@ namespace TiefseeFilterApp
             {
                 string localTiefsee = Path.Combine(AppDir, "Tiefsee.exe");
                 if (File.Exists(localTiefsee)) _config.tiefsee_exe = localTiefsee;
+            }
+            else if (StoreAppIdOf(_config.tiefsee_exe) != null && !File.Exists(_config.tiefsee_exe))
+            {
+                // 微软商店更新了 Tiefsee：文件夹名里的版本号变了，换成新的位置
+                var storeExes = StoreTiefseeExes();
+                if (storeExes.Count > 0) _config.tiefsee_exe = storeExes[0];
             }
             // QCE 自动开关是实验功能：之前已经设置过 QCE 目录的老用户保持打开，新用户默认关闭（审查 A1）；放在下面自动推测 QCE 目录之前
             if (_config.qce_auto_control == null) _config.qce_auto_control = !string.IsNullOrEmpty(_config.qce_dir);

@@ -41,6 +41,211 @@ namespace TiefseeFilterApp
         private static HashSet<string> _tomatoOldNeg;                         // 在 _tomatoLock 内访问
         private static bool NeedsTomatoRecheckLocked(ImageRecord r, string key) { return _tomatoOldNeg.Contains(key) && !string.IsNullOrEmpty(r.md5); }
 
+        // === 还原后读出来的参数（v2.0）===
+        // NAI 会把参数藏在像素里，混淆以后读不出来，还原后又能读到。以前只有拖进网页的图会再读一次，图库里的混淆图一直写「无数据」。
+        // 现在认出混淆图后从还原图里再读一次，存 tomato_meta.tsv（键 \t 解析版本 \t 来源 \t 模型 \t 提示词，读不出来的来源写 none；可以随时删，删了重新读）。
+        // 图片缓存（tiefsee_filter_cache.jsonl）不改：建记录、列全部图库时用 TomatoCe 换成一条「替身」，所以来源 / 模型 / 搜索 / 张数 / 详情都按还原后的参数算。
+        private static string TomatoMetaPath { get { return Path.Combine(AppDir, "tomato_meta.tsv"); } }
+        private static Dictionary<string, CacheEntry> _tomatoMeta;            // 键 → 参数（src = none 表示读过、没有），在 _tomatoLock 内访问
+        private static readonly HashSet<string> _tomatoMetaSkip = new HashSet<string>(StringComparer.Ordinal); // 这次运行里还原不出来的，不再反复试
+        private static volatile Dictionary<string, CacheEntry> _tomatoLive;   // 路径 → 替身，只有「现在认定是混淆图、还原后有参数」的；有变化时整个换新的
+        private static readonly List<ImageRecord> _tomatoSyncPending = new List<ImageRecord>(); // 只在 TomatoLoop 线程用
+
+        private static string TomatoEsc(string s) { return (s ?? "").Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\r", "\\r").Replace("\n", "\\n"); }
+        private static string TomatoUnesc(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.IndexOf('\\') < 0) return s ?? "";
+            var sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] != '\\' || i + 1 >= s.Length) { sb.Append(s[i]); continue; }
+                char c = s[++i];
+                sb.Append(c == 't' ? '\t' : c == 'r' ? '\r' : c == 'n' ? '\n' : c);
+            }
+            return sb.ToString();
+        }
+
+        private static void EnsureTomatoMetaLoadedLocked()
+        {
+            if (_tomatoMeta != null) return;
+            var d = new Dictionary<string, CacheEntry>(StringComparer.Ordinal);
+            try
+            {
+                if (File.Exists(TomatoMetaPath))
+                    foreach (string line in File.ReadLines(TomatoMetaPath, Encoding.UTF8))
+                    {
+                        string[] f = line.Split('\t');
+                        int ver;
+                        if (f.Length < 5 || f[0].Length == 0 || f[2].Length == 0 || !int.TryParse(f[1], out ver) || ver != CurrentModelVer) continue; // 识别方法改过：重新读
+                        d[f[0]] = new CacheEntry { src = f[2], mdl = TomatoUnesc(f[3]), pr = TomatoUnesc(f[4]) };
+                    }
+            }
+            catch (Exception ex) { LogWarn("读取混淆图参数记录失败（会重新读）：" + ex.Message); }
+            _tomatoMeta = d;
+        }
+
+        private static Dictionary<string, CacheEntry> TomatoLiveMap()
+        {
+            var live = _tomatoLive;
+            if (live != null) return live;
+            lock (_tomatoLock)
+            {
+                if (_tomatoLive != null) return _tomatoLive;
+                EnsureTomatoIndexLoadedLocked(); EnsureTomatoMetaLoadedLocked();
+                live = new Dictionary<string, CacheEntry>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in _tomatoMeta)
+                {
+                    bool on; long t, s;
+                    if (kv.Value.src == "none" || !_tomatoIndex.TryGetValue(kv.Key, out on) || !on) continue;
+                    int b2 = kv.Key.LastIndexOf('|'), b1 = b2 > 0 ? kv.Key.LastIndexOf('|', b2 - 1) : -1; // 键 = 小写路径|修改时间|大小
+                    if (b1 <= 0 || !long.TryParse(kv.Key.Substring(b1 + 1, b2 - b1 - 1), out t) || !long.TryParse(kv.Key.Substring(b2 + 1), out s)) continue;
+                    string p = kv.Key.Substring(0, b1);
+                    live[p] = new CacheEntry { p = p, t = t, s = s, mv = CurrentModelVer, src = kv.Value.src, mdl = kv.Value.mdl, pr = kv.Value.pr, tomato = true };
+                }
+                _tomatoLive = live;
+                return live;
+            }
+        }
+
+        /// <summary>这个文件是混淆图、还原后读得出参数时返回那份参数，否则 null。</summary>
+        private static CacheEntry TomatoMetaFor(string path, long mtime, long size)
+        {
+            var live = TomatoLiveMap(); CacheEntry t;
+            return live.Count > 0 && live.TryGetValue(path, out t) && t.t == mtime && t.s == size ? t : null;
+        }
+
+        /// <summary>缓存里是「无数据」、但还原后读得出参数的混淆图：换成替身；其它原样返回。</summary>
+        private static CacheEntry TomatoCe(string path, CacheEntry ce)
+        {
+            if (ce == null || ce.src != "none") return ce;
+            var t = TomatoMetaFor(path, ce.t, ce.s);
+            if (t == null) return ce;
+            if (string.IsNullOrEmpty(t.qq) && !string.IsNullOrEmpty(ce.qq)) t.qq = ce.qq;
+            return t;
+        }
+
+        // 认出来了、还没从还原图里读过参数的
+        private static bool NeedsTomatoMetaLocked(ImageRecord r, string key)
+        {
+            bool on;
+            if (r.source != "none" || !_tomatoIndex.TryGetValue(key, out on) || !on) return false;
+            EnsureTomatoMetaLoadedLocked();
+            return !_tomatoMeta.ContainsKey(key) && !_tomatoMetaSkip.Contains(key);
+        }
+
+        /// <summary>从还原后的 PNG 里读参数并记下来。读不了（临时文件写不进去等）时不记，下次再读。</summary>
+        private static void ReadTomatoMeta(string key, byte[] png)
+        {
+            string tmp = Path.Combine(TomatoOutDir, "meta_" + Guid.NewGuid().ToString("N") + ".png");
+            MetaResult m;
+            try
+            {
+                Directory.CreateDirectory(TomatoOutDir);
+                File.WriteAllBytes(tmp, png);
+                m = ClassifyMetadata(tmp, true, false);
+            }
+            finally { try { File.Delete(tmp); } catch { } }
+            if (m == null || m.ReadFailed) return;
+            var ce = new CacheEntry { src = string.IsNullOrEmpty(m.Source) ? "none" : m.Source, mdl = m.Model ?? "", pr = m.Prompt ?? "" };
+            lock (_tomatoLock)
+            {
+                EnsureTomatoMetaLoadedLocked();
+                _tomatoMeta[key] = ce; _tomatoLive = null;
+                try { File.AppendAllText(TomatoMetaPath, key + "\t" + CurrentModelVer + "\t" + ce.src + "\t" + TomatoEsc(ce.mdl) + "\t" + TomatoEsc(ce.pr) + "\r\n", new UTF8Encoding(false)); }
+                catch (Exception ex) { LogWarn("写入混淆图参数记录失败：" + ex.Message); }
+            }
+        }
+
+        /// <summary>把读出来的参数用到已经载入的记录上（标成「不是混淆图」时改回无数据），网页随后自己刷新。返回改了几张。</summary>
+        private static int SyncTomatoMeta(IEnumerable<ImageRecord> recs, int viewDelayMs)
+        {
+            int changed = 0;
+            lock (_stateLock)
+            {
+                Dictionary<string, int> stats = null;
+                foreach (var r in recs)
+                {
+                    var t = TomatoMetaFor(r.path, r.mtime, r.size);
+                    ImageRecord cur;
+                    if (_recByPath == null || !_recByPath.TryGetValue(r.path, out cur) || cur.mtime != r.mtime || cur.size != r.size) cur = null;
+                    foreach (var x in ReferenceEquals(cur, r) || cur == null ? new[] { r } : new[] { r, cur }) // 重新扫描过：现在列表里的是另一条记录
+                    {
+                        if (t != null ? x.source != "none" && !x.tomatoMeta : !x.tomatoMeta) continue;
+                        string was = x.source;
+                        x.neg_start = -1; // 先清掉：别的线程正在搜索时，负向的起点不能超出新文字
+                        SetRecordText(x, t != null ? t.src : "none", t != null ? t.mdl : "", t != null ? t.pr : "");
+                        x.tomatoMeta = t != null; x.prm = null; x.phVer = 0;
+                        changed++;
+                        if (!ReferenceEquals(x, cur) || was == x.source || _stats == null) continue;
+                        if (stats == null) stats = new Dictionary<string, int>(_stats, _stats.Comparer);
+                        int c;
+                        if (stats.TryGetValue(was, out c)) stats[was] = Math.Max(0, c - 1);
+                        stats.TryGetValue(x.source, out c); stats[x.source] = c + 1;
+                    }
+                }
+                if (stats != null) _stats = stats;
+                if (changed > 0) _dataVersion++;
+            }
+            if (changed == 0) return 0;
+            lock (_tomatoLock) _tomatoVersion++;
+            _simGlobalDirty = true; ScheduleSameView(viewDelayMs); // 「同提示词的图」要把它们也算进去
+            SchedulePrmIndex(4000);
+            return changed;
+        }
+
+        /// <summary>详情 / 导出用：从还原后的图里读原始参数块。</summary>
+        private static Dictionary<string, string> ReadTomatoRawChunks(ImageRecord rec)
+        {
+            byte[] png = GetTomatoRestoredPng(rec);
+            if (png == null) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string tmp = Path.Combine(TomatoOutDir, "meta_" + Guid.NewGuid().ToString("N") + ".png");
+            try
+            {
+                Directory.CreateDirectory(TomatoOutDir);
+                File.WriteAllBytes(tmp, png);
+                return ReadRawMetadataChunks(new ImageRecord { path = tmp, source = rec.source, model = rec.model, prompt = rec.prompt });
+            }
+            finally { try { File.Delete(tmp); } catch { } }
+        }
+
+        /// <summary>图库载入后：以前认出来、还没读过参数的混淆图排进后台（排在最后，正在看的那一页先查）。</summary>
+        private static void ScheduleTomatoMeta(int delayMs)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Thread.Sleep(delayMs);
+                    ImageRecord[] recs;
+                    lock (_stateLock) { if (_scanning || _records == null) return; recs = _records.ToArray(); }
+                    var paths = TomatoPathSnapshot();
+                    if (paths.Count == 0) return;
+                    int n = 0;
+                    var todo = new List<ImageRecord>();
+                    foreach (var r in recs) if (r.source == "none" && paths.Contains(r.path)) todo.Add(r);
+                    lock (_tomatoLock)
+                    {
+                        foreach (var r in todo)
+                        {
+                            string k = TomatoKey(r);
+                            if (_tomatoQueued.Contains(k) || !NeedsTomatoMetaLocked(r, k)) continue;
+                            _tomatoQueue.AddLast(r); _tomatoQueued.Add(k); n++;
+                        }
+                        if (n > 0) StartTomatoThreadLocked();
+                    }
+                    if (n > 0) { LogInfo("混淆图：在后台从 " + n + " 张还原后的图里读参数"); _tomatoSignal.Set(); }
+                }
+                catch (Exception ex) { LogError("混淆图读参数", ex); }
+            });
+        }
+
+        private static void StartTomatoThreadLocked()
+        {
+            if (_tomatoThread != null) return;
+            _tomatoThread = new Thread(TomatoLoop) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "TomatoCheck" };
+            _tomatoThread.Start();
+        }
+
         private static void EnsureTomatoIndexLoadedLocked()
         {
             if (_tomatoIndex != null) return;
@@ -111,17 +316,19 @@ namespace TiefseeFilterApp
         // 当前图库里认出的混淆图张数（来源下拉「混淆图 (N)」）：混淆图标记或图库记录变了才重算
         private static readonly object _tomatoCountLock = new object();
         private static int _tomatoCountVer = -1, _tomatoCountLen = -1, _tomatoCountVal;
+        private static string _tomatoCountPh = "";
         private static List<ImageRecord> _tomatoCountList;
         private static int TomatoCountIn(List<ImageRecord> recs)
         {
             if (recs == null) return 0;
             int ver = _tomatoVersion;
+            bool phOn = _config.ph_filter; string ph = phOn ? _phVer + "|" + _prmStatVer : ""; // 过滤总开关打开时，命中规则的不算（和列出来的一致）
             lock (_tomatoCountLock)
-                if (ver == _tomatoCountVer && ReferenceEquals(recs, _tomatoCountList) && recs.Count == _tomatoCountLen) return _tomatoCountVal;
+                if (ver == _tomatoCountVer && ph == _tomatoCountPh && ReferenceEquals(recs, _tomatoCountList) && recs.Count == _tomatoCountLen) return _tomatoCountVal;
             var paths = TomatoPathSnapshot();
             int n = 0;
-            if (paths.Count > 0) foreach (var r in recs) if (r != null && paths.Contains(r.path) && IsTomatoRecord(r)) n++;
-            lock (_tomatoCountLock) { _tomatoCountVer = ver; _tomatoCountList = recs; _tomatoCountLen = recs.Count; _tomatoCountVal = n; }
+            if (paths.Count > 0) foreach (var r in recs) if (r != null && paths.Contains(r.path) && IsTomatoRecord(r) && !(phOn && PhRuleOf(r) != null)) n++;
+            lock (_tomatoCountLock) { _tomatoCountVer = ver; _tomatoCountPh = ph; _tomatoCountList = recs; _tomatoCountLen = recs.Count; _tomatoCountVal = n; }
             return n;
         }
 
@@ -181,33 +388,50 @@ namespace TiefseeFilterApp
                     var r = recs[i];
                     if (!IsTomatoCandidate(r)) continue;
                     string k = TomatoKey(r);
-                    if ((_tomatoIndex.ContainsKey(k) && !NeedsTomatoRecheckLocked(r, k)) || _tomatoQueued.Contains(k)) continue;
+                    if ((_tomatoIndex.ContainsKey(k) && !NeedsTomatoRecheckLocked(r, k) && !NeedsTomatoMetaLocked(r, k)) || _tomatoQueued.Contains(k)) continue;
                     _tomatoQueue.AddFirst(r); _tomatoQueued.Add(k); any = true;
                 }
                 while (_tomatoQueue.Count > 3000) { var last = _tomatoQueue.Last.Value; _tomatoQueue.RemoveLast(); _tomatoQueued.Remove(TomatoKey(last)); }
-                if (any && _tomatoThread == null)
-                {
-                    _tomatoThread = new Thread(TomatoLoop) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "TomatoCheck" };
-                    _tomatoThread.Start();
-                }
+                if (any) StartTomatoThreadLocked();
             }
             if (any) _tomatoSignal.Set();
         }
 
         private static void TomatoLoop()
         {
+            var lastSync = System.Diagnostics.Stopwatch.StartNew(); int metaRead = 0, metaHit = 0;
             while (_running)
             {
+                // 读出参数的攒几秒一起用上，免得网页一张一张地刷新
+                if (_tomatoSyncPending.Count > 0) { SyncTomatoMeta(_tomatoSyncPending, 5000); _tomatoSyncPending.Clear(); }
+                if (metaRead >= 20) LogInfo("混淆图：后台读完 " + metaRead + " 张还原后的图，其中 " + metaHit + " 张有参数");
+                metaRead = metaHit = 0;
                 _tomatoSignal.WaitOne(10000);
                 while (_running)
                 {
-                    ImageRecord r; string k;
+                    if (_tomatoSyncPending.Count > 0 && lastSync.ElapsedMilliseconds > 10000) { SyncTomatoMeta(_tomatoSyncPending, 20000); _tomatoSyncPending.Clear(); lastSync.Restart(); }
+                    ImageRecord r; string k; bool metaOnly = false;
                     lock (_tomatoLock)
                     {
                         if (_tomatoQueue.Count == 0) break;
                         r = _tomatoQueue.First.Value; _tomatoQueue.RemoveFirst();
                         k = TomatoKey(r); _tomatoQueued.Remove(k);
-                        if (_tomatoIndex.ContainsKey(k) && !NeedsTomatoRecheckLocked(r, k)) continue;
+                        if (_tomatoIndex.ContainsKey(k) && !NeedsTomatoRecheckLocked(r, k)) { if (!NeedsTomatoMetaLocked(r, k)) continue; metaOnly = true; }
+                    }
+                    if (metaOnly)
+                    {
+                        // 以前就认出来的：只补读参数
+                        try
+                        {
+                            byte[] png = File.Exists(r.path) ? GetTomatoRestoredPng(r) : null;
+                            if (png != null) ReadTomatoMeta(k, png);
+                        }
+                        catch (Exception ex) { LogWarn("读混淆图的参数失败 " + r.name + "：" + ex.Message); }
+                        lock (_tomatoLock) if (!_tomatoMeta.ContainsKey(k)) _tomatoMetaSkip.Add(k);
+                        metaRead++;
+                        if (TomatoMetaFor(r.path, r.mtime, r.size) != null) { metaHit++; if (_tomatoSyncPending.Count == 0) lastSync.Restart(); _tomatoSyncPending.Add(r); }
+                        Thread.Sleep(5);
+                        continue;
                     }
                     try { CheckLibraryTomato(r, k); }
                     catch (Exception ex) { LogError("检查小番茄混淆失败 " + r.path, ex); RecordTomatoResult(k, false); }
@@ -312,6 +536,13 @@ namespace TiefseeFilterApp
             }
             catch (Exception ex) { LogWarn("生成混淆图的还原缩略图失败：" + ex.Message); }
             RecordTomatoResult(key, true, src);
+            // 原文件里没有参数的：看看还原后的图里有没有（NAI 藏在像素里的参数会跟着还原回来）
+            if (r.source == "none" || r.tomatoMeta)
+            {
+                try { byte[] png = GetTomatoRestoredPng(r); if (png != null) ReadTomatoMeta(key, png); }
+                catch (Exception ex) { LogWarn("读混淆图的参数失败 " + r.name + "：" + ex.Message); }
+                SyncTomatoMeta(new[] { r }, 3000);
+            }
         }
 
         private static void RecordTomatoResult(string key, bool isTomato) { RecordTomatoResult(key, isTomato, null); }
@@ -325,7 +556,7 @@ namespace TiefseeFilterApp
                 bool had = _tomatoIndex.TryGetValue(key, out old);
                 _tomatoIndex[key] = isTomato;
                 if (isTomato && src != null) _tomatoSrc[key] = src; else _tomatoSrc.Remove(key);
-                _tomatoOldNeg.Remove(key);
+                _tomatoOldNeg.Remove(key); _tomatoLive = null;
                 if (isTomato && !(had && old)) { _tomatoFound++; _tomatoVersion++; }
                 else if (!isTomato && had && old) { _tomatoFound--; _tomatoVersion++; }
                 else if (isTomato) _tomatoVersion++; // 来源 / 方向变了（手动重新解混淆）：网页也要刷新
@@ -362,7 +593,7 @@ namespace TiefseeFilterApp
             string key = TomatoKey(r);
             FinishTomato(r, key, best, bw, bh, balpha, new TomatoSrc { Dir = bdir, File = bc.Own ? "" : bc.File });
             LogInfo("手动解混淆：" + r.name + "（" + bdetail + (bc.Own ? "" : "；用另一份「" + Path.GetFileName(bc.File) + "」") + "，平滑度 " + bratio.ToString("0.00") + "）");
-            var res = new Dictionary<string, object> { { "ok", true }, { "ratio", Math.Round(bratio, 2) }, { "other_copy", !bc.Own } };
+            var res = new Dictionary<string, object> { { "ok", true }, { "ratio", Math.Round(bratio, 2) }, { "other_copy", !bc.Own }, { "item", TomatoItemJson(r) } };
             if (bratio > 1.1) res["warn"] = "解出来不太像原图：这张图可能不是小番茄混淆图，或者被 QQ 缩小 / 压缩过，没法还原。可以点「不是混淆图」改回来。";
             return res;
         }
@@ -433,20 +664,30 @@ namespace TiefseeFilterApp
             if (r == null || r.origin_tag == "drop") return new Dictionary<string, object> { { "error", "记录不存在，请刷新后重试" } };
             if (isTomato) return ForceLibraryTomato(r);
             RecordTomatoResult(TomatoKey(r), false, null);
-            return new Dictionary<string, object> { { "ok", true } };
+            SyncTomatoMeta(new[] { r }, 3000); // 按还原后的图读出来的参数也不算了
+            return new Dictionary<string, object> { { "ok", true }, { "item", TomatoItemJson(r) } };
         }
 
-        /// <summary>网页轮询到 tomato_version 变化后问：这些 id 里哪些是混淆图。</summary>
+        // 参数变了以后的列表项（网页拿来更新这一张）
+        private static Dictionary<string, object> TomatoItemJson(ImageRecord r)
+        {
+            HashSet<string> stars = GetStarKeysSnapshot();
+            lock (_srcLock) { EnsureSourcesLoadedLocked(); return ItemJsonLocked(r, stars); }
+        }
+
+        /// <summary>网页轮询到 tomato_version 变化后问：这些 id 里哪些是混淆图；还原后读出参数的另外带上新的列表项（items）。</summary>
         private static Dictionary<string, object> GetTomatoFlags(List<int> ids)
         {
-            var hit = new List<int>();
+            var hit = new List<int>(); var items = new List<object>();
             if (ids != null)
                 foreach (int id in ids)
                 {
                     var r = GetRecordById(id);
-                    if (r != null && IsTomatoRecord(r)) hit.Add(id);
+                    if (r == null || !IsTomatoRecord(r)) continue;
+                    hit.Add(id);
+                    if (r.tomatoMeta) items.Add(TomatoItemJson(r));
                 }
-            return new Dictionary<string, object> { { "ok", true }, { "ids", hit } };
+            return new Dictionary<string, object> { { "ok", true }, { "ids", hit }, { "items", items } };
         }
 
         /// <summary>混淆图另存成还原后的 PNG 文件（复制图片 / 用看图软件打开时用）；失败返回 null。</summary>

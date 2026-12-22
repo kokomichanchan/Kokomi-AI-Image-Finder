@@ -41,6 +41,11 @@ namespace TiefseeFilterApp
             spec.similar_threshold = Math.Max(50, Math.Min(100, GetBodyInt(body, "similar_threshold", 90)));
             spec.similar_rot = GetBodyBool(body, "similar_rot", true);
             spec.similar_flip = GetBodyBool(body, "similar_flip", true);
+            spec.stack = GetBodyBool(body, "stack", false);
+            spec.open_stacks = GetBodyStrList(body, "open_stacks", 500);
+            spec.same_prompt_to = GetBodyInt(body, "same_prompt_to", -1);
+            spec.same_image_to = GetBodyInt(body, "same_image_to", -1);
+            object phr; if (body.TryGetValue("ph_rule", out phr) && phr != null) spec.ph_rule = PhRuleFromBody(phr, out spec.ph_rule_error);
             return spec;
         }
 
@@ -51,6 +56,17 @@ namespace TiefseeFilterApp
             if (string.IsNullOrEmpty(s) || !DateTime.TryParseExact(s, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out d)) return -1;
             if (endOfDay) d = d.AddDays(1);
             return DateTime.SpecifyKind(d, DateTimeKind.Local).ToUniversalTime().Ticks;
+        }
+
+        private static List<string> GetBodyStrList(Dictionary<string, object> d, string k, int max)
+        {
+            var res = new List<string>();
+            object v;
+            if (!d.TryGetValue(k, out v) || v == null || v is string) return res;
+            var arr = v as IEnumerable;
+            if (arr == null) return res;
+            foreach (object o in arr) { if (o != null && res.Count < max) res.Add(o.ToString()); }
+            return res;
         }
 
         private static List<int> GetBodyIntList(Dictionary<string, object> d, string k)
@@ -66,6 +82,7 @@ namespace TiefseeFilterApp
 
         private static List<ImageRecord> FilterMatchedRecords(FilterSpec spec)
         {
+            if (spec.ph_rule != null || spec.ph_rule_error != null) return PhRuleRecords(spec); // 按过滤规则查图（PlaceholderFilter.cs）
             string normSrc = (spec.source ?? "all").Trim().ToLowerInvariant();
             string origin = string.IsNullOrEmpty(spec.origin) ? "all" : spec.origin;
             string model = spec.model ?? "";
@@ -107,22 +124,9 @@ namespace TiefseeFilterApp
                 else if (long.TryParse(spec.group, out groupFilter)) hasGroupFilter = true;
             }
 
-            // 搜索词：空格 = AND，-词 = 排除；加英文/中文双引号 = 精确匹配完整标签（"girl" 不匹配 1girl，可含空格如 "long hair"）
-            var includes = new List<string>(); var excludes = new List<string>();
-            var exactInc = new List<string>(); var exactExc = new List<string>();
-            foreach (Match tm in SearchTokenRe.Matches(spec.prompt ?? ""))
-            {
-                string tok = tm.Value.Trim();
-                bool neg = tok.Length > 1 && tok[0] == '-';
-                if (neg) tok = tok.Substring(1);
-                bool exact = tok.Length >= 2 && ((tok[0] == '"' && tok[tok.Length - 1] == '"') || (tok[0] == '“' && tok[tok.Length - 1] == '”'));
-                if (exact) tok = tok.Substring(1, tok.Length - 2).Trim();
-                tok = tok.ToLowerInvariant();
-                if (tok.Length == 0 || tok == "-") continue;
-                if (exact) (neg ? exactExc : exactInc).Add(tok);
-                else (neg ? excludes : includes).Add(tok);
-            }
-            bool hasTextFilter = includes.Count + excludes.Count + exactInc.Count + exactExc.Count > 0;
+            // 搜索词的写法见 SearchTerms.cs（和手机共用）：逗号隔开几个标签，空格 = 下划线，-词 = 排除，双引号 = 完整标签
+            var terms = ParseSearchTerms(spec.prompt);
+            bool hasTextFilter = terms.Count > 0;
             // 中文搜索词只按原文搜（v3.5 去掉了「中文 → 英文标签」词典，用户要求不要关联英文）
             string scope = spec.prompt_scope == "neg" || spec.prompt_scope == "all" ? spec.prompt_scope : "pos";
             bool modelCounts = scope != "neg"; // 只搜负向时不拿模型名匹配
@@ -131,6 +135,7 @@ namespace TiefseeFilterApp
             HashSet<int> keepIds = spec.starred_only && spec.keep_ids != null && spec.keep_ids.Count > 0 ? new HashSet<int>(spec.keep_ids) : null;
             HashSet<int> onlyIds = spec.only_ids != null && spec.only_ids.Count > 0 ? new HashSet<int>(spec.only_ids) : null;
 
+            var dupGroups = normSrc == "dup" ? DupGroupsOf(snapshot) : null; // 要在按群过滤之前数：另一份在别的群里也算「相同的图」
             if (hasGroupFilter)
             {
                 // 先按群过滤（在该群出现过），再走其余条件
@@ -139,33 +144,40 @@ namespace TiefseeFilterApp
                 snapshot = inGroup;
             }
             var matched = new List<ImageRecord>();
-            bool phOn = _config.ph_filter;
+            bool phOn = _config.ph_filter && !spec.starred_only; // 只看星标：用户自己加了星标的图不受过滤规则影响，照常显示
+            if (phOn || normSrc == "filtered") PhPrewarm(snapshot);
             HashSet<string> tomatoPaths = normSrc == "tomato" ? TomatoPathSnapshot() : null; // 混淆图：先按路径粗筛，再核对修改时间 / 大小
+            char genCode = GenCodeOf(normSrc);
             foreach (var r in snapshot)
             {
                 if (onlyIds != null && !onlyIds.Contains(r.id)) continue;
+                var m = MetaOf(r); // 自己没有参数、但有带参数的同一张图：来源 / 模型 / 提示词按那份算（SameImage.cs）
                 // 过滤图（占位元数据）：来源「过滤图」只看命中规则的；总开关打开时命中的图在其它来源里都不出现
                 if (normSrc == "filtered") { if (PhRuleOf(r) == null) continue; }
                 else if (phOn && normSrc != "trash" && PhRuleOf(r) != null) continue;
                 if (normSrc == "filtered" || normSrc == "trash") { }
                 else if (normSrc == "anim") { if (!IsAnimRecord(r)) continue; }       // 动图（GIF / WebP，按文件内容识别）
                 else if (normSrc == "tomato") { if (!tomatoPaths.Contains(r.path) || !IsTomatoRecord(r)) continue; } // 认出来的小番茄混淆图（有没有元数据都算）
-                else if (normSrc == "meta") { if (r.source == "none") continue; }      // 有元数据 = 除「无数据」以外的全部（v2.1）
-                else if (normSrc != "all" && r.source != normSrc) continue;
+                else if (normSrc == "twin") { if (ReferenceEquals(m, r)) continue; }            // 同图参数：自己没有参数、按带参数的同一张图显示的
+                else if (normSrc == "dup") { var g = SameOf(r); if (g == null || !dupGroups.Contains(g)) continue; } // 相同的图：图库里不止一份的
+                else if (genCode != '\0') { string gc = NaiGenOf(m); if (gc == null || gc.IndexOf(genCode) < 0) continue; } // NAI 生成方式：nai_i 图生图 / nai_e 放大增强 / nai_m 局部重绘 / nai_r 精准参考 / nai_v Vibe；takoma = Takoma 出的图
+                else if (normSrc == "sprompt") { if (SamePromptCount(r) == 0) continue; } // 同提示词：同一份提示词还出过别的图
+                else if (normSrc == "meta") { if (m.source == "none") continue; }      // 有元数据 = 除「无数据」以外的全部（v2.1）+ 有带参数版本的「无数据」图（v2.0）
+                else if (normSrc != "all" && r.source != normSrc && m.source != normSrc) continue; // 「无数据」里照样留着
                 if (origin == "ori" && r.origin_tag != "ori") continue;
                 if (origin == "thumb" && r.origin_tag != "thumb") continue;
                 if (origin == "other" && !string.IsNullOrEmpty(r.origin_tag)) continue;
                 if (subRoot != null && !InSubdir(r.path, subRoot, subdir)) continue;
                 if (model.Length > 0)
                 {
-                    if (model == UnknownModelKey) { if (r.source == "none" || !string.IsNullOrEmpty(r.model)) continue; }
-                    else if (!string.Equals(r.model, model, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (model == UnknownModelKey) { if (m.source == "none" || !string.IsNullOrEmpty(m.model)) continue; }
+                    else if (!string.Equals(m.model, model, StringComparison.OrdinalIgnoreCase)) continue;
                 }
                 if (family.Length > 0)
                 {
-                    if (family == UnknownModelKey) { if (r.source == "none" || !string.IsNullOrEmpty(r.model)) continue; }
-                    else if (familyPrefix != null) { if (!FamilyInGroup(ModelFamilyOf(r), familyPrefix)) continue; }
-                    else if (ModelFamilyOf(r) != family) continue;
+                    if (family == UnknownModelKey) { if (m.source == "none" || !string.IsNullOrEmpty(m.model)) continue; }
+                    else if (familyPrefix != null) { if (!FamilyInGroup(ModelFamilyOf(m), familyPrefix)) continue; }
+                    else if (ModelFamilyOf(m) != family) continue;
                 }
                 if (fromTicks >= 0 && r.mtime < fromTicks) continue;
                 if (toTicks >= 0 && r.mtime >= toTicks) continue;
@@ -175,26 +187,14 @@ namespace TiefseeFilterApp
                 if (hasTextFilter)
                 {
                     int from, to;
-                    bool hasText = PromptRange(r, scope, out from, out to);
-                    bool hasModel = modelCounts && !string.IsNullOrEmpty(r.model_lower);
+                    bool hasText = PromptRange(m, scope, out from, out to);
+                    bool hasModel = modelCounts && !string.IsNullOrEmpty(m.model_lower);
                     if (!hasText && !hasModel) continue; // 与以前一致：有搜索词时不显示没有提示词的图
                     bool ok = true;
-                    foreach (string tag in exactInc) if (!MatchesExactTag(r, tag, hasText, from, to, hasModel)) { ok = false; break; }
-                    if (!ok) continue;
-                    foreach (string tag in exactExc) if (MatchesExactTag(r, tag, hasText, from, to, hasModel)) { ok = false; break; }
-                    if (!ok) continue;
-                    foreach (string inc in includes)
+                    foreach (var t in terms)
                     {
-                        bool inP = hasText && ContainsIn(r.prompt_lower, inc, from, to);
-                        bool inM = hasModel && r.model_lower.IndexOf(inc, StringComparison.Ordinal) >= 0;
-                        if (!inP && !inM) { ok = false; break; }
-                    }
-                    if (!ok) continue;
-                    foreach (string exc in excludes)
-                    {
-                        bool inP = hasText && ContainsIn(r.prompt_lower, exc, from, to);
-                        bool inM = hasModel && r.model_lower.IndexOf(exc, StringComparison.Ordinal) >= 0;
-                        if (inP || inM) { ok = false; break; }
+                        bool hit = (hasText && TermInText(m.prompt_lower, t, from, to)) || (hasModel && TermInModel(m.model_lower, t));
+                        if (hit == t.Not) { ok = false; break; }
                     }
                     if (!ok) continue;
                 }
@@ -221,47 +221,6 @@ namespace TiefseeFilterApp
             return to > 0;
         }
 
-        private static bool ContainsIn(string text, string tok, int from, int to)
-        {
-            int count = to - from;
-            if (count < tok.Length) return false;
-            return text.IndexOf(tok, from, count, StringComparison.Ordinal) >= 0;
-        }
-
-        // 英文逗号、顿号也当分隔符：「1girl,solo」等于「1girl solo」（以前英文逗号连着写会当成一个词，审查 S5）
-        private static readonly System.Text.RegularExpressions.Regex SearchTokenRe =
-            new System.Text.RegularExpressions.Regex(@"-?""[^""]*""|-?“[^”]*”|[^\s，,、]+", System.Text.RegularExpressions.RegexOptions.Compiled);
-        private const string TagDelimiters = ",，、\r\n()（）[]{}:：|<>\u0001";
-
-        /// <summary>精确标签匹配：两侧必须是标签分隔符（逗号、换行、括号、冒号等）或区间边界；空格与下划线视为等价；也可精确等于模型名。</summary>
-        private static bool MatchesExactTag(ImageRecord r, string tag, bool hasText, int from, int to, bool hasModel)
-        {
-            if (hasModel && r.model_lower == tag) return true;
-            if (!hasText) return false;
-            string text = r.prompt_lower;
-            if (ContainsDelimitedTag(text, tag, from, to)) return true;
-            if (tag.IndexOf(' ') >= 0 && ContainsDelimitedTag(text, tag.Replace(' ', '_'), from, to)) return true;
-            if (tag.IndexOf('_') >= 0 && ContainsDelimitedTag(text, tag.Replace('_', ' '), from, to)) return true;
-            return false;
-        }
-
-        private static bool ContainsDelimitedTag(string text, string tag, int from, int to)
-        {
-            int idx = from;
-            while (idx <= to - tag.Length && (idx = text.IndexOf(tag, idx, to - idx, StringComparison.Ordinal)) >= 0)
-            {
-                if (IsTagBoundary(text, idx - 1, -1, from, to) && IsTagBoundary(text, idx + tag.Length, 1, from, to)) return true;
-                idx++;
-            }
-            return false;
-        }
-
-        private static bool IsTagBoundary(string s, int i, int dir, int from, int to)
-        {
-            while (i >= from && i < to && (s[i] == ' ' || s[i] == '\t')) i += dir;
-            return i < from || i >= to || TagDelimiters.IndexOf(s[i]) >= 0;
-        }
-
         private static List<ImageRecord> SortRecords(List<ImageRecord> list, string sort)
         {
             if (sort == "star_new" || sort == "star_old")
@@ -282,10 +241,32 @@ namespace TiefseeFilterApp
             }
         }
 
+        /// <summary>找相似图：忽略其它筛选条件，按相似度排序；默认在「已有图库」的全部图片里找（SimGlobal.cs），目标图排第一并标「本图」。</summary>
+        private static List<ImageRecord> SimilarMatched(FilterSpec spec, out Dictionary<ImageRecord, int> dist, out ImageRecord target, out ImageRecord targetHit, out int hashed, out int all, out int removed)
+        {
+            target = GetRecordById(spec.similar_to); targetHit = null;
+            var found = FindSimilarHits(target, spec.similar_threshold, spec.similar_rot, spec.similar_flip, spec.similar_scope != "current", out hashed, out all, out removed);
+            var matched = new List<ImageRecord>(found.Count);
+            dist = new Dictionary<ImageRecord, int>(found.Count);
+            bool phOn = _config.ph_filter; // 过滤总开关打开时，命中过滤规则的图在找相似图结果里也不出现（目标图本身除外，v1.46）
+            foreach (var h in found)
+            {
+                if (dist.ContainsKey(h.Rec)) continue;
+                if (phOn && !h.IsTarget && PhRuleOf(h.Rec) != null) continue;
+                matched.Add(h.Rec); dist[h.Rec] = h.Dp; if (h.IsTarget) targetHit = h.Rec;
+            }
+            return matched;
+        }
+
         /// <summary>多选优先：ids 非空时返回选中的记录（按当前筛选排序在前，其余选中项随后）；否则返回筛选结果。</summary>
         private static List<ImageRecord> ResolveTargetRecords(FilterSpec spec, List<int> ids)
         {
-            var filtered = FilterMatchedRecords(spec);
+            // 单独的列表（找相似图、相同的图、同提示词）里翻看全部 / 批量复制移动：处理的是列表里这批图。
+            // 以前用的是进列表之前的筛选条件：列表里 2 张，批量移动却是几万张
+            ImageRecord hit; List<ImageRecord> filtered;
+            if (spec.similar_to > 0) { Dictionary<ImageRecord, int> d; ImageRecord t; int a, b, c; filtered = SimilarMatched(spec, out d, out t, out hit, out a, out b, out c); }
+            else if (spec.same_prompt_to > 0 || spec.same_image_to > 0) filtered = SpecialMatched(spec, out hit);
+            else filtered = FilterMatchedRecords(spec);
             if (ids == null || ids.Count == 0) return filtered;
             var want = new HashSet<int>(ids);
             var res = new List<ImageRecord>();
@@ -302,24 +283,24 @@ namespace TiefseeFilterApp
         private static Dictionary<string, object> QueryRecords(FilterSpec spec, int page, int pageSize, string jumpDate, int jumpId)
         {
             pageSize = ClampPageSize(pageSize);
+            _lastQueryTick = Environment.TickCount;
+            var clock = System.Diagnostics.Stopwatch.StartNew(); long tMatch, tStack; // 太慢时写进日志，好查是哪一步
+            int sameVersion = _sameVersion; // 这次查询用的「同一张图」分组是第几版（网页据此知道要不要刷新）
             List<ImageRecord> matched;
             Dictionary<ImageRecord, int> simDist = null; ImageRecord simTarget = null, simTargetHit = null; int simHashed = 0, simAll = 0, simRemoved = 0;
             if (spec.similar_to > 0)
             {
-                // 找相似图：忽略其它筛选条件，按相似度排序；默认在「已有图库」的全部图片里找（SimGlobal.cs），目标图排第一并标「本图」
-                simTarget = GetRecordById(spec.similar_to);
-                var found = FindSimilarHits(simTarget, spec.similar_threshold, spec.similar_rot, spec.similar_flip, spec.similar_scope != "current", out simHashed, out simAll, out simRemoved);
-                matched = new List<ImageRecord>(found.Count);
-                simDist = new Dictionary<ImageRecord, int>(found.Count);
-                bool phOn = _config.ph_filter; // 过滤总开关打开时，命中过滤规则的图在找相似图结果里也不出现（目标图本身除外，v1.46）
-                foreach (var h in found)
-                {
-                    if (simDist.ContainsKey(h.Rec)) continue;
-                    if (phOn && !h.IsTarget && PhRuleOf(h.Rec) != null) continue;
-                    matched.Add(h.Rec); simDist[h.Rec] = h.Dp; if (h.IsTarget) simTargetHit = h.Rec;
-                }
+                matched = SimilarMatched(spec, out simDist, out simTarget, out simTargetHit, out simHashed, out simAll, out simRemoved);
             }
+            else if (spec.same_prompt_to > 0 || spec.same_image_to > 0) matched = SpecialMatched(spec, out simTargetHit); // 同提示词的图 / 相同的图（SameImage.cs）
             else matched = FilterMatchedRecords(spec);
+            int files = matched.Count; // 没叠之前有多少张
+            tMatch = clock.ElapsedMilliseconds;
+            // 相同的图叠成一张（最新的在最上面）；找相似图、看「相同的图」、回收站里不叠——那里就是要一张张看
+            Dictionary<ImageRecord, StackInfo> stacks = null; Dictionary<int, ImageRecord> stackHidden = null;
+            bool noStack = spec.similar_to > 0 || spec.same_image_to > 0 || spec.ph_rule != null || string.Equals(spec.source, "trash", StringComparison.OrdinalIgnoreCase);
+            if (spec.stack && !noStack) matched = StackRecords(matched, spec.open_stacks, out stacks, out stackHidden);
+            tStack = clock.ElapsedMilliseconds;
             int total = matched.Count;
             int pages = Math.Max(1, (total + pageSize - 1) / pageSize);
             int jumpedIndex = -1;
@@ -337,7 +318,9 @@ namespace TiefseeFilterApp
                     if (jumpedIndex < 0) jumpedIndex = total - 1;
                 }
             }
-            // 跳到某张图所在的页（大图里翻到页边界、新图提示条定位等）
+            // 跳到某张图所在的页（大图里翻到页边界、新图提示条定位等）；它叠在别的图下面时跳到最上面那张
+            ImageRecord jumpTop;
+            if (jumpId > 0 && stackHidden != null && stackHidden.TryGetValue(jumpId, out jumpTop)) jumpId = jumpTop.id;
             if (jumpId > 0) for (int i = 0; i < total; i++) if (matched[i].id == jumpId) { jumpedIndex = i; break; }
             if (jumpedIndex >= 0) page = jumpedIndex / pageSize + 1;
             page = Math.Max(1, Math.Min(page, pages)); // 数据变少后不会停在空页（审查 F3）
@@ -360,6 +343,19 @@ namespace TiefseeFilterApp
                         item["sim"] = (int)Math.Round((64 - sd) * 100.0 / 64);
                         if (ReferenceEquals(r, simTargetHit)) item["is_target"] = true;
                     }
+                    StackInfo si;
+                    if (stacks != null && stacks.TryGetValue(r, out si))
+                    {
+                        var ids = new List<int>(); int starred = 0;
+                        foreach (var x in si.Members) { ids.Add(x.id); if (starSnap.Contains(StarKeyOf(x))) starred++; }
+                        item["stack"] = new Dictionary<string, object> { { "key", si.Key }, { "n", si.Members.Count }, { "ids", ids }, { "open", si.Open }, { "index", si.Index }, { "starred", starred } };
+                        if (!si.Open && starred > 0) item["starred"] = true; // 叠着的里面有打了星标的：最上面这张也显示星标
+                    }
+                    if (spec.same_prompt_to > 0 || spec.same_image_to > 0)
+                    {
+                        if (ReferenceEquals(r, simTargetHit)) item["is_target"] = true;
+                        var pm = ParamsBrief(r); if (pm != null) item["prm"] = pm; // 种子 / 步数 / 尺寸：同提示词的图靠它区分
+                    }
                     string lib = ForeignLibName(r.id);
                     if (lib != null) item["lib"] = lib; // 不在当前图库（找相似图 / 看全部图库的星标时）：在哪个图库里
                     long t;
@@ -368,6 +364,7 @@ namespace TiefseeFilterApp
                     items.Add(item);
                 }
             }
+            if (clock.ElapsedMilliseconds > 1500) LogInfo("查询偏慢：" + clock.ElapsedMilliseconds + " ms（筛选 " + tMatch + "，叠图 " + (tStack - tMatch) + "，列表项 " + (clock.ElapsedMilliseconds - tStack) + "；来源 " + spec.source + "，" + files + " 张）");
             // 这一页里还没检查过的「无数据」图：排进后台看看是不是小番茄混淆图（公开 v1.0）
             QueueTomatoChecks(matched.GetRange(start, end - start));
             // 后台预热下一页缩略图，翻页时秒开
@@ -375,6 +372,12 @@ namespace TiefseeFilterApp
             ScheduleThumbPrewarm(end < nextEnd ? matched.GetRange(end, nextEnd - end) : new List<ImageRecord>());
             var res = new Dictionary<string, object> { { "total", total }, { "page", page }, { "pages", pages }, { "page_size", pageSize }, { "run_id", RunId }, { "items", items } };
             if (jumpedIndex >= 0 && jumpedIndex < total) res["jump_id"] = matched[jumpedIndex].id;
+            res["same_version"] = sameVersion;
+            res["files"] = files; // 相同的图叠起来之前的张数（批量复制 / 移动处理的是这么多）
+            if (spec.same_prompt_to > 0 || spec.same_image_to > 0)
+                res["special"] = new Dictionary<string, object> { { "kind", spec.same_prompt_to > 0 ? "prompt" : "same" }, { "target_id", simTargetHit != null ? simTargetHit.id : -1 }, { "target_name", simTargetHit != null ? simTargetHit.name : "" }, { "ok", simTargetHit != null } };
+            if (spec.ph_rule != null || spec.ph_rule_error != null)
+                res["special"] = new Dictionary<string, object> { { "kind", "rule" }, { "ok", spec.ph_rule != null }, { "error", spec.ph_rule_error ?? "" }, { "needs_params", spec.ph_rule != null && PhRuleNeedsParams(spec.ph_rule) } };
             if (spec.similar_to > 0)
                 res["similar"] = new Dictionary<string, object>
                 {
@@ -391,11 +394,22 @@ namespace TiefseeFilterApp
             var d = ItemJsonCoreLocked(r, starSnap);
             if (IsTomatoRecord(r)) d["tomato"] = true; // 小番茄混淆图（显示还原后的样子；带元数据的混淆图也算）
             if (IsAnimRecord(r)) d["anim"] = r.anim == 'w' ? "webp" : "gif"; // 动图：卡片上标「动图」
+            var mt = MetaOf(r);
+            if (mt.source == "novelai") { string gc = NaiGenOf(mt); if (gc != null) d["gen"] = gc; } // NAI 生成方式（没有这一项 = 后台还没读到）
             var tr = TrashInfoOf(r.id);
             if (tr != null) d["trash"] = tr; // 在回收站里：还剩多久彻底删除
             string ph = PhRuleOf(r);
             if (ph != null) d["ph"] = ph;                       // 命中的过滤规则（右栏提示「命中过滤规则」）
             else if (r.phExcRule != null) d["ph_exc"] = r.phExcRule; // 本来会命中，用户标了「不是占位图」
+            var g = SameOf(r);
+            if (g != null) d["same_n"] = g.Members.Length; // 内容相同的图一共几份（全部图库里，含自己）
+            int sp = SamePromptCount(r);
+            if (sp > 0) d["same_prompt_n"] = sp; // 用同一份提示词出的其它图有几张
+            var tw = TwinOf(r);
+            if (tw != null) d["twin"] = new Dictionary<string, object> // 自己没有参数，有带参数的同一张图：按那份显示并特别标出来
+            {
+                { "source", tw.source }, { "model", tw.model }, { "family", ModelFamilyOf(tw) }, { "name", tw.name }, { "path", tw.path }, { "size", tw.size }, { "lib", TwinLibOf(g) }, { "prompt", PromptPreview(tw.prompt) }
+            };
             return d;
         }
 
@@ -413,6 +427,26 @@ namespace TiefseeFilterApp
                 { "date", new DateTime(r.mtime, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm") },
                 { "starred", starSnap != null && starSnap.Contains(StarKeyOf(r)) }
             };
+        }
+
+        /// <summary>种子 / 步数 / CFG / 尺寸（还没读到时为 null）。</summary>
+        private static Dictionary<string, object> ParamsBrief(ImageRecord r)
+        {
+            var m = MetaOf(r);
+            if (m.source == "none") return null;
+            var p = m.prm ?? PrmLookup(AnimKey(m));
+            string seed = p != null ? p.Seed ?? "" : "";
+            if (seed.Length == 0) { var sm = SameSeedRe.Match(m.prompt ?? ""); if (sm.Success) seed = sm.Groups[1].Value; }
+            if (p == null && seed.Length == 0) return null;
+            var d = new Dictionary<string, object> { { "seed", seed } };
+            if (p != null)
+            {
+                if (!double.IsNaN(p.Steps)) d["steps"] = p.Steps;
+                if (!double.IsNaN(p.Cfg)) d["cfg"] = p.Cfg;
+                int w = p.W > 0 ? p.W : p.AW, h = p.H > 0 ? p.H : p.AH;
+                if (w > 0 && h > 0) d["size"] = w + "×" + h;
+            }
+            return d;
         }
 
         /// <summary>文件相对图库目录所在的文件夹（"" = 最外层）；不在图库目录里时返回 null。</summary>
@@ -436,7 +470,7 @@ namespace TiefseeFilterApp
         /// <summary>
         /// 非 QQ 图库的子文件夹列表（v2.2）：每个有图的文件夹及其上级，张数含下面的子文件夹；按路径排序，最多 400 项（太多时只列前几层）。
         /// </summary>
-        private static Dictionary<string, object> GetSubdirFacets(List<ImageRecord> snapshot)
+        private static Dictionary<string, object> GetSubdirFacets(List<ImageRecord> snapshot, List<ImageRecord> whole)
         {
             string cur; bool isQq;
             lock (_stateLock) { cur = _currentFolder ?? ""; isQq = _isQqLibrary; }
@@ -482,7 +516,8 @@ namespace TiefseeFilterApp
                 int s = k.LastIndexOf('\\');
                 list.Add(new Dictionary<string, object> { { "path", k }, { "name", s >= 0 ? k.Substring(s + 1) : k }, { "depth", depth }, { "count", all[k] } });
             }
-            return new Dictionary<string, object> { { "items", list }, { "root", rootCount }, { "total", total }, { "truncated", list.Count < keys.Count } };
+            return new Dictionary<string, object> { { "items", list }, { "root", rootCount }, { "total", total }, { "truncated", list.Count < keys.Count },
+                { "any", keys.Count > 0 || whole.Any(r => !string.IsNullOrEmpty(RelDirOf(r.path, rootPrefix))) } }; // 图库里有没有子文件夹
         }
 
         /// <summary>系列是否属于某个大版本：「NAI V4」包含「NAI V4 Full」「NAI V4（其它）」，但不包含「NAI V4.5 …」。</summary>
@@ -501,32 +536,37 @@ namespace TiefseeFilterApp
         }
 
         /// <summary>模型名按张数倒序统计 + Ori/Thumb/其他目录计数（供前端下拉框）。</summary>
-        private static Dictionary<string, object> GetFacets()
+        /// <summary>模型 / 群 / 文件夹 / 目录下拉的张数。source = 左边选的来源：张数只数这个来源里的图（空 / all = 整个图库），和选了以后列出来的张数一致。</summary>
+        private static Dictionary<string, object> GetFacets(string source)
         {
             List<ImageRecord> snapshot;
             lock (_stateLock) { snapshot = new List<ImageRecord>(_records); }
-            if (_config.ph_filter) snapshot = snapshot.Where(r => PhRuleOf(r) == null).ToList(); // 过滤图总开关打开：命中规则的图不计入模型 / 群 / 文件夹 / 星标数
+            var starSnap = GetStarKeysSnapshot();
+            int starred = starSnap.Count > 0 ? snapshot.Count(r => starSnap.Contains(StarKeyOf(r))) : 0; // 星标数不受过滤影响（「只看星标」里照常显示）
+            var whole = snapshot;
+            string srcSel = (source ?? "").Trim().ToLowerInvariant();
+            if (srcSel.Length > 0 && srcSel != "all") snapshot = FilterMatchedRecords(new FilterSpec { source = srcSel }); // 和列表用同一套规则（过滤图总开关也在里面算）
+            else if (_config.ph_filter) snapshot = snapshot.Where(r => PhRuleOf(r) == null).ToList(); // 过滤图总开关打开：命中规则的图不计入模型 / 群 / 文件夹的张数
             var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var display = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var srcCounts = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
-            int unknown = 0, ori = 0, thumb = 0, other = 0, starred = 0;
-            var starSnap = GetStarKeysSnapshot();
+            int unknown = 0, ori = 0, thumb = 0, other = 0;
             // 按 来源 + 模型系列 计数（模型下拉随来源联动；"__none__" = 该来源下未识别出模型名）
             var famCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var r in snapshot)
             {
-                if (starSnap.Count > 0 && starSnap.Contains(StarKeyOf(r))) starred++;
                 if (r.origin_tag == "ori") ori++; else if (r.origin_tag == "thumb") thumb++; else other++;
-                if (r.source == "none") continue;
-                string famKey = r.source + "\n" + (string.IsNullOrEmpty(r.model) ? UnknownModelKey : ModelFamilyOf(r));
+                var m = MetaOf(r); // 有带参数版本的「无数据」图算进那份的模型
+                if (m.source == "none") continue;
+                string famKey = m.source + "\n" + (string.IsNullOrEmpty(m.model) ? UnknownModelKey : ModelFamilyOf(m));
                 int fc;
                 famCounts.TryGetValue(famKey, out fc); famCounts[famKey] = fc + 1;
-                if (string.IsNullOrEmpty(r.model)) { unknown++; continue; }
+                if (string.IsNullOrEmpty(m.model)) { unknown++; continue; }
                 int c;
-                if (counts.TryGetValue(r.model, out c)) counts[r.model] = c + 1;
-                else { counts[r.model] = 1; display[r.model] = r.model; srcCounts[r.model] = new Dictionary<string, int>(); }
-                var sc = srcCounts[r.model];
-                sc.TryGetValue(r.source, out c); sc[r.source] = c + 1;
+                if (counts.TryGetValue(m.model, out c)) counts[m.model] = c + 1;
+                else { counts[m.model] = 1; display[m.model] = m.model; srcCounts[m.model] = new Dictionary<string, int>(); }
+                var sc = srcCounts[m.model];
+                sc.TryGetValue(m.source, out c); sc[m.source] = c + 1;
             }
             // 同名模型可能同时出现在多个来源（如 ComfyUI 与 A1111），按多数来源归组
             var srcOf = srcCounts.ToDictionary(kv => kv.Key, kv => kv.Value.OrderByDescending(x => x.Value).First().Key, StringComparer.OrdinalIgnoreCase);
@@ -545,9 +585,9 @@ namespace TiefseeFilterApp
             }).ToList();
             return new Dictionary<string, object>
             {
-                { "models", models }, { "families", families }, { "unknown_model", unknown }, { "starred", starred },
+                { "source", srcSel.Length > 0 ? srcSel : "all" }, { "models", models }, { "families", families }, { "unknown_model", unknown }, { "starred", starred },
                 { "groups", GetGroupFacets(snapshot) },
-                { "subdirs", GetSubdirFacets(snapshot) },
+                { "subdirs", GetSubdirFacets(snapshot, whole) },
                 { "origins", new Dictionary<string, object> { { "ori", ori }, { "thumb", thumb }, { "other", other } } }
             };
         }

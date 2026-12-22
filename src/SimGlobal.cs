@@ -16,7 +16,7 @@ namespace TiefseeFilterApp
         private sealed class SimEntry
         {
             public string Key, Path, HashPath; public CacheEntry Ce; public long HashSize;
-            public ulong P, D; public bool Has, Failed, Removed; public int Lib;
+            public ulong P, D; public ulong[] H; public bool Has, Failed, Removed; public int Lib;
         }
         private static readonly object _simGlobalLock = new object();
         private static List<SimEntry> _simGlobal;
@@ -24,6 +24,7 @@ namespace TiefseeFilterApp
         private static List<string> _simGlobalLibNames = new List<string>();
         private static string _simGlobalRootsSig = "";
         private static volatile bool _simGlobalDirty = true;
+        private static volatile bool _simGlobalMust; // 删图 / 还原 / 移动 / 重查过：看星标也必须等新的列表（只是收了新图时先用旧的，见 SimGlobalForStars）
         private static int _simAllDone, _simAllTotal;
 
         private static readonly object _foreignLock = new object();
@@ -34,6 +35,22 @@ namespace TiefseeFilterApp
 
         private static ImageRecord GetForeignRecord(int id) { lock (_foreignLock) { ImageRecord r; return _foreignRecords.TryGetValue(id, out r) ? r : null; } }
         private static string ForeignLibName(int id) { lock (_foreignLock) { string n; return _foreignLib.TryGetValue(id, out n) ? n : null; } }
+
+        /// <summary>
+        /// 看全部图库的星标时用：只是收了新图的话先用现成的列表——当前图库的图本来就直接从记录里取，不靠这份列表；后台算指纹时会重建它。
+        /// 以前每来一张新图，下一次点「只看星标」都要等 1~2 秒重建（v2.0）。
+        /// </summary>
+        private static List<SimEntry> SimGlobalForStars()
+        {
+            var g = _simGlobal;
+            if (g != null && !_simGlobalMust)
+            {
+                var roots = new List<string>();
+                foreach (var f in FolderFavsSnapshot()) if (f != null && !string.IsNullOrEmpty(f.path)) roots.Add(f.path.Trim().TrimEnd('\\', '/') + "\\");
+                if (string.Join("|", roots.ToArray()).ToLowerInvariant() == _simGlobalRootsSig) return g;
+            }
+            return GetSimGlobal(false);
+        }
 
         /// <summary>全部图库的候选列表（同一张图一份）。需要时重建：第一次用、图库列表变了、扫描 / 收录新图之后。</summary>
         private static List<SimEntry> GetSimGlobal(bool force)
@@ -56,7 +73,7 @@ namespace TiefseeFilterApp
                     var mem = EnsureCacheLoadedLocked();
                     foreach (var kv in mem)
                     {
-                        string p = kv.Key; CacheEntry ce = kv.Value;
+                        string p = kv.Key; CacheEntry ce = TomatoCe(kv.Key, kv.Value); // 混淆图按还原后读出来的参数算
                         int li = -1;
                         for (int i = 0; i < roots.Count; i++) if (p.StartsWith(roots[i], StringComparison.OrdinalIgnoreCase)) { li = i; break; }
                         if (li < 0 || IsTrashed(p)) continue; // 放进回收站的不参与（看全部图库的星标、找相似图）
@@ -76,25 +93,25 @@ namespace TiefseeFilterApp
                     foreach (var e in byKey.Values)
                     {
                         ulong[] h;
-                        if (_simIndex.TryGetValue(e.Key, out h)) { if (h != null) { e.P = h[0]; e.D = h[1]; e.Has = true; } else e.Failed = true; done++; }
+                        if (_simIndex.TryGetValue(e.Key, out h)) { if (h != null) { e.P = h[0]; e.D = h[1]; e.H = h; e.Has = true; } else e.Failed = true; done++; }
                     }
                     _simGlobal = new List<SimEntry>(byKey.Values);
                     _simGlobalByKey = byKey;
                 }
-                _simGlobalLibNames = names; _simGlobalRootsSig = sig; _simGlobalDirty = false;
+                _simGlobalLibNames = names; _simGlobalRootsSig = sig; _simGlobalDirty = false; _simGlobalMust = false;
                 _simAllTotal = _simGlobal.Count; _simAllDone = done;
                 return _simGlobal;
             }
         }
 
         /// <summary>SimRemember 调用（持有 _simLock）：新算出的指纹同步到全部图库列表里。</summary>
-        private static void SimGlobalUpdateLocked(string key, bool ok, ulong p, ulong d)
+        private static void SimGlobalUpdateLocked(string key, ulong[] h)
         {
             var map = _simGlobalByKey;
             SimEntry e;
             if (map == null || !map.TryGetValue(key, out e)) return;
             bool was = e.Has || e.Failed;
-            if (ok) { e.P = p; e.D = d; e.Has = true; e.Failed = false; } else e.Failed = true;
+            if (h != null) { e.P = h[0]; e.D = h[1]; e.H = h; e.Has = true; e.Failed = false; } else e.Failed = true;
             if (!was) Interlocked.Increment(ref _simAllDone);
         }
 

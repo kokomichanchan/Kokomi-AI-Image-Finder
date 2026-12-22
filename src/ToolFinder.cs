@@ -131,6 +131,18 @@ namespace TiefseeFilterApp
         /// <summary>
         /// 找 Tiefsee.exe：正在运行的 → 系统记下运行过的 → 快捷方式 → 卸载信息 / App Paths → 微软商店版 → 常见目录 →（都没有且 allowDiskScan）限时浅搜磁盘。
         /// </summary>
+        internal static string _tiefseeOnlyForTest;   // 测试用：命令行 --tiefsee-only=文件夹，只认这个文件夹里的 Tiefsee（模拟没装过）
+
+        /// <summary>没解压、直接在压缩包里双击运行的：程序在临时文件夹里，一会儿就没了，不能绑定。</summary>
+        private static bool InsideOpenedArchive(string path)
+        {
+            string tmp = Path.GetTempPath().TrimEnd('\\') + "\\";
+            if (!path.StartsWith(tmp, StringComparison.OrdinalIgnoreCase)) return false;
+            string first = path.Substring(tmp.Length).Split('\\')[0];
+            return first.IndexOf(".zip", StringComparison.OrdinalIgnoreCase) >= 0 || first.StartsWith("Rar$", StringComparison.OrdinalIgnoreCase)
+                || first.StartsWith("7z", StringComparison.OrdinalIgnoreCase) || first.StartsWith("BNZ", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static List<Dictionary<string, object>> FindTiefseeCandidates(bool allowDiskScan)
         {
             var found = new List<Dictionary<string, object>>();
@@ -145,7 +157,8 @@ namespace TiefseeFilterApp
                     if (comma > 0) p = p.Substring(0, comma + 4);
                     if (!p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(p)) return;
                     p = Path.GetFullPath(p);
-                    if (!seen.Add(p)) return;
+                    if (InsideOpenedArchive(p) || !seen.Add(p)) return;
+                    if (_tiefseeOnlyForTest != null && !p.StartsWith(_tiefseeOnlyForTest, StringComparison.OrdinalIgnoreCase)) return;
                     string ver = "";
                     try { var vi = FileVersionInfo.GetVersionInfo(p); ver = vi.ProductVersion ?? vi.FileVersion ?? ""; } catch { }
                     found.Add(new Dictionary<string, object> { { "path", p }, { "how", how }, { "version", ver } });
@@ -199,24 +212,7 @@ namespace TiefseeFilterApp
             }
             // ⑤ 微软商店版：应用执行别名 / 包目录
             string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            add(Path.Combine(localApp, "Microsoft", "WindowsApps", "Tiefsee.exe"), "微软商店版");
-            try
-            {
-                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
-                    if (k != null)
-                        foreach (string sub in k.GetSubKeyNames())
-                        {
-                            if (sub.IndexOf("Tiefsee", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                            using (var e = k.OpenSubKey(sub))
-                            {
-                                string root = e == null ? null : e.GetValue("PackageRootFolder") as string;
-                                if (string.IsNullOrEmpty(root)) continue;
-                                add(Path.Combine(root, "Tiefsee.exe"), "微软商店版");
-                                add(Path.Combine(root, "Tiefsee", "Tiefsee.exe"), "微软商店版");
-                            }
-                        }
-            }
-            catch { }
+            foreach (string p in StoreTiefseeExes()) add(p, "微软商店版");
             // ⑥ 常见目录（含本程序旁边）
             string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             foreach (string d in new[] { AppDir, Path.Combine(AppDir, "Tiefsee"), Path.Combine(localApp, "Programs", "Tiefsee"), Path.Combine(pf, "Tiefsee"), Path.Combine(pf86 ?? pf, "Tiefsee"), Path.Combine(Path.GetDirectoryName(AppDir) ?? AppDir, "Tiefsee") })
@@ -232,12 +228,39 @@ namespace TiefseeFilterApp
             return found;
         }
 
-        private static Dictionary<string, object> DetectTiefseeForUi()
+        /// <summary>微软商店版的程序位置：在 WindowsApps 的包文件夹里（4.x 是 TiefseeNativeHost 子文件夹），文件夹名带版本号，商店更新后会变。</summary>
+        private static List<string> StoreTiefseeExes()
+        {
+            var res = new List<string>();
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
+                    if (k != null)
+                        foreach (string sub in k.GetSubKeyNames())
+                        {
+                            if (sub.IndexOf("Tiefsee", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                            using (var e = k.OpenSubKey(sub))
+                            {
+                                string root = e == null ? null : e.GetValue("PackageRootFolder") as string;
+                                if (string.IsNullOrEmpty(root)) continue;
+                                foreach (string dir in new[] { "TiefseeNativeHost", "Tiefsee", "" })
+                                {
+                                    string p = Path.Combine(root, dir, "Tiefsee.exe");
+                                    try { if (File.Exists(p)) { res.Add(p); break; } } catch { }
+                                }
+                            }
+                        }
+            }
+            catch { }
+            return res;
+        }
+
+        private static Dictionary<string, object> DetectTiefseeForUi(bool quick)
         {
             var sw = Stopwatch.StartNew();
             string cur = (_config.tiefsee_exe ?? "").Trim();
-            var cands = FindTiefseeCandidates(true);
-            LogInfo("查找 Tiefsee：找到 " + cands.Count + " 个，耗时 " + sw.ElapsedMilliseconds + " ms");
+            var cands = FindTiefseeCandidates(!quick);
+            if (!quick) LogInfo("查找 Tiefsee：找到 " + cands.Count + " 个，耗时 " + sw.ElapsedMilliseconds + " ms");
             return new Dictionary<string, object> { { "ok", true }, { "current", cur }, { "current_ok", cur.Length > 0 && File.Exists(cur) }, { "candidates", cands } };
         }
 

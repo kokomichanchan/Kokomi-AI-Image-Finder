@@ -90,7 +90,16 @@ namespace TiefseeFilterApp
 
             try
             {
-                bool usedTiefsee = LaunchViewer(targetToOpen, useTiefsee);
+                string exe = useTiefsee ? EnsureTiefseeExe() : null;
+                if (!string.IsNullOrEmpty(exe))
+                {
+                    // 用 Tiefsee：打开的是全部图的列表，不是某一张（v2.0）
+                    StartTiefsee(exe, sessionDir);
+                    bool isList = SwitchTiefseeToList(exe, sessionDir, linked + copied);
+                    return new Dictionary<string, object> { { "ok", true }, { "total", matched.Count }, { "linked", linked }, { "copied", copied }, { "failed", failed }, { "used_tiefsee", true },
+                        { "tiefsee_list", isList }, { "tiefsee_sort", TiefseeSetting(exe, "sort.fileSort") as string ?? "" }, { "tiefsee_exe", _config.tiefsee_exe ?? "" } };
+                }
+                bool usedTiefsee = LaunchViewer(targetToOpen, false);
                 return new Dictionary<string, object> { { "ok", true }, { "total", matched.Count }, { "linked", linked }, { "copied", copied }, { "failed", failed }, { "opened_name", openedName }, { "used_tiefsee", usedTiefsee }, { "tiefsee_exe", _config.tiefsee_exe ?? "" } };
             }
             catch (Exception ex) { return new Dictionary<string, object> { { "error", "启动看图工具失败: " + ex.Message } }; }
@@ -101,17 +110,20 @@ namespace TiefseeFilterApp
             string exe = useTiefsee ? (EnsureTiefseeExe() ?? "") : ""; // 还没绑定时先自动找一次（v2.3）
             if (useTiefsee && !string.IsNullOrEmpty(exe) && File.Exists(exe))
             {
-                // 必须 UseShellExecute = true：UseShellExecute = false 时 .NET 以 CreateProcess(bInheritHandles = TRUE) 启动，
-                // 会把 18742 监听套接字及当前请求的连接句柄继承给常驻托盘的 Tiefsee.exe，
-                // 筛选器退出后端口变成「死 PID 僵尸 LISTENING + CLOSE_WAIT 堆积」，浏览器无限转圈。
-                var psi = new ProcessStartInfo(exe, "\"" + filePath + "\"") { UseShellExecute = true };
-                string exeDir = Path.GetDirectoryName(exe);
-                if (!string.IsNullOrEmpty(exeDir)) psi.WorkingDirectory = exeDir;
-                Process.Start(psi);
+                StartTiefsee(exe, filePath);
+                BringViewerToFront(filePath);
                 return true;
             }
             Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
+            BringViewerToFront(filePath);
             return false;
+        }
+
+        /// <summary>看图软件的标题里有文件名：窗口出现后拉到最前面（后台程序启动的窗口常常会开在浏览器后面）。</summary>
+        private static void BringViewerToFront(string filePath)
+        {
+            string name = Path.GetFileName(filePath), stem = Path.GetFileNameWithoutExtension(filePath);
+            BringToFrontWhenShown(t => t.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0 || (stem.Length >= 8 && t.IndexOf(stem, StringComparison.OrdinalIgnoreCase) >= 0), 6000);
         }
 
         private static string SanitizeFileName(string name)
@@ -217,7 +229,7 @@ namespace TiefseeFilterApp
                 _dataVersion++;
             }
             AppendCacheEntries(cacheAdds);
-            _simGlobalDirty = true; // 全部图库列表（看全部图库的星标、找相似图）按新路径重建
+            _simGlobalDirty = _simGlobalMust = true; // 全部图库列表（看全部图库的星标、找相似图）按新路径重建
             MoveStarsForPaths(starMoves);
         }
 

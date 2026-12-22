@@ -173,7 +173,7 @@ namespace TiefseeFilterApp
                         if (parts[1] == "-") { d.Remove(parts[0]); continue; } // 文件已删除的索引
                         ulong p, dh;
                         if (parts.Length < 3 || !ulong.TryParse(parts[1], System.Globalization.NumberStyles.HexNumber, null, out p) || !ulong.TryParse(parts[2], System.Globalization.NumberStyles.HexNumber, null, out dh)) continue;
-                        d[parts[0]] = new[] { p, dh };
+                        d[parts[0]] = new[] { p, dh, 0UL }; // 第三个数：这次运行里比过「同一张图」没有（SameImage.cs）
                     }
             }
             catch (Exception ex) { LogWarn("读取相似图索引失败（会重新计算）：" + ex.Message); }
@@ -185,9 +185,10 @@ namespace TiefseeFilterApp
             lock (_simLock)
             {
                 EnsureSimIndexLoadedLocked();
-                _simIndex[key] = ok ? new[] { p, d } : null;
+                var h = ok ? new[] { p, d, 0UL } : null;
+                _simIndex[key] = h;
                 _simPendingLines.Add(key + "\t" + (ok ? p.ToString("x16") + "\t" + d.ToString("x16") : "x"));
-                SimGlobalUpdateLocked(key, ok, p, d);
+                SimGlobalUpdateLocked(key, h);
                 if (_simPendingLines.Count >= 400) FlushSimLinesLocked();
             }
         }
@@ -282,6 +283,8 @@ namespace TiefseeFilterApp
                     if (my == _simToken && _running) RunSimIndexOtherLibraries(my);
                 }
                 finally { FlushSimIndex(); _simRunning = false; }
+                // 第三段：指纹很近的图逐格比，找出内容相同的（SameImage.cs）
+                if (my == _simToken && _running) RunSameIndex(my);
             }
         }
 

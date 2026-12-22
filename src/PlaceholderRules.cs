@@ -36,6 +36,8 @@ namespace TiefseeFilterApp
         public int AW = -1, AH = -1;         // 图片实际像素
         public double Steps = double.NaN, Cfg = double.NaN;
         public string Seed, Sampler, Software;
+        public bool GenOld;                  // 以前读的，还不认 Takoma：代号先照用，后台再读一次
+        public string Gen;                   // NAI 生成方式的代号（PromptDetail.cs FillNaiGens，k = Takoma 出的图）；null = 还没读过，空 = 普通文生图 / 不是 NAI
     }
 
     internal static partial class Program
@@ -230,7 +232,7 @@ namespace TiefseeFilterApp
             {
                 string l = raw.TrimEnd('\r');
                 if (l.StartsWith("[UC]", StringComparison.Ordinal)) { sec = SecNeg; l = l.Substring(4).Trim(); }
-                else if (PhCharLineRe.IsMatch(l))
+                else if (l.Length > 0 && l[0] == '[' && PhCharLineRe.IsMatch(l))
                 {
                     int close = l.IndexOf(']');
                     sec = l.Substring(0, close).IndexOf("负向", StringComparison.Ordinal) < 0 ? SecChar : SecSkip;
@@ -250,11 +252,18 @@ namespace TiefseeFilterApp
             inp.Negative = neg.ToString().Trim();
             int tags = 0;
             foreach (string t in inp.Positive.Split(new[] { ',', '，', '\n', '、' }, StringSplitOptions.None))
-                if (PhWeightRe.Replace(t, "").Trim().Length > 0) tags++;
+                if (PhHasWord(t) || PhWeightRe.Replace(t, "").Trim().Length > 0) tags++;
             inp.Tags = tags;
             inp.PosChars = PhCountChars(inp.Positive);
             inp.AllChars += inp.PosChars;
             return inp;
+        }
+
+        /// <summary>有字母 / 汉字就肯定算一个标签：权重写法里只有数字、冒号和括号，去不掉它。绝大多数标签在这里就判完了，不用跑正则（几万张图时差好几倍）。</summary>
+        private static bool PhHasWord(string t)
+        {
+            for (int i = 0; i < t.Length; i++) if (char.IsLetter(t[i])) return true;
+            return false;
         }
 
         /// <summary>字数：不算空白，emoji 这类两个编码单元的字算一个。</summary>
@@ -363,6 +372,34 @@ namespace TiefseeFilterApp
         private static readonly Regex PhSizeRe = new Regex(@"(\d+)\s*[x×X*]\s*(\d+)", RegexOptions.Compiled);
 
         /// <summary>从提示词详情的参数表（[名称, 值] 列表，和右栏显示的一样）里取出规则要用的参数。</summary>
+        /// <summary>BuildPromptDetail 的结果 → 参数 + NAI 生成方式。</summary>
+        internal static PhParams PhParamsFromDet(Dictionary<string, object> det, int actualW, int actualH)
+        {
+            var p = PhParamsFromDetail(det != null && det.ContainsKey("params") ? det["params"] as IEnumerable<object[]> : null, actualW, actualH);
+            p.Gen = det != null && det.ContainsKey("gen") ? det["gen"] as string ?? "" : "";
+            return p;
+        }
+        /// <summary>索引文件里怎么写：没用到任何一种写「-」，好和以前没有这一栏的旧记录区分开。前面的 2 = 会认 Takoma 的版本读的；以后再加新代号就换成 3，旧的会自动重读。</summary>
+        internal const string PrmGenVer = "2";
+        internal static string PrmGenText(string gen) { return PrmGenVer + (string.IsNullOrEmpty(gen) ? "-" : gen); }
+        internal static bool PrmGenIsOld(string[] f) { return f.Length < 11 || !f[10].StartsWith(PrmGenVer, StringComparison.Ordinal); }
+        internal static string PrmGenFrom(string[] f)
+        {
+            if (f.Length < 11) return null;
+            string g = f[10].TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+            return g == "-" ? "" : g;
+        }
+
+        // 来源下拉里的分类和代号：nai_i 图生图 / nai_e 放大增强 / nai_m 局部重绘 / nai_r 精准参考 / nai_v Vibe / takoma（电脑和手机共用）
+        internal const string GenCodes = "iemrvk";
+        internal static string GenSourceName(char code) { return code == 'k' ? "takoma" : "nai_" + code; }
+        /// <summary>来源是上面这几类时返回代号，不是返回 '\0'。</summary>
+        internal static char GenCodeOf(string source)
+        {
+            if (source == "takoma") return 'k';
+            return source != null && source.Length == 5 && source[4] != 'k' && source.StartsWith("nai_", StringComparison.Ordinal) && GenCodes.IndexOf(source[4]) >= 0 ? source[4] : '\0';
+        }
+
         internal static PhParams PhParamsFromDetail(IEnumerable<object[]> rows, int actualW, int actualH)
         {
             var p = new PhParams { AW = actualW, AH = actualH, Seed = "", Sampler = "", Software = "" };

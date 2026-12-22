@@ -286,7 +286,8 @@ namespace TiefseeFilterApp
                 SyncRecordsListLocked();
                 _dataVersion++; _watchVersion++;
             }
-            _simGlobalDirty = true; // 全部图库列表（看全部图库的星标、找相似图）重建
+            _simGlobalDirty = _simGlobalMust = true; // 全部图库列表（看全部图库的星标、找相似图）重建
+            ScheduleSameView(300);  // 相同的图的分组也去掉它们
             if (again.Count > 0) { try { FlushPendingImagesNow(); } catch (Exception ex) { LogError("放进回收站后更新列表", ex); } }
         }
 
@@ -352,7 +353,7 @@ namespace TiefseeFilterApp
                     if (known > 0 && it.rec != null) { _reuseIdByPath[it.path] = it.rec.id; if (it.group) _reuseIdByMd5[it.md5] = it.rec.id; }
                 }
             }
-            _simGlobalDirty = true;
+            _simGlobalDirty = _simGlobalMust = true;
             try { FlushPendingImagesNow(); } catch (Exception ex) { LogError("从回收站还原后更新列表", ex); }
         }
 
@@ -431,7 +432,7 @@ namespace TiefseeFilterApp
             if (done.Count > 0)
             {
                 RemoveTrashItems(done); // 记录写不进去也没关系：文件已经不在了，下次再清
-                _simGlobalDirty = true;
+                _simGlobalDirty = _simGlobalMust = true;
                 if (reappear.Count > 0) ReappearFiles(reappear);
             }
             LogInfo("回收站：" + why + " " + ok + " 张（" + files + " 个文件）" + (kept > 0 ? "，暂时删不了 " + kept + " 张" : "") + (changed > 0 ? "，内容变过没有删 " + changed + " 张" : "") + (names.Count > 0 ? "：" + string.Join("、", names.ToArray()) + (ok > names.Count ? " 等" : "") : ""));

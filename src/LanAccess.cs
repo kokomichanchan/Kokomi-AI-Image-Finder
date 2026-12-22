@@ -38,7 +38,7 @@ namespace TiefseeFilterApp
         private static readonly Regex LanHostRe = new Regex(@"^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\]):\d{1,5}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly HashSet<string> LanGetPaths = new HashSet<string>(StringComparer.Ordinal)
         {
-            "/api/m/info", "/api/facets", "/api/thumb", "/api/img", "/api/prompt_detail", "/api/image_sources", "/api/img_dims", "/api/scan_status", "/favicon.ico"
+            "/api/m/info", "/api/facets", "/api/thumb", "/api/img", "/api/prompt_detail", "/api/image_sources", "/api/img_dims", "/api/scan_status", "/api/star_scopes", "/favicon.ico"
         };
         // 手机上也能：打星标、切换图库、解混淆 /「不是混淆图」、删除（进回收站）/ 还原 / 彻底删除、过滤总开关 /「不是占位图」——和电脑网页一样的规则（删除要再点一次确认、run_id 要对得上）；改过滤规则只能在电脑上
         private static readonly HashSet<string> LanPostPaths = new HashSet<string>(StringComparer.Ordinal) { "/api/query", "/api/star", "/api/m/switch", "/api/tomato_flags", "/api/tomato_mark", "/api/delete_images", "/api/trash/restore", "/api/trash/purge", "/api/ph_switch", "/api/ph_exception" };

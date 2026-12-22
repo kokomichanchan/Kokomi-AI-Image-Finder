@@ -120,7 +120,7 @@ namespace TiefseeFilterApp
                             foreach (var ne in found) _pendingImages[ne.p] = ready;
                             _rcFound += found.Count;
                             FlushPendingImagesNow();
-                            _simGlobalDirty = true;
+                            _simGlobalDirty = _simGlobalMust = true;
                         }
                         // 同一时间戳的文件可能跨两批：记到下一批第一张的时间之后，宁可多查几张
                         lib.upto = end < todo.Count ? todo[end].t + 1 : 0;

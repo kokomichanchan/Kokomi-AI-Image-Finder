@@ -125,6 +125,21 @@ namespace TiefseeFilterApp
         public int similar_threshold = 90;      // 相似度下限（百分比，50~100）
         public bool similar_rot = true;         // 也找旋转过 90° / 180° / 270° 的
         public bool similar_flip = true;        // 也找左右 / 上下翻转过的
+        public bool stack = false;              // 相同的图叠成一张，最新的在最上面（SameImage.cs）；不传 = 不叠（旧版手机 App）
+        public List<string> open_stacks = new List<string>(); // 展开着的叠（组的键）
+        public int same_prompt_to = -1;         // 只看和这张图同一份提示词的图（忽略其它筛选）
+        public int same_image_to = -1;          // 只看和这张图内容相同的图（忽略其它筛选）
+        public PhRule ph_rule;                  // 按过滤规则查图：只看当前图库里命中这条规则的图（忽略其它筛选）
+        public string ph_rule_error;            // 规则写得不对：列表是空的，网页显示原因
+    }
+
+    /// <summary>一张图对各条过滤规则的判断结果：每条规则占一位。后面几项记的是按什么内容判的，图的参数变了就重新判。</summary>
+    internal sealed class PhHitMemo
+    {
+        public int Gen;
+        public ulong Done, Hit;
+        public string Source, Model, Prompt;
+        public PhParams Prm;
     }
 
     public class ImageRecord
@@ -156,6 +171,13 @@ namespace TiefseeFilterApp
         internal int phVer;
         internal string phRule, phExcRule;
         internal PhParams prm;
+        internal PhHitMemo phMemo;      // 每条规则命中没有（规则窗口的张数、按规则查图用，PlaceholderFilter.cs）
+        // 同一张图（SameImage.cs）：same = 所在的组（没有相同的 = null），sameVer = 按哪一版快照查的
+        internal object same;
+        internal int sameVer;
+        internal ulong promptKey;       // 正向提示词的指纹（同提示词用），promptKeyFor = 按哪段文字算的
+        internal string promptKeyFor;
+        internal bool tomatoMeta;       // 来源 / 模型 / 提示词是从还原后的混淆图里读出来的（TomatoLibrary.cs），原文件里没有
     }
 
     public class CacheEntry
@@ -169,10 +191,13 @@ namespace TiefseeFilterApp
         public string mdl = "";
         public string pr = "";
         public string qq = "";
+        internal bool tomato;         // 替身：混淆图还原后读出来的参数（TomatoLibrary.cs TomatoCe），不写进缓存文件
         // 只在内存里（v3.4）：整理好的搜索用小写文本，下次用这条缓存建记录时直接拿来用（不写进缓存文件）
         internal string lowerFor;     // 算 lower 时用的 pr（同一个字符串对象才算命中）
         internal string lower;
         internal int negStart;
+        internal ulong promptKey;     // 正向提示词的指纹（SameImage.cs，找同一份提示词的图用）；0 = 还没算
+        internal string promptKeyFor;
     }
 
     public class MetaResult

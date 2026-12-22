@@ -65,6 +65,9 @@ namespace TiefseeFilterApp
         {
             lock (_lanAskSignal)
             {
+                // 浏览器对同一个地址最多开 6 条连接：每个标签页都挂一条的话，开几个标签就占满了，点什么都要排队等到 25 秒（v1.50 的问题）。
+                // 新网页只让一个标签页等（Web Locks）；还开着的旧网页靠这里挡住——带 error 的回答它会隔 5 秒再来
+                if (_lanAskWaiters >= 2) return new Dictionary<string, object> { { "error", "别的网页已经在等了" } };
                 _lanAskWaiters++;
                 try
                 {
