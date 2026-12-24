@@ -186,7 +186,7 @@
   .rel-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
   .rel-row button { font-size: 12px; padding: 3px 9px; }
   .info-box { display: flex; flex-direction: column; gap: 2px; }
-  .info-box .src-line { position: relative; line-height: 1.75; padding: 0 24px 0 58px; } /* 左边标题固定宽，内容换行也对齐；右边留给图标 */
+  .info-box .src-line { position: relative; line-height: 1.75; padding: 0 24px 0 58px; word-break: normal; overflow-wrap: anywhere; } /* 左边标题固定宽，内容换行也对齐；右边留给图标。不从单词、时间中间断开，只有一行放不下的长名字才断 */
   .info-box .src-k { position: absolute; left: 0; min-width: 0; margin: 0; }
   .info-box .model-name { color: var(--peach); font-weight: 600; }
   .info-box .src-act { position: absolute; right: 0; top: 0; color: var(--muted); cursor: pointer; }
@@ -238,6 +238,7 @@
   .ph-thumbs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); background: var(--card); display: block; }
   .ph-paste { width: 100%; min-height: 220px; font-family: Consolas, monospace; font-size: 12px; }
   .qq-badge { position: absolute; bottom: 6px; right: 6px; font-size: 11px; font-weight: 600; line-height: 1.6; background: var(--badge-bg); color: var(--blue); padding: 0 6px; border-radius: var(--radius-sm); max-width: calc(100% - 64px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; }
+  .qq-badge .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* 名字太长时显示省略号（省略号对外面这层横排的盒子不起作用） */
   .qq-badge:hover { background: var(--card); color: var(--text); }
   .qq-badge.is-fav { color: var(--accent); }
   .card-foot { padding: 5px 8px 3px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
@@ -572,7 +573,7 @@
   .side-pop .tk-ico { width: 16px; height: 16px; display: block; flex: none; } /* 「打开 ▾」里的「导入到 Takoma」：Takoma 自己的图标 */
   #btnTakoma:disabled { opacity: 0.6; cursor: progress; }
   /* 顶栏「选项」下拉（v3.6）：扫描 / 新图的勾选框和缩略图缓存收在这里，半屏时顶栏不再多出一行 */
-  .opt-pop { left: 0; right: auto; width: 270px; gap: 0; }
+  .opt-pop { left: 0; right: auto; width: 308px; gap: 0; max-height: calc(100vh - 60px); overflow-y: auto; } /* 窗口矮时在菜单里滚动，最下面几项才点得到；宽度要放得下「清空（10.23 GB）」+「上限」+ 竖滚动条，窄了底下会冒出横滚动条 */
   .opt-pop .ff-head { padding: 8px 8px 4px; }
   .opt-pop .ff-head:not(:first-child) { border-top: 1px solid var(--border); margin-top: 4px; }
   .opt-pop label.chk { display: flex; padding: 6px 8px; border-radius: var(--radius); font-size: 13px; }
@@ -701,7 +702,7 @@
   details.adv summary { cursor: pointer; color: var(--faint); font-size: 12px; }
   details.adv summary:hover { color: var(--text); }
   details.adv .row { margin-top: 8px; }
-  .choice-body { white-space: pre-line; }
+  .choice-body { white-space: pre-line; overflow-wrap: anywhere; } /* 很长、中间没有空格的路径也能换行，不冒横滚动条 */
   .choice-body .sum { white-space: normal; display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 9px 12px; margin-top: 8px; }
   .choice-body .sum .k { color: var(--faint); }
   .choice-body .sum .v { word-break: break-all; font-weight: 600; }
@@ -753,7 +754,7 @@
     #filterRow .clr-wrap.qq-only { width: 120px !important; }
     #viewTrigger .t, .js-browse-all .t { display: none; }
   }
-  @media (max-width: 1300px) { /* 2K 屏半屏（网页宽 1280）：再收窄一点，筛选那一排仍是一行 */
+  @media (max-width: 1420px) { /* 2K 屏半屏（网页宽 1280）、1366 宽的笔记本：再收窄一点，筛选那一排仍是一行 */
     #filterRow { gap: 4px; }
     #sourceFilter, #modelFilter, #groupFilter, #subdirFilter { max-width: 115px; }
     #filterRow .search-box { min-width: 125px; }
@@ -761,6 +762,13 @@
     #filterRow .clr-wrap.qq-only { width: 110px !important; }
     #dateFilter { max-width: 92px; }
   }
+  @media (min-width: 1301px) and (max-width: 1420px) { #sourceFilter { max-width: 130px; } } /* 来源后面的张数要看得全 */
+  /* 窗口窄时搜索框只剩几个字宽：点进去打字时往右展开，临时盖住右边的控件（不挤动别的、不多占一行），点别处就缩回 */
+  @media (min-width: 1100px) and (max-width: 1500px) {
+    #filterRow .search-box .clr-wrap:focus-within { min-width: 280px; z-index: 5; }
+    #filterRow #dateCustom[style*='inline'] ~ .search-box { min-width: 370px; } /* 选了「自定义日期」时本来就是两行，搜索框可能排在最右边，再展开会伸出屏幕：直接留宽 */
+  }
+  @media (min-width: 800px) and (max-width: 1099px) { #filterRow .search-box { min-width: 290px; } } /* 这么窄时筛选本来就是两行，直接留宽 */
   /* 窄窗口：顶栏按钮只留图标（文字在悬停提示里），避免顶栏无限增高 */
   @media (max-width: 1280px) {
     header .row > button .t, .lb-actions button .t, .sel-bar button .t { display: none; }
@@ -782,6 +790,7 @@
   <symbol id='i-star' viewBox='0 0 24 24'><path d='M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z'/></symbol>
   <symbol id='i-reset' viewBox='0 0 24 24'><path d='M3 12a9 9 0 1 0 2.6-6.4L3 8'/><path d='M3 3v5h5'/></symbol>
   <symbol id='i-copy' viewBox='0 0 24 24'><rect x='9' y='9' width='12' height='12' rx='2'/><path d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/></symbol>
+  <symbol id='i-eraser' viewBox='0 0 24 24'><path d='M7 21l-4.3-4.3a2.4 2.4 0 0 1 0-3.4l9.6-9.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 21M22 21H7M5 11l9 9'/></symbol>
   <symbol id='i-scissors' viewBox='0 0 24 24'><circle cx='6' cy='6' r='3'/><circle cx='6' cy='18' r='3'/><path d='M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12'/></symbol>
   <symbol id='i-clipboard' viewBox='0 0 24 24'><rect x='8' y='2.5' width='8' height='4' rx='1'/><path d='M16 4.5h2a2 2 0 0 1 2 2V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2'/></symbol>
   <symbol id='i-text' viewBox='0 0 24 24'><path d='M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z'/><path d='M14 3v6h6M8 13h8M8 17h5'/></symbol>
@@ -851,13 +860,16 @@
       <div class='opt-note' id='simIndexStatus'></div>
       <div class='ff-head'>过滤图</div>
       <label class='chk' title='有人把原来的元数据删掉，再写上 👻👻👻、Cleaned、19irl, 5olo 这类占位内容。&#10;打开后，命中过滤规则的图归到来源「过滤图」，其它地方（全部来源、NovelAI、模型筛选、搜索）都不再出现'><input type='checkbox' id='chkPhFilter' onchange='onPhFilterChange()' /> 过滤占位元数据图</label>
-      <div class='opt-thumb'><button onclick='openPhModal()' title='自己设定什么样的元数据算占位（黑名单）'><svg class='i'><use href='#i-sliders'/></svg><span>编辑过滤规则…</span></button></div>
+      <div class='opt-thumb'><button onclick='openPhModal()' title='自己设定什么样的元数据算占位（黑名单）'><svg class='i'><use href='#i-sliders'/></svg><span>编辑过滤规则</span></button></div>
       <div class='opt-note' id='phStatus'></div>
       <div class='ff-head'>开机</div>
       <label class='chk' title='登录 Windows 以后自动在托盘里启动（不打开网页），打开网页时图库已经载好了。托盘图标右键菜单里也能开关'><input type='checkbox' id='chkAutoStart' onchange='onAutoStartChange()' /> 开机自动启动</label>
       <div class='ff-head'>手机访问</div>
-      <div class='opt-thumb'><button onclick='closeOptMenu(); openLanModal()' title='同一个 Wi-Fi 里的手机用浏览器看这里的图库：能看图、搜索、看参数、打星标、找相似图，删图和电脑上一样先进回收站；不能移动文件、改设置'><svg class='i'><use href='#i-globe'/></svg><span>手机访问…</span></button></div>
+      <div class='opt-thumb'><button onclick='closeOptMenu(); openLanModal()' title='同一个 Wi-Fi 里的手机用浏览器看这里的图库：能看图、搜索、看参数、打星标、找相似图，删图和电脑上一样先进回收站；不能移动文件、改设置'><svg class='i'><use href='#i-globe'/></svg><span>手机访问</span></button></div>
       <div class='opt-note' id='lanOptStatus'></div>
+      <div class='ff-head'>数据</div>
+      <div class='opt-thumb'><button onclick='mergeOther()' title='电脑上还有另一份检索器时用：把那一份里有、这边没有的星标、图库、来源档案、QQ 昵称和群名补过来。&#10;会弹出一个窗口，先列出要新增多少，点了「合并」才写入；这边已经有的不改，那一份的内容也不动'><svg class='i'><use href='#i-import'/></svg><span>从另一份检索器合并</span></button></div>
+      <div class='opt-thumb' id='oldFilesRow' style='display:none;'><button onclick='cleanOldFiles()' title='升级以后，旧版的数据文件先留两天，这两天没出过问题就自动放进系统回收站。也可以现在就清理'><svg class='i'><use href='#i-trash'/></svg><span id='oldFilesText'>清理旧数据文件</span></button></div>
       <div class='ff-head'>缩略图缓存</div>
       <div class='opt-thumb'>
         <button id='btnThumbCache' onclick='clearThumbCache()' title='缩略图缓存占用（点击清空）'><svg class='i'><use href='#i-trash'/></svg><span class='t' id='thumbCacheText'>缩略图 …</span></button>
@@ -876,8 +888,8 @@
     <span class='ff-menu' id='phoneMenu'>
       <button id='phoneTrigger' onclick='togglePhoneMenu(event)' title='手机：用手机浏览器看这里的图库（手机访问），或者下载安卓 App'><svg class='i'><use href='#i-phone'/></svg><span class='t'>手机</span><svg class='i sm'><use href='#i-chev-down'/></svg></button>
       <div id='phonePop' class='ff-pop phone-pop' style='display:none;'>
-        <div class='ff-item' onclick='closePhoneMenu(); openLanModal()' title='同一个 Wi-Fi 里的手机用浏览器看这里的图库：能看图、搜索、看参数、打星标、找相似图，删图和电脑上一样先进回收站；不能移动文件、改设置'><svg class='i'><use href='#i-globe'/></svg><div class='ff-text'><div class='ff-name'>手机访问…</div><div class='ff-path' id='phoneLanNote'>同一个 Wi-Fi 里，手机用浏览器看这里的图库</div></div></div>
-        <div class='ff-item' onclick='closePhoneMenu(); openAppDownload()' title='安卓 App：手机相册当图库，也能连这台电脑看图库'><svg class='i'><use href='#i-download'/></svg><div class='ff-text'><div class='ff-name'>下载安卓 App…</div><div class='ff-path'>手机相册当图库，也能连这台电脑看图库</div></div></div>
+        <div class='ff-item' onclick='closePhoneMenu(); openLanModal()' title='同一个 Wi-Fi 里的手机用浏览器看这里的图库：能看图、搜索、看参数、打星标、找相似图，删图和电脑上一样先进回收站；不能移动文件、改设置'><svg class='i'><use href='#i-globe'/></svg><div class='ff-text'><div class='ff-name'>手机访问</div><div class='ff-path' id='phoneLanNote'>同一个 Wi-Fi 里，手机用浏览器看这里的图库</div></div></div>
+        <div class='ff-item' onclick='closePhoneMenu(); openAppDownload()' title='安卓 App：手机相册当图库，也能连这台电脑看图库'><svg class='i'><use href='#i-download'/></svg><div class='ff-text'><div class='ff-name'>下载安卓 App</div><div class='ff-path'>手机相册当图库，也能连这台电脑看图库</div></div></div>
       </div>
     </span>
     <button class='help-btn' onclick='openHelp()' title='帮助（?）：快捷键、检查更新、使用说明和下载地址（GitHub / Gitee）'><svg class='i'><use href='#i-help'/></svg><span class='t'>帮助</span></button>
@@ -924,7 +936,7 @@
       <option value='2'>近 3 天</option>
       <option value='6'>近 7 天</option>
       <option value='29'>近 30 天</option>
-      <option value='custom'>自定义日期…</option>
+      <option value='custom'>自定义日期</option>
     </select>
     <span id='dateCustom' style='display:none;'><input type='date' id='dateFrom' onchange='onDateFilterChange()' /> ~ <input type='date' id='dateTo' onchange='onDateFilterChange()' /></span>
     <select id='sortSelect' onchange='onViewPrefChange()' title='排序方式（「翻看全部」与批量复制 / 移动也按此顺序）'>
@@ -985,7 +997,7 @@
         <option value='neg'>搜负向</option>
         <option value='all'>正向+负向</option>
       </select>
-      <span class='clr-wrap'><input id='promptInput' placeholder='搜索提示词或模型名，例：silver hair, -nsfw（鼠标停在这里看写法）' title='用逗号隔开几个标签 = 都要有（例：silver hair, red eyes），中文逗号、英文逗号都行&#10;空格和下划线一样：silver hair = silver_hair&#10;前面加 - = 不要带它的图（例：-nsfw）&#10;加双引号 = 只找完整的标签（例："girl" 不会搜出 1girl）' /><button type='button' class='clr-x' tabindex='-1' title='清空' onclick="clearInput('promptInput')"><svg class='i sm'><use href='#i-x'/></svg></button></span>
+      <span class='clr-wrap'><input id='promptInput' placeholder='搜索提示词或模型名，例：silver hair, -nsfw（鼠标停在这里看写法）' title='用逗号隔开几个标签 = 都要有（例：silver hair, red eyes），中文逗号、英文逗号都行&#10;空格和下划线一样：silver hair = silver_hair&#10;前面加 - = 不要带它的图（例：-nsfw）&#10;加双引号 = 只找完整的标签（例："girl" 不会搜出 1girl）' /><button type='button' class='clr-x' tabindex='-1' title='清空' onmousedown='event.preventDefault()' onclick="clearInput('promptInput')"><svg class='i sm'><use href='#i-x'/></svg></button></span>
     </div>
     <span class='clr-wrap qq-only' style='width: 190px;'><input id='qqInput' placeholder='发送者：QQ号 / 昵称 / 群名片' title='可输入 QQ 号、QQ 昵称、群名片或收藏备注（部分匹配，逗号分隔多个）' list='qqDatalist' /><button type='button' class='clr-x' tabindex='-1' title='清空' onclick="clearInput('qqInput')"><svg class='i sm'><use href='#i-x'/></svg></button></span>
     <datalist id='qqDatalist'></datalist>
@@ -1045,8 +1057,8 @@
     <button id='btnViewChecked' onclick='openFilteredInTiefsee(true)'>翻看勾选</button>
     <button id='btnCopyChecked' onclick='batchExport(false, true)' title='把勾选的图片复制到你选的文件夹'><svg class='i'><use href='#i-copy'/></svg><span class='t'>复制勾选</span></button>
     <button id='btnMoveChecked' class='no-trash' onclick='batchExport(true, true)' title='把勾选的图片移动到你选的文件夹（之后可以撤销）'><svg class='i'><use href='#i-scissors'/></svg><span class='t'>移动勾选</span></button>
-    <button id='btnStarChecked' onclick='starChecked(true)'><svg class='i fill'><use href='#i-star'/></svg><span class='t'>星标勾选</span></button>
-    <button id='btnUnstarChecked' onclick='starChecked(false)'><svg class='i'><use href='#i-star'/></svg><span class='t'>取消星标</span></button>
+    <button id='btnStarChecked' title='给勾选的图加星标' onclick='starChecked(true)'><svg class='i fill'><use href='#i-star'/></svg><span class='t'>星标勾选</span></button>
+    <button id='btnUnstarChecked' title='取消勾选的图的星标' onclick='starChecked(false)'><svg class='i'><use href='#i-star'/></svg><span class='t'>取消星标</span></button>
     <button id='btnRestoreChecked' class='only-trash' onclick='restoreChecked()' title='把勾选的图片放回原来的图库'><svg class='i'><use href='#i-undo'/></svg><span class='t'>还原勾选</span></button>
     <span class='sel-tip'>点卡片左下角方框勾选 · Ctrl+点击 单选 · Shift+点击 连选 · 可跨页累计 · Esc 清空</span>
     <button id='btnDeleteChecked' class='danger' onclick='deleteChecked(this)'><svg class='i'><use href='#i-trash'/></svg><span class='t del-lbl'>删除勾选</span></button>
@@ -1096,17 +1108,18 @@
           <button onclick='closeSideDd(); openSelectedSystem()' title='用 Windows 自带的看图软件打开这张图'><svg class='i'><use href='#i-image'/></svg>用系统查看器打开</button>
           <!-- 导入到 Takoma：后台把图片放进剪贴板，切到浏览器里已开的 Takoma 生图页（没有就新开），确认无误后替你按 Ctrl+V -->
           <button id='btnTakoma' onclick='closeSideDd(); importToTakoma()' title='把这张图导入 Takoma 生图网站：&#10;浏览器里已经开着 Takoma 时直接切过去，没开就新开一个，然后自动粘贴（带生成参数的图会问要不要导入参数）&#10;支持 Chrome / Edge 等；Firefox 只能用当前显示的标签。自动粘贴不了时图片已在剪贴板里，在 Takoma 里按 Ctrl+V 即可'><img class='tk-ico' alt='' />导入到 Takoma</button>
-          <button onclick='closeSideDd(); startSimilar(selectedItem)' title='在当前图库里找和这张图相似的图：同一张图被缩小、压缩、转发、轻微裁边后的版本都能找到'><svg class='i'><use href='#i-search'/></svg>找相似图</button>
+          <button onclick='closeSideDd(); startSimilar(selectedItem)' title='在全部图库里找和这张图相似的图：同一张图被缩小、压缩、转发、轻微裁边后的版本都能找到'><svg class='i'><use href='#i-search'/></svg>找相似图</button>
           <button id='btnExternalView' onclick='closeSideDd(); openSelectedTiefsee()' title='用看图软件 Tiefsee 打开这张图（没绑定时会先自动找）'>Tiefsee 打开当前图片</button>
           <button class='js-browse-side' onclick='closeSideDd(); openFilteredInTiefsee()'>Tiefsee 打开筛选出的全部图片</button>
           <button onclick='closeSideDd(); revealSelected()' title='在资源管理器里定位这张图'><svg class='i'><use href='#i-folder-open'/></svg>定位原文件</button>
         </div>
       </span>
       <span class='side-dd split' id='sideDdCopy'>
-        <button class='split-main' onclick='closeSideDd(); copySelectedImage()' title='复制这张图到剪贴板，可直接粘贴到 QQ / 网页&#10;（右边小箭头：复制混淆图、复制全文、导出带参数 PNG）'><svg class='i'><use href='#i-copy'/></svg><span class='lbl'>复制</span></button>
+        <button class='split-main' onclick='closeSideDd(); copySelectedImage()' title='复制这张图到剪贴板，可直接粘贴到 QQ / 网页&#10;（右边小箭头：去掉参数再复制、复制混淆图、复制全文、导出带参数 PNG）'><svg class='i'><use href='#i-copy'/></svg><span class='lbl'>复制</span></button>
         <button class='split-arrow dd-trigger' onclick='toggleSideDd(event, "sideDdCopy")' title='更多复制方式'><svg class='i sm'><use href='#i-chev-down'/></svg></button>
         <div class='side-pop right'>
           <button onclick='closeSideDd(); copySelectedImage()' title='复制原图到剪贴板，可直接粘贴到 QQ / 网页'><svg class='i'><use href='#i-clipboard'/></svg>复制图片</button>
+          <button onclick='closeSideDd(); copySelectedImage(true)' title='复制出去的图读不出提示词、种子这些参数，藏在像素里的也去掉，看起来和原图一样&#10;原图不变；JPEG 画质不变，其它格式存成 PNG，动图还是动图'><svg class='i'><use href='#i-eraser'/></svg>复制图片（去掉参数）</button>
           <button onclick='closeSideDd(); copyTomatoImage()' title='用「小番茄混淆」把这张图的像素打乱，复制到剪贴板，可以直接粘贴到 QQ 发送&#10;对方用小番茄，或者把图拖进本软件的网页，就能还原（NAI 藏在图里的元数据也会一起还原）'><svg class='i'><use href='#i-sync'/></svg>复制混淆图到剪贴板</button>
           <button onclick='closeSideDd(); copyPrompt()' title='复制完整的原始元数据文本'><svg class='i'><use href='#i-text'/></svg>复制全文</button>
           <button id='btnExportPng' onclick='closeSideDd(); exportMetaPng()' style='display:none;' title='把识别到的参数写回 PNG：NAI 图可拖进 NAI 官网复用参数，ComfyUI 图可拖进 ComfyUI'><svg class='i'><use href='#i-download'/></svg>导出带参数 PNG</button>
@@ -1137,8 +1150,8 @@
     <div class='modal-head'><svg class='i'><use href='#i-sliders'/></svg>QCE 设置<button class='x' onclick='closeQceSettings()' title='关闭'><svg class='i'><use href='#i-x'/></svg></button></div>
     <div class='modal-body'>
       <div>
-        <div class='fld-label'>① QCE 所在文件夹（只需要这一项；解压后的目录，里面有 napiLoader.bat 或 launcher.bat）</div>
-        <div class='fld-row'><input type='text' id='qceDirInput' placeholder='例如 D:\QCE\NapCat-Framework-QCE-v版本号' onchange='detectQceDirInput()' /><button onclick='pickQceRoot()'><svg class='i'><use href='#i-folder'/></svg>选择…</button></div>
+        <div class='fld-label'>① QCE 所在文件夹（只需要这一项；解压后的目录，里面有 napiLoader.bat、launcher-user.bat 或 launcher.bat）</div>
+        <div class='fld-row'><input type='text' id='qceDirInput' placeholder='例如 D:\QCE\NapCat-Framework-QCE-v版本号' onchange='detectQceDirInput()' /><button onclick='pickQceRoot()'><svg class='i'><use href='#i-folder'/></svg>选择</button></div>
         <div class='qce-detect' id='qceDetect'>尚未选择</div>
       </div>
       <div>
@@ -1162,7 +1175,7 @@
       <details class='adv'>
         <summary>高级：导出目录、手动导入</summary>
         <div class='fld-label' style='margin-top:8px;'>QCE 导出目录（一键更新把文件导出到这里，自动同步也监控这里）</div>
-        <div class='fld-row'><input type='text' id='qceExportDirInput' /><button onclick='pickQceExportDir()'><svg class='i'><use href='#i-folder'/></svg>选择…</button></div>
+        <div class='fld-row'><input type='text' id='qceExportDirInput' /><button onclick='pickQceExportDir()'><svg class='i'><use href='#i-folder'/></svg>选择</button></div>
         <div class='row'>
           <button onclick='syncQceNow()' title='立刻扫描导出目录中的新增文件并关联图片'><svg class='i'><use href='#i-sync'/></svg>立即同步导出目录</button>
           <button onclick='importQqExport()'><svg class='i'><use href='#i-import'/></svg>手动导入 QQ 记录文件</button>
@@ -1316,15 +1329,18 @@ let currentPage = 1, pageSize = 100, gridCols = 0, totalMatched = 0, lastDeduped
 let currentItems = [], selectedItem = null, queryTimer = null, pollTimer = null;
 let lastDataVersion = 0, isScanning = false, runId = String(Date.now());
 let favQqs = [], favCounts = {};
-let checkedIds = new Set(), anchorIdx = -1, favOnly = false, facets = null;
+let checkedIds = new Set(), anchorId = 0, favOnly = false, facets = null;
 let detailCache = new Map(), currentDetail = null;
 let starOnly = false, monthInfo = null, lbOpen = false, lastSyncNoticeSeen = '';
 let onlyChecked = false, navBusy = false, lastFavCountsJson = '', lbInfoOn = false;
 let lastWatchVersion = null, lastWatchAdded = 0, watchPendingAdded = 0, watchPendingChanges = 0;
 const sourceCache = new Map();
 
-function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+// 后台重启后自动刷新的那一次（reloadForNewRun）：筛选、排序、只看星标这些在浏览器里只存一份，几个标签页共用，
+// 所以刷新前按标签页各记一份，打开时先用自己的，不然会变成别的标签页正在看的条件。放回去以后（tellAutoReload）就不再用
+let ownState = null; try { ownState = JSON.parse(sessionStorage.getItem('tf_auto_reload') || 'null'); sessionStorage.removeItem('tf_auto_reload'); } catch (e) {}
+function lsGet(k) { if (ownState && ownState.ls && typeof ownState.ls[k] === 'string') return ownState.ls[k]; try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { if (ownState && ownState.ls) delete ownState.ls[k]; try { localStorage.setItem(k, v); } catch (e) {} }
 function ico(name, cls) { return `<svg class='i ${cls || ''}'><use href='#i-${name}'/></svg>`; }
 function $(id) { return document.getElementById(id); }
 
@@ -1337,13 +1353,13 @@ function toast(msg, kind, opts) {
   let t = 0;
   const close = () => { clearTimeout(t); el.classList.add('out'); setTimeout(() => el.remove(), 220); };
   if (opts.action) { const b = document.createElement('button'); b.textContent = opts.action.label; if (opts.action.cls) b.className = opts.action.cls; b.onclick = () => { close(); opts.action.fn(); }; el.appendChild(b); }
-  const x = document.createElement('button'); x.className = 'x'; x.title = '关闭'; x.innerHTML = ico('x', 'sm'); x.onclick = close; el.appendChild(x);
+  const x = document.createElement('button'); x.className = 'x'; x.title = '关闭'; x.innerHTML = ico('x', 'sm'); x.onclick = () => { close(); if (opts.onX) opts.onX(); }; el.appendChild(x);
   wrap.appendChild(el);
   while (wrap.children.length > 5) wrap.firstChild.remove();
-  const ms = opts.timeout || (kind === 'err' ? 9000 : (opts.action ? 12000 : 4500));
+  const ms = opts.timeout || (kind === 'err' ? 9000 : (opts.action ? 12000 : 4500)), end = Date.now() + ms;
   t = setTimeout(close, ms);
   el.addEventListener('mouseenter', () => clearTimeout(t));
-  el.addEventListener('mouseleave', () => { t = setTimeout(close, 2500); });
+  el.addEventListener('mouseleave', () => { t = setTimeout(close, Math.max(2500, opts.action ? end - Date.now() : 0)); }); // 带「撤销」这类按钮的，鼠标划过一下不提前消失
   return close;
 }
 
@@ -1354,26 +1370,29 @@ function setConnState(ok) {
   connDown = !ok;
   renderBanners();
 }
-let dataWarnings = [], updatedBuild = '';
+let dataWarnings = [], updatedBuild = '', upgradeNote = '';
+function closeUpgradeNote() { try { localStorage.setItem('upgradeNoteSeen', bootRunId); } catch (e) {} upgradeNote = ''; renderBanners(); }
 function renderBanners() {
   const box = $('appBanners');
   let h = '';
   if (connDown) h += `<div class='app-banner bad'>${ico('alert')}<span>后台程序没有响应（可能已经退出或正忙）。按钮暂时不起作用；如果一直这样，请从桌面或开始菜单重新打开「扣扣米原图检索器」。</span><button onclick='location.reload()'>${ico('refresh', 'sm')}刷新页面</button></div>`;
-  else if (updatedBuild) h += `<div class='app-banner info'>${ico('info')}<span>检索器已经重新启动或更新（${esc(updatedBuild)}），这个页面还是旧的，刷新一下才能用上新功能。</span><button class='primary' onclick='location.reload()'>${ico('refresh', 'sm')}刷新页面</button></div>`;
+  else if (updatedBuild) h += `<div class='app-banner info'>${ico('info')}<span>检索器已经重新启动或更新（${esc(updatedBuild)}），这个网页里勾选、选中的图已经对不上了，要刷新网页才能接着打星标、复制、移动、删除（手上的事忙完会自动刷新）。</span><button class='primary' onclick='location.reload()'>${ico('refresh', 'sm')}刷新页面</button></div>`;
   dataWarnings.forEach(w => { h += `<div class='app-banner warn'>${ico('alert')}<span>${esc(w)}</span></div>`; });
+  if (upgradeNote) h += `<div class='app-banner info'>${ico('info')}<span>${esc(upgradeNote)}</span><button onclick='closeUpgradeNote()'>知道了</button></div>`;
   // 有新版本（v3.2）：可以一键下载安装；下载 / 安装中显示进度
   const ui = updStatus && updStatus.info;
   if (updStatus && updStatus.busy) h += `<div class='app-banner info'>${ico('download')}<span>${esc(updStatus.progress || '正在更新…')}</span></div>`;
   else if (updStatus && updStatus.progress && updStatus.progress.indexOf('更新失败') === 0) h += `<div class='app-banner warn'>${ico('alert')}<span>${esc(updStatus.progress)}</span><button onclick="window.open(updStatus.page, '_blank', 'noopener')">${ico('globe', 'sm')}去发布页手动下载</button></div>`;
   else if (ui && ui.newer && ui.latest !== (updStatus.skip_version || '')) h += `<div class='app-banner info'>${ico('download')}<span>有新版本 v${esc(ui.latest)}（现在是 v${esc(updStatus.current)}）。更新会保留图库、星标和设置。</span><button onclick='showUpdateNotes()'>${ico('text', 'sm')}更新了什么</button><button onclick='skipUpdate()'>这个版本不再提示</button><button class='primary' onclick='installUpdate()'>${ico('download', 'sm')}下载并安装</button></div>`;
   box.innerHTML = h;
+  if (isOptMenuOpen()) keepPopInView($('optPop')); // 「选项」正开着时提示条冒出来 / 关掉：菜单跟着上下移，重新算高度
 }
 
 // ===== 检查更新（v3.2）：后台启动约 30 秒后查一次 GitHub（连不上时查 Gitee）；这里定时读结果（只读内存，不联网）=====
 let updStatus = null;
 async function refreshUpdateStatus() {
   const r = await api('/api/update_status');
-  if (r.error) return;
+  if (r.error) { setTimeout(refreshUpdateStatus, 5000); return; } // 问一次失败不能就此不问了，不然提示条一直停在旧进度
   const before = JSON.stringify(updStatus);
   updStatus = r;
   if (JSON.stringify(updStatus) !== before) { renderBanners(); renderUpdateBox(); }
@@ -1428,7 +1447,7 @@ async function installUpdate() {
   let pre = '';
   if (ui.check_error) pre = `这次检查没连上 GitHub 和 Gitee，下面按 ${ui.checked_at} 查到的版本更新。` + '\n';
   else if (old.latest && old.latest !== ui.latest) pre = `刚才提示的是 v${old.latest}，现在已经有更新的 v${ui.latest}，直接装最新的。` + '\n';
-  const c = await uiChoice('更新到 v' + ui.latest, pre + `检索器会下载新版安装包${ui.asset_size ? `（约 ${fmtBytes(ui.asset_size)}）` : ''}，核对无误后运行它：检索器会自动关闭、换成新版、再重新打开，图库、星标和设置都会保留。` + '\n' + '更新期间这个页面会断开一会儿，完成后刷新就好。',
+  const c = await uiChoice('更新到 v' + ui.latest, pre + `检索器会下载新版安装包${ui.asset_size ? `（约 ${fmtBytes(ui.asset_size)}）` : ''}，核对无误后运行它：检索器会自动关闭、换成新版、再重新打开，图库、星标和设置都会保留。` + '\n' + '更新期间这个网页会断开一会儿，完成后会自动刷新。',
     [{ key: '', label: '取消' }, { key: 'ok', label: '开始更新', cls: 'primary' }]);
   if (c !== 'ok') return;
   r = await api('/api/update_install', {});
@@ -1488,6 +1507,9 @@ function imgUrl(it) {
 function outUrl(it) { const m = metaOf(it); return imgUrl(it) + (m !== it ? `&par=1&ps=${encodeURIComponent(m.size || 0)}` : ''); }
 // 请求后台：永远不抛异常。连不上 / 出错时返回 { error, offline? }，调用方按 res.error 提示（以前请求失败页面毫无反应，审查 F5）
 async function api(url, body) {
+  // 按图片编号做事的请求都带上「这个网页打开时」的运行号：后台重启后同一个编号是另一张图，对不上时后台就不做。
+  // 不能用 runId：它跟着每次查询换成新的，勾着的却还是旧编号
+  if (body && bootRunId && !body.run_id && (body.id !== undefined || body.ids)) body = Object.assign({ run_id: bootRunId }, body);
   const opt = body !== undefined ? { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) } : { method: 'GET' };
   let res;
   try { res = await fetch(url, opt); }
@@ -1497,11 +1519,13 @@ async function api(url, body) {
   try { data = await res.json(); } catch (e) { data = null; }
   if (!data) return { error: res.ok ? '后台返回的内容无法识别' : `后台出错（${res.status}）` };
   if (!res.ok && !data.error) data.error = `后台出错（${res.status}）`;
+  if (data.run_changed) data.error = '检索器重新启动过，这个网页里的图片编号已经失效，这次什么都没有做。请刷新网页后重新选择。';
   return data;
 }
 function getFilterParams() {
   const nq = qqLibMode === false; // 非 QQ 图库：发送者 / 群 / Ori·Thumb / 只看收藏这些被隐藏的条件一律不发（审查 B12）
   const p = {
+    run_id: bootRunId, // 批量复制 / 移动、翻看里可能带着图片编号：后台重启过就不做
     source: $('sourceFilter').value, prompt: $('promptInput').value, prompt_scope: $('scopeSelect').value, qq: nq ? '' : $('qqInput').value,
     family: $('modelFilter').value, origin: nq ? 'all' : $('originFilter').value, subdir: nq ? $('subdirFilter').value : '',
     group: nq ? '' : $('groupFilter').value,
@@ -1731,12 +1755,21 @@ function renderFavBar() {
   }).join('');
 }
 
-async function persistFavs() {
-  const res = await api('/api/save_favs', { fav_qqs: favQqs });
+// 改一个收藏（note 为 null = 取消收藏）：先取后台最新的一份，在上面只改这一个再保存。
+// 开着几个标签页时，拿这个网页手里的旧名单整份去存，会把别处刚收藏的人盖掉
+async function changeFav(qq, note) {
+  const c = await api('/api/config');
+  if (c.error || !Array.isArray(c.fav_qqs)) { toast('保存收藏失败：' + (c.error || '没读到收藏名单，请再试一次'), 'err'); return false; }
+  const next = c.fav_qqs.slice(), i = next.findIndex(f => String(f.qq) === String(qq));
+  if (note === null) { if (i >= 0) next.splice(i, 1); } else if (i >= 0) next[i] = Object.assign({}, next[i], { note }); else next.push({ qq: String(qq), note });
+  return persistFavs(next);
+}
+async function persistFavs(list) {
+  const res = await api('/api/save_favs', { fav_qqs: list });
   if (res.error) { toast('保存收藏失败：' + res.error, 'err'); return false; }
   if (res.fav_qqs) favQqs = res.fav_qqs;
   if (res.fav_counts) favCounts = res.fav_counts;
-  renderFavBar(); renderGrid(); updateSideQqPanel();
+  renderFavBar(); renderGrid({ keepScroll: true }); updateSideQqPanel(); // keepScroll：收藏一个人不能把列表跳回顶上
   return true;
 }
 
@@ -1753,16 +1786,14 @@ async function addFavPrompt() {
   ], '收藏');
   if (!v) return;
   const existing = findFav(v.qq);
-  if (existing) existing.note = v.note; else favQqs.push({ qq: v.qq, note: v.note });
-  if (await persistFavs()) toast(existing ? `已更新 ${v.qq} 的备注` : `已收藏 ${v.note || v.qq}`, 'ok');
+  if (await changeFav(v.qq, v.note)) toast(existing ? `已更新 ${v.qq} 的备注` : `已收藏 ${v.note || v.qq}`, 'ok');
 }
 
 async function editFav(idx) {
   const f = favQqs[idx]; if (!f) return;
   const v = await uiForm('修改备注', `QQ ${f.qq}`, [{ id: 'note', label: '备注名（留空清除备注）', value: f.note || '', maxlength: 40 }], '保存');
   if (!v) return;
-  f.note = v.note;
-  await persistFavs();
+  await changeFav(f.qq, v.note);
 }
 
 async function removeFav(idx) {
@@ -1770,10 +1801,9 @@ async function removeFav(idx) {
   const name = f.note ? `${f.note}（${f.qq}）` : f.qq;
   const c = await uiChoice('取消收藏', `确定取消收藏「${name}」吗？\n只是从收藏栏里去掉，不影响任何图片。`, [{ key: '', label: '不了' }, { key: 'ok', label: '取消收藏', cls: 'danger' }]);
   if (c !== 'ok') return;
-  favQqs.splice(idx, 1);
   const wasFiltering = favOnly || $('qqInput').value.trim() === f.qq;
   if ($('qqInput').value.trim() === f.qq) $('qqInput').value = '';
-  if (await persistFavs()) { toast(`已取消收藏 ${name}`, 'ok'); if (wasFiltering) resetPageAndQuery(); } // 开着「只看收藏」时删收藏要刷新结果（审查 F11）
+  if (await changeFav(f.qq, null)) { toast(`已取消收藏 ${name}`, 'ok'); if (wasFiltering) resetPageAndQuery(); } // 开着「只看收藏」时删收藏要刷新结果（审查 F11）
 }
 
 function toggleFavFilter(idx) {
@@ -1789,14 +1819,13 @@ async function favSelectedQq() {
   const v = await uiForm(existing ? '修改备注' : '收藏发图者', `QQ ${qq}${selectedItem.sender_name ? '（' + selectedItem.sender_name + '）' : ''}`,
     [{ id: 'note', label: '备注名（默认是群名片 / 昵称，可修改或留空）', value: existing ? (existing.note || '') : (selectedItem.sender_name || ''), maxlength: 40 }], existing ? '保存' : '收藏');
   if (!v) return;
-  if (existing) existing.note = v.note; else favQqs.push({ qq: qq, note: v.note });
-  if (await persistFavs() && !existing) toast(`已收藏 ${v.note || qq}`, 'ok');
+  if (await changeFav(qq, v.note) && !existing) toast(`已收藏 ${v.note || qq}`, 'ok');
 }
 
 function updateSideQqPanel() { if (selectedItem) renderSources(selectedItem, sourceCache.get(selectedItem.id)); } // 收藏 / 改备注后重画「发送者」那行
 
 async function init() {
-  initInputs();
+  if (!init.bound) { init.bound = true; initInputs(); } // 读不到设置时 init 会重来：输入框只绑一次，不然按一次回车会扫描好几遍
   applyLibraryMode(lsGet('tf_qq_lib') !== '0'); // 先按上次的图库类型显示，扫描结果出来后再校正，避免闪一下
   const cfg = await api('/api/config');
   if (cfg.error) { setStatus('连不上后台程序'); renderBanners(); setTimeout(init, 3000); return; }
@@ -1857,14 +1886,15 @@ async function init() {
   initMasonry();
   initSideResizer();
   const startTip = new URLSearchParams(location.search);
-  if (startTip.get('lan') === '1') { // 托盘「手机配对…」：还没配过手机就走教程，配过就直接打开「手机访问」
+  if (startTip.get('lan') === '1') { // 托盘「手机配对」：还没配过手机就走教程，配过就直接打开「手机访问」
     history.replaceState(null, '', '/');
     api('/api/lan/status').then(s => setTimeout(() => (!s.error && (s.devices || []).length === 0) ? openLanGuide('wifi') : openLanModal(), 200));
   }
   if (startTip.get('lan') === 'ask') { history.replaceState(null, '', '/'); openPairAskIfRecent(); } // 手机请求配对时电脑新开的网页
-  startLanAsk();
+  startLanAsk(); tellAutoReload();
   if (cfg.first_run) markTipsSeen(); // 新用户不弹「新功能」介绍（它们本来就在引导和选项里）
   else if (!startTip.get('lan') && !startTip.get('qce')) setTimeout(() => maybeShowFeatureTip(cfg), 1800);
+  checkInterruptedMove();
   if (cfg.last_folder) await resumeOrScan(cfg.last_folder);
   loadMonthFolders();
   if (cfg.first_run) openGuide(); // 第一次打开（没用过任何图库）：引导选 QQ 聊天图片或图片文件夹
@@ -1936,6 +1966,7 @@ async function resumeOrScan(folder) {
   if (st.fav_counts) favCounts = st.fav_counts;
   updateSourceCounts(st.stats || {}); renderFavBar(); await loadFacets();
   await firstLoadQuery();
+  if (scanErr) setStatus(scanErr);
 }
 
 // ===== 缩略图缓存占用 / 上限 / 清理 =====
@@ -1983,20 +2014,54 @@ async function onColsChange() {
   applyGridCols(); await saveOptions();
 }
 
-let bgChecking = false;
+// 后台重启过：这个网页里的图片编号全部作废。手上没有正在做的事就自动刷新网页，回到原来的页和选中的图（勾选对不上了，要重新勾）；
+// 正在看大图、开着弹窗、在打字、填了新路径还没扫描时先不动，提示条留着，忙完再刷
+let lastKeyAt = 0;
+document.addEventListener('keydown', () => { lastKeyAt = Date.now(); }, true);
+function reloadForNewRun() {
+  if (isModalOpen() || lbOpen || dropMode || pageDragging || isAnyMenuOpen()) return false;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && Date.now() - lastKeyAt < 15000) return false;
+  if (lastScannedFolder && normPath($('folderInput').value) !== normPath(lastScannedFolder)) return false;
+  saveLastState(); // 断开时改的筛选、翻的页还没查成，也先记下来
+  const ls = { tf_last_state: lsGet('tf_last_state'), tf_star_only: starOnly ? '1' : '0', tf_star_scope: starScope, tf_fav_only: favOnly ? '1' : '0', tf_origin: $('originFilter').value, tf_stack: stackOn ? '1' : '0',
+    tf_date: $('dateFilter').value, tf_date_from: $('dateFrom').value, tf_date_to: $('dateTo').value, [starOnly ? 'tf_sort_star' : 'tf_sort']: $('sortSelect').value };
+  try { sessionStorage.setItem('tf_auto_reload', JSON.stringify({ checked: checkedIds.size, ls })); } catch (e) {}
+  location.reload(); return true;
+}
+function tellAutoReload() {
+  if (!ownState) return;
+  const n = Number(ownState.checked) || 0; ownState = null;
+  toast('检索器重新启动过，网页已经自动刷新' + (n > 0 ? '，刚才勾选的图要重新勾' : ''), n > 0 ? 'warn' : 'ok', { timeout: n > 0 ? 15000 : 5000 });
+}
+let bgChecking = false, lastLibsVersion = 0;
 async function bgSyncCheck() {
   if (isScanning || bgChecking) return; // 上一次还没回来就不再叠加（审查 F5）
   bgChecking = true;
+  const asked = lastScannedFolder;
   try {
     const st = await api('/api/scan_status');
     if (st.error) return;
+    if (isScanning || lastScannedFolder !== asked) return; // 问的这一会儿里，这个网页自己开始换图库了：刚问到的是换之前的
     // 后台换了一个进程（重启 / 部署了新版本）：旧页面里的图片 id 全部失效，提示刷新
     if (bootRunId && st.run_id && st.run_id !== bootRunId && !updatedBuild) { updatedBuild = (st.app_version || '') + (st.build && st.build !== bootBuild ? '，' + st.build + ' 编译' : ''); renderBanners(); }
+    if (bootRunId && st.run_id && st.run_id !== bootRunId && !st.scanning) {
+      if (reloadForNewRun()) return;
+      if (runId !== st.run_id) { // 现在不方便刷新：至少把列表重查一遍（重启后的版本号可能碰巧和原来一样，光比版本号看不出来）
+        lastDataVersion = 0; lastWatchVersion = null;
+        onlyChecked = false; if (similarState && similarState.kind !== 'rule') similarState = null; // 只看勾选、找相似图是按旧编号列的，重查只会是空的：回到平常的列表，正看着的大图还能接着翻
+      }
+    }
+    // 断开时换的条件、翻的页没查成：连上了就补查，不然筛选和页码是新的、列表还是旧的。后台重启过的不在这里查（上面会刷新网页）
+    if (failedQuery && !pendingOpts && !st.scanning && st.run_id === bootRunId) { const o = failedQuery; failedQuery = null; await runQuery(o); }
     const warns = st.data_warnings || [];
     if (JSON.stringify(warns) !== JSON.stringify(dataWarnings)) { dataWarnings = warns; renderBanners(); }
+    let note = st.upgrade_note || ''; try { if (note && localStorage.getItem('upgradeNoteSeen') === bootRunId) note = ''; } catch (e) {}
+    if (note !== upgradeNote) { upgradeNote = note; renderBanners(); }
     // 同样的提示再出现一次也要显示（以前内容相同就不显示，审查 F12）
     const noticeKey = (st.sync_notice || '') + '|' + (st.notice_seq || 0);
     if (st.sync_notice && noticeKey !== lastSyncNoticeSeen) { lastSyncNoticeSeen = noticeKey; $('syncHint').textContent = st.sync_notice; }
+    // 从另一份检索器合并后「已有图库」变了：重新取一份，不然在这个旧页面里改名会把刚合并进来的图库去掉
+    if (typeof st.libs_version === 'number' && st.libs_version !== lastLibsVersion) { const c = await api('/api/config'); if (Array.isArray(c.folder_favs)) { folderFavs = c.folder_favs; updateFolderFavButton(); lastLibsVersion = st.libs_version; } }
     if (typeof st.deduped === 'number') lastDeduped = st.deduped;
     if (st.fav_counts) { const j = JSON.stringify(st.fav_counts); if (j !== lastFavCountsJson) { lastFavCountsJson = j; favCounts = st.fav_counts; renderFavBar(); } }
     if (st.scan_error) setStatus(st.scan_error);
@@ -2011,9 +2076,10 @@ async function bgSyncCheck() {
       // 正在看「混淆图」：新认出的补进来、标成「不是」的拿掉（保持滚动位置）；其它来源只换这一页的缩略图和标注
       if (!firstTomato && $('sourceFilter').value === 'tomato' && !isScanning && !pageDragging) runQuery({ keepScroll: true }); else refreshTomatoFlags();
     }
+    if (!st.scanning && st.folder && lastScannedFolder && normPath(st.folder) !== normPath(lastScannedFolder)) { await onLibrarySwitched(st); return; }
     if (!st.scanning && applyLibraryMode(st.qq_library)) { resetPageAndQuery(); return; }
     // 相同的图的分组有变化（刚打开时后台整理好了、又比出了新的）：张数和下拉重新数，列表跟着刷新（停在正在看的那张图）
-    if (!st.scanning && typeof st.same_version === 'number' && !pageDragging) {
+    if (!st.scanning && typeof st.same_version === 'number' && !pageDragging && !pendingOpts) {
       if (facetSameVer !== st.same_version) { const f = facetSameVer !== null || st.same_version > 0; facetSameVer = st.same_version; if (f) { updateSourceCounts(st.stats || {}); loadFacets(); } }
       if (shownSameVer !== null && shownSameVer !== st.same_version && currentItems.length && st.version === lastDataVersion) {
         shownSameVer = st.same_version; detailCache.clear();
@@ -2021,7 +2087,7 @@ async function bgSyncCheck() {
         await runQuery({ keepScroll: true, jumpId: currentPage > 1 && f ? Number(f.id) : undefined });
       }
     }
-    if (!st.scanning && st.version && st.version !== lastDataVersion) {
+    if (!st.scanning && st.version && st.version !== lastDataVersion && !pendingOpts) { // 用户刚换了条件、结果还没回来：下一轮再刷新，别把那次查询顶掉
       const verDelta = st.version - lastDataVersion;
       const watchDelta = lastWatchVersion === null ? 0 : (st.watch_version || 0) - lastWatchVersion;
       const added = lastWatchVersion === null ? 0 : (st.watch_added || 0) - lastWatchAdded;
@@ -2040,6 +2106,23 @@ async function bgSyncCheck() {
     }
     refreshThumbCacheInfo();
   } finally { bgChecking = false; }
+}
+// 图库在别处（手机、另一个标签页）换了：这个网页整个跟着换过去。只换列表的话，路径框、勾选、翻看记录都还是原来那个图库的，
+// 「已有图库」里点原来的图库也会说「已经是当前图库」，切不回去
+async function onLibrarySwitched(st) {
+  if (lbOpen && !dropMode) closeLightbox(false, true);
+  const typed = normPath($('folderInput').value) !== normPath(lastScannedFolder); // 路径框里填了别的、还没扫描：不覆盖
+  lastScannedFolder = st.folder; if (!typed) $('folderInput').value = st.folder;
+  similarState = null; clearSelection(); checkedIds.clear(); starKeepIds.clear(); onlyChecked = false; anchorId = 0; $('subdirFilter').value = '';
+  [['chkRecursive', st.recursive], ['chkStealth', st.stealth], ['chkFastAlpha', st.fast_alpha], ['chkDedupe', st.dedupe]].forEach(x => { $(x[0]).checked = !!x[1]; });
+  detailCache.clear(); sourceCache.clear(); forgetViews(); dismissNotice(); currentPage = 1;
+  lastDataVersion = st.version || 0; lastWatchVersion = st.watch_version || 0; lastWatchAdded = st.watch_added || 0;
+  applyLibraryMode(st.qq_library); updateSourceCounts(st.stats || {});
+  const c = await api('/api/config'); if (Array.isArray(c.folder_favs)) folderFavs = c.folder_favs;
+  updateFolderFavButton(); renderMonthSelect(); loadMonthFolders(); loadFacets();
+  await runQuery({ anchor: { atTop: true } });
+  const f = folderFavs.find(x => normPath(x.path) === normPath(st.folder));
+  toast(`图库在别处换成了「${f ? f.name : shortPath(st.folder)}」，这个网页跟着换了`, 'ok');
 }
 // 当前筛选条件下比列表里多了几张（少了是负数）；期间换了筛选、在单独的列表里、查询失败 → null
 async function newInFilter() {
@@ -2188,7 +2271,7 @@ function renderGuide() {
     guideSet(ico('image') + '找到了 Tiefsee',
       `<div>这台电脑上已经有 Tiefsee 了${cs.length > 1 ? '，选要用的那个' : ''}：</div>
        <div class='guide-list'>${cs.map((c, i) => `<label class='guide-opt ${g.tfSel === i ? 'on' : ''}'><input type='radio' name='gTf' ${g.tfSel === i ? 'checked' : ''} onchange='guide.tfSel = ${i}; renderGuide()'><div><div class='go-main'>${esc(c.path)}</div><div class='go-sub'>${esc(c.how)}${c.version ? ' · 版本 ' + esc(c.version) : ''}</div></div></label>`).join('')}</div>`,
-      `<button onclick='tiefseeGuidePick()'>${ico('folder-open', 'sm')}都不是，自己选…</button><button class='primary' onclick='tiefseeGuideBind(guide.tfFound[guide.tfSel].path)'>用这个</button>`);
+      `<button onclick='tiefseeGuidePick()'>${ico('folder-open', 'sm')}都不是，自己选</button><button class='primary' onclick='tiefseeGuideBind(guide.tfFound[guide.tfSel].path)'>用这个</button>`);
     return;
   }
   if (g.step === 'tf-store') {
@@ -2201,7 +2284,7 @@ function renderGuide() {
        ])}
        <div class='guide-tip tf-wait'><span class='tf-dot'></span>正在等 Tiefsee 装好…</div>
        <div class='guide-tip'>不装也行，会用 Windows 自带的看图一张张看。商店打不开、装不上？<a href='#' onclick='guideGo("tf-zip"); return false;'>改用 GitHub 上的压缩包版</a></div>`,
-      `${tfSysBtn}<button onclick='tiefseeGuidePick()'>${ico('folder-open', 'sm')}已经装了，自己选…</button><button class='primary' onclick='tiefseeOpenStore()'>${ico('download', 'sm')}打开微软商店</button>`);
+      `${tfSysBtn}<button onclick='tiefseeGuidePick()'>${ico('folder-open', 'sm')}已经装了，自己选</button><button class='primary' onclick='tiefseeOpenStore()'>${ico('download', 'sm')}打开微软商店</button>`);
     return;
   }
   if (g.step === 'tf-zip') {
@@ -2212,10 +2295,10 @@ function renderGuide() {
     ];
     if (noNet) rows.push(['装 .NET 10 桌面运行时', `这台电脑还没有，压缩包版要靠它运行。<a href='https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0' target='_blank' rel='noopener'>打开微软下载页</a>，在「.NET 桌面运行时」下面选 Windows 的 <b>x64</b>。`]);
     if (noWv) rows.push(['装 WebView2', `这台电脑还没有。<a href='https://go.microsoft.com/fwlink/p/?LinkId=2124703' target='_blank' rel='noopener'>点这里下载</a>，运行一下就好。`]);
-    rows.push(['双击运行一次 Tiefsee.exe', '运行过以后这个窗口会自己发现它并绑定好；没反应就点「自己选…」，选解压出来的 Tiefsee.exe。']);
+    rows.push(['双击运行一次 Tiefsee.exe', '运行过以后这个窗口会自己发现它并绑定好；没反应就点「自己选」，选解压出来的 Tiefsee.exe。']);
     guideSet(ico('image') + '安装 Tiefsee（GitHub 压缩包版）',
       stepList(rows) + `<div class='guide-tip tf-wait'><span class='tf-dot'></span>正在等 Tiefsee 装好…</div>`,
-      `<button onclick='guideGo("tf-store")'>上一步</button><button onclick='tiefseeGuidePick()'>${ico('folder-open', 'sm')}自己选…</button><button class='primary' onclick='window.open("https://github.com/hbl917070/Tiefsee4/releases/latest", "_blank", "noopener")'>${ico('globe', 'sm')}打开下载页</button>`);
+      `<button onclick='guideGo("tf-store")'>上一步</button><button onclick='tiefseeGuidePick()'>${ico('folder-open', 'sm')}自己选</button><button class='primary' onclick='window.open("https://github.com/hbl917070/Tiefsee4/releases/latest", "_blank", "noopener")'>${ico('globe', 'sm')}打开下载页</button>`);
     return;
   }
   if (g.step === 'tf-done') {
@@ -2235,11 +2318,12 @@ function renderGuide() {
       `<div>找到了 QCE${cs.length > 1 ? '（找到好几个，选要用的那个）' : ''}：</div>
        <div class='guide-list'>${cs.map((c, i) => `<label class='guide-opt ${g.qceDir === c ? 'on' : ''}'><input type='radio' name='gQce' ${g.qceDir === c ? 'checked' : ''} onchange='guide.qceDir = guide.qceFind.candidates[${i}]; renderGuide()'><div><div class='go-main'>${esc(QCE_EDITION_NAME[c.edition] || c.edition)}${c.qce_version ? ' · QCE ' + esc(c.qce_version) : ''}</div><div class='go-sub'>${esc(c.dir)} · ${esc(c.how)}</div><div class='go-sub'>${c.edition === 'framework' ? '装进你平时用的 QQ 里，可以边聊天边导出' : '后台另开一个没有界面的 QQ，需要单独登录（可以用小号）'}</div></div></label>`).join('')}</div>
        ${cs.length > 1 ? `<div class='guide-tip'>两个版本有什么区别？点「看看两个版本的区别」。</div>` : ''}`,
-      `<button onclick='guideGo("qce-intro")'>${cs.length > 1 ? '看看两个版本的区别' : '还没装 / 想换个版本'}</button><button onclick='guidePickQceDir()'>${ico('folder-open', 'sm')}自己选择文件夹…</button><button class='primary' onclick='guideUseQce(guide.qceDir)' ${g.qceDir ? '' : 'disabled'}>用这个，下一步</button>`);
+      `<button onclick='guideGo("qce-intro")'>${cs.length > 1 ? '看看两个版本的区别' : '还没装 / 想换个版本'}</button><button onclick='guidePickQceDir()'>${ico('folder-open', 'sm')}自己选择文件夹</button><button class='primary' onclick='guideUseQce(guide.qceDir)' ${g.qceDir ? '' : 'disabled'}>用这个，下一步</button>`);
     return;
   }
   if (g.step === 'qce-intro') {
     const none = !(g.qceFind && (g.qceFind.candidates || []).length);
+    const autoOn = !!(qceStatus && qceStatus.auto_control); // 检索器帮忙开关 QCE 是默认关着的实验功能，没打开的人要自己运行
     guideSet(ico('chat') + 'QCE 是什么',
       `${none ? `<div class='guide-tip'>这台电脑上没找到 QCE${g.qceFind && g.qceFind.used_before ? '（不过看起来以前用过，可能放在了没搜到的地方，可以点「自己选择文件夹」）' : ''}。</div>` : ''}
        <div>QCE（QQ Chat Exporter）是一个免费开源的工具，能把 QQ 聊天记录导出成文件。检索器读这些记录，就能知道每张图是<b>谁发的、在哪个群发的、被谁引用转发过</b>，还能按群、按发送者筛选。</div>
@@ -2247,25 +2331,26 @@ function renderGuide() {
        <div class='guide-tip'>注意：QCE 基于 NapCat（非官方的 QQ 机器人框架），Framework 版还会把它注入 QQ 运行，使用有账号被风控的风险，建议先用小号试试，请自行判断。</div>
        <div>QCE 有两个 Windows 版本，选一个：</div>
        <div class='guide-cards'>
-         <button class='guide-card' onclick='guide.qceEdition = "shell"; guideGo("qce-download")'>${ico('user')}<b>Shell 版（官方推荐新手用）</b><span>在后台另开一个没有界面的 QQ 来导出，有一键安装程序，装起来最省事。第一次要扫码（或快捷）登录。<br>同一个号在两个电脑端会互相挤下线：用你平时的号时，开着 QCE 期间电脑 QQ 要先退出（检索器会先问你）；用小号登录就互不影响。<br>适合：第一次用、有小号，或者导出时不用聊天。</span></button>
-         <button class='guide-card' onclick='guide.qceEdition = "framework"; guideGo("qce-download")'>${ico('chat')}<b>Framework 版</b><span>把 QCE 装进你平时用的电脑 QQ 里，QQ 界面照常用，可以边聊天边导出，不用另外登录。<br>开启 / 关闭时要重启一次 QQ（检索器会先问你，再帮你带着 QCE 重新打开，关闭时恢复普通 QQ）。只支持 Windows。<br>适合：平时一直开着电脑 QQ、想边用边导出。</span></button>
+         <button class='guide-card' onclick='guide.qceEdition = "shell"; guideGo("qce-download")'>${ico('user')}<b>Shell 版（官方推荐新手用）</b><span>在后台另开一个没有界面的 QQ 来导出，有一键安装程序，装起来最省事。第一次要扫码（或快捷）登录。<br>同一个号在两个电脑端会互相挤下线：用你平时的号时，开着 QCE 期间电脑 QQ 要先退出${autoOn ? '（检索器会先问你）' : ''}；用小号登录就互不影响。<br>适合：第一次用、有小号，或者导出时不用聊天。</span></button>
+         <button class='guide-card' onclick='guide.qceEdition = "framework"; guideGo("qce-download")'>${ico('chat')}<b>Framework 版</b><span>把 QCE 装进你平时用的电脑 QQ 里，QQ 界面照常用，可以边聊天边导出，不用另外登录。<br>开启 / 关闭时要重启一次 QQ${autoOn ? '（检索器会先问你，再帮你带着 QCE 重新打开，关闭时恢复普通 QQ）' : ''}。只支持 Windows。<br>适合：平时一直开着电脑 QQ、想边用边导出。</span></button>
        </div>`,
-      `<button onclick='${none ? 'closeGuide()' : 'guideGo("qce")'}'>${none ? '以后再说' : '上一步'}</button><button onclick='guidePickQceDir()'>${ico('folder-open', 'sm')}已经装好了，自己选择文件夹…</button>`);
+      `<button onclick='${none ? 'closeGuide()' : 'guideGo("qce")'}'>${none ? '以后再说' : '上一步'}</button><button onclick='guidePickQceDir()'>${ico('folder-open', 'sm')}已经装好了，自己选择文件夹</button>`);
     return;
   }
   if (g.step === 'qce-download') {
     const fw = g.qceEdition === 'framework';
+    const autoOn = !!(qceStatus && qceStatus.auto_control);
     const dl = fw
       ? `<b>NapCat-Framework-QCE-v版本号.zip</b>，下载后解压到一个以后不会删的文件夹（例如 D:\\QCE；不要直接在压缩包里运行，也别放在随手会清理的下载文件夹里）。`
-      : `<b>QQChatExporter-Installer-v版本号.exe</b>（一键安装程序，最省事），运行后按提示装好；装完它可能会自己打开 QCE 让你登录，可以先关掉，以后由检索器来开关。<br>也可以下载压缩包 <b>NapCat-QCE-Windows-x64-v版本号.zip</b>，解压到一个以后不会删的文件夹。`;
+      : `<b>QQChatExporter-Installer-v版本号.exe</b>（一键安装程序，最省事），运行后按提示装好；装完它可能会自己打开 QCE 让你登录，可以先关掉，${autoOn ? '以后由检索器来开关' : '要导出聊天记录时再打开'}。<br>也可以下载压缩包 <b>NapCat-QCE-Windows-x64-v版本号.zip</b>，解压到一个以后不会删的文件夹。`;
     guideSet(ico('download') + `安装 QCE ${fw ? 'Framework 版' : 'Shell 版'}`,
       `<div class='guide-list' style='max-height:none;'>
          <div class='guide-opt'><div><div class='go-main'>1. 打开下载页</div><div class='go-sub'>点下面的「打开下载页」，在最上面标着「Latest」的版本下面找到 Assets。</div></div></div>
          <div class='guide-opt'><div><div class='go-main'>2. 下载并安装</div><div class='go-sub'>下载 ${dl} 其它文件（Linux / macOS 版、插件包）这里用不到。</div></div></div>
-         <div class='guide-opt'><div><div class='go-main'>3. 回到这里让检索器找到它</div><div class='go-sub'>点「重新检测」自动找；找不到就点「选择文件夹」，选${fw ? '解压后那一层（里面有 napiLoader.bat）' : '安装或解压的那一层（里面有 launcher-user.bat）'}。之后不用自己运行它，检索器会帮你开关。</div></div></div>
+         <div class='guide-opt'><div><div class='go-main'>3. 回到这里让检索器找到它</div><div class='go-sub'>点「重新检测」自动找；找不到就点「选择文件夹」，选${fw ? '解压后那一层（里面有 napiLoader.bat）' : '安装或解压的那一层（里面有 launcher-user.bat）'}。${autoOn ? '之后不用自己运行它，检索器会帮你开关。' : '之后要导出聊天记录时自己双击它运行，导出的记录会自动导入。'}</div></div></div>
        </div>
        <div class='guide-tip'>电脑 QQ 需要比较新的版本（9.9.19 或更新，QQ 设置 → 关于 里能看到）。</div>`,
-      `<button onclick='guideGo("qce-intro")'>上一步</button><button onclick='window.open("https://github.com/shuakami/qq-chat-exporter/releases", "_blank", "noopener")'>${ico('globe', 'sm')}打开下载页</button><button onclick='guideGo("qce")'>${ico('refresh', 'sm')}重新检测</button><button class='primary' onclick='guidePickQceDir()'>${ico('folder-open', 'sm')}选择文件夹…</button>`);
+      `<button onclick='guideGo("qce-intro")'>上一步</button><button onclick='window.open("https://github.com/shuakami/qq-chat-exporter/releases", "_blank", "noopener")'>${ico('globe', 'sm')}打开下载页</button><button onclick='guideGo("qce")'>${ico('refresh', 'sm')}重新检测</button><button class='primary' onclick='guidePickQceDir()'>${ico('folder-open', 'sm')}选择文件夹</button>`);
     return;
   }
   if (g.step === 'qce-howto') {
@@ -2309,20 +2394,20 @@ function renderGuide() {
       guideSet(ico('chat') + 'QQ 聊天图片',
         `<div>没有自动找到 QQ 保存聊天图片的文件夹。</div>
          <div class='guide-tip'>请手动选一下：打开 QQ → 左下角「≡」→ 设置 → 存储管理，能看到聊天记录的保存位置。选那个文件夹（名字通常叫「Tencent Files」；选它里面以 QQ 号命名的文件夹也可以）。</div>`,
-        `<button onclick='guideGo("start")'>上一步</button><button class='primary' onclick='guidePickQqRoot()'>${ico('folder-open', 'sm')}手动选择…</button>`);
+        `<button onclick='guideGo("start")'>上一步</button><button class='primary' onclick='guidePickQqRoot()'>${ico('folder-open', 'sm')}手动选择</button>`);
       return;
     }
     guideSet(ico('chat') + 'QQ 聊天图片',
       `<div>找到了 QQ 保存聊天图片的文件夹${roots.length > 1 ? '（找到好几个，选要用的那个）' : ''}，是这个吗？</div>
        <div class='guide-list'>${roots.map((r, i) => `<label class='guide-opt ${g.root === r ? 'on' : ''}'><input type='radio' name='gRoot' ${g.root === r ? 'checked' : ''} onchange='guide.root = guide.roots[${i}]; renderGuide()'><div><div class='go-main'>${esc(r.root)}</div><div class='go-sub'>${esc(r.how)} · ${r.accounts.length} 个 QQ 号有聊天图片</div></div></label>`).join('')}</div>`,
-      `<button onclick='guideGo("start")'>上一步</button><button onclick='guidePickQqRoot()'>${ico('folder-open', 'sm')}不是，我自己找…</button><button class='primary' onclick='guideGo("qq-account")' ${g.root ? '' : 'disabled'}>是这个，下一步</button>`);
+      `<button onclick='guideGo("start")'>上一步</button><button onclick='guidePickQqRoot()'>${ico('folder-open', 'sm')}不是，我自己找</button><button class='primary' onclick='guideGo("qq-account")' ${g.root ? '' : 'disabled'}>是这个，下一步</button>`);
     return;
   }
   if (g.step === 'qq-account') {
     const accs = (g.root && g.root.accounts) || [];
     if (!accs.length) {
       guideSet(ico('user') + '选择 QQ 号', `<div>这个文件夹里没有找到带聊天图片的 QQ 号：</div><div class='guide-tip'>${esc(g.root ? g.root.root : '')}</div>`,
-        `<button onclick='guideGo("qq")'>上一步</button><button class='primary' onclick='guidePickQqRoot()'>${ico('folder-open', 'sm')}换个文件夹…</button>`);
+        `<button onclick='guideGo("qq")'>上一步</button><button class='primary' onclick='guidePickQqRoot()'>${ico('folder-open', 'sm')}换个文件夹</button>`);
       return;
     }
     if (!g.account || accs.indexOf(g.account) < 0) g.account = accs[0];
@@ -2437,6 +2522,7 @@ function updateFolderFavButton() {
   const btn = $('ffTrigger');
   btn.innerHTML = ico('gallery') + `<span class='t'>已有图库</span><span class='ff-count'>${folderFavs.length}</span>` + ico('chev-down', 'sm');
   btn.title = `已有图库（${folderFavs.length} 个）：扫描过的图库都会自动加进来，点一下就能切换`;
+  if (isFolderFavMenuOpen()) renderFolderFavMenu(); // 菜单开着时列表变了：重画，不然点的是第几个会对到别的图库
 }
 function isFolderFavMenuOpen() { return $('ffPop').style.display !== 'none'; }
 function closeFolderFavMenu() { $('ffPop').style.display = 'none'; $('ffTrigger').classList.remove('open'); }
@@ -2449,6 +2535,14 @@ function toggleSideDd(e, id) {
 }
 function closeSideDd() { document.querySelectorAll('.side-dd.open').forEach(x => { x.classList.remove('open'); const t = x.querySelector('.dd-trigger'); if (t) t.classList.remove('open'); }); }
 document.addEventListener('mousedown', e => { if (!(e.target.closest && e.target.closest('.side-dd'))) closeSideDd(); });
+// 没选中图时点右栏的「打开」「复制」「星标」和菜单里的各项：提醒先点一张图（以前什么反应都没有）。
+// 不用选图也有用的照旧：「看大图」从第一张看起（列表是空的才提醒）、小箭头、「打开筛选出的全部图片」
+document.querySelector('.side-acts').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || selectedItem || b.matches('.dd-trigger, .js-browse-side') || (b.matches('.primary') && currentItems.length)) return;
+  e.stopPropagation(); e.preventDefault(); closeSideDd();
+  toast(currentItems.length ? '先在左边点一张图' : '现在列表里没有图', 'warn', { timeout: 2500 });
+}, true);
 // 「显示」下拉（v1.46）：每页张数、每行张数、瀑布流 / 方格、按日期分组（控件 id 没变，原来的脚本照常读写）
 function isViewMenuOpen() { return $('viewPop').style.display !== 'none'; }
 function closeViewMenu() { $('viewPop').style.display = 'none'; $('viewTrigger').classList.remove('open'); }
@@ -2465,10 +2559,33 @@ function updateViewSummary() {
   $('viewTrigger').title = `显示：${t('pageSizeSelect')} · ${t('colsSelect')} · ${t('layoutSelect')}${document.body.classList.contains('non-qq') ? '' : ' · ' + t('originFilter')} · 按日期分组${dateGroupOn ? '开' : '关'}（点开可以改）`;
 }
 function isOptMenuOpen() { return $('optPop').style.display !== 'none'; }
+// 「选项」→「从另一份检索器合并」：窗口由程序弹出（和托盘菜单里的是同一个），合并完网页会自己刷新
+async function mergeOther() {
+  closeOptMenu();
+  const r = await api('/api/merge_other', {});
+  if (r.error) toast(r.error, 'err'); else toast('合并窗口已打开：选好另一份检索器的文件夹，先比对，再由你决定要不要合并', 'ok', { timeout: 5000 });
+}
+// 升级到新的存储方式以后，旧版的数据文件先留两天，没问题就自动清理（DbUpgrade.cs）；这里可以提前清理
+let oldFiles = null;
+async function refreshOldFiles() {
+  const r = await api('/api/old_files'); if (r.error) return;
+  oldFiles = r; $('oldFilesRow').style.display = r.count > 0 ? '' : 'none';
+  $('oldFilesText').textContent = `清理旧数据文件（${r.size}）`;
+}
+async function cleanOldFiles() {
+  closeOptMenu();
+  await refreshOldFiles(); if (!oldFiles || !oldFiles.count) return;
+  const k = await uiChoice('清理旧数据文件', `下面 ${oldFiles.count} 个文件（共 ${oldFiles.size}）是旧版用的，里面的内容已经转到新的数据库里了，会放进系统回收站：\n\n${oldFiles.names.join('\n')}\n\n图片、星标、图库和设置都不受影响。清理以后，如果再装回旧版，旧版要从头扫描图片，来源档案也是空的；直接读这些文件的其它工具也会读不到。`, [{ key: '', label: '先留着' }, { key: 'go', label: '放进回收站', cls: 'primary' }]);
+  if (k !== 'go') return;
+  toast('正在清理：会先备份一次来源档案…', '', { timeout: 4000 });
+  const r = await api('/api/old_files/clean', {});
+  if (r.error) toast(r.error, 'err'); else toast(`旧数据文件已放进回收站（${r.cleaned || ''}），清空回收站以后才真正腾出空间`, 'ok', { timeout: 7000 });
+}
 function closeOptMenu() { $('optPop').style.display = 'none'; $('optTrigger').classList.remove('open'); }
 // 弹出框超出窗口左右边时往里挪（窄窗口里触发按钮靠右时，「选项」右边会被截掉）
 function keepPopInView(pop) {
   pop.style.transform = '';
+  if (pop.id === 'optPop') pop.style.maxHeight = `max(160px, calc(100vh - ${Math.round(pop.getBoundingClientRect().top) + 10}px))`; // 顶上有提示条时菜单会往下移：按实际位置算高度，最后几项才滚得到（只有它能在菜单里滚动，别的下拉不能限高度）
   const r = pop.getBoundingClientRect(), over = r.right - (document.documentElement.clientWidth - 8);
   if (over > 0) pop.style.transform = `translateX(${-Math.min(over, Math.max(0, r.left - 8))}px)`;
   else if (r.left < 8) pop.style.transform = `translateX(${8 - r.left}px)`;
@@ -2479,7 +2596,7 @@ function toggleOptMenu(e) {
   closeFolderFavMenu(); closeViewMenu();
   $('optPop').style.display = ''; $('optTrigger').classList.add('open');
   keepPopInView($('optPop'));
-  refreshThumbCacheInfo();
+  refreshThumbCacheInfo(); refreshOldFiles();
   api('/api/lan/status').then(s => { if (!s.error) lanOptNote(s); });
   api('/api/autostart').then(s => { if (!s.error) $('chkAutoStart').checked = !!s.enabled; });
 }
@@ -2657,7 +2774,7 @@ function openLanGuide(step) {
 }
 function closeLanGuide(later) {
   $('lanGuide').style.display = 'none'; clearInterval(lg.timer); lg.timer = 0;
-  if (later) toast('以后想用：顶栏「手机」→「手机访问…」，或者右键托盘图标 →「手机配对…」', 'ok');
+  if (later) toast('以后想用：顶栏「手机」→「手机访问」，或者右键托盘图标 →「手机配对」', 'ok');
 }
 async function lgGo(step) {
   lg.step = step; clearInterval(lg.timer); lg.timer = 0;
@@ -2738,7 +2855,7 @@ function lgRender() {
       <ul class='lg-list'><li>以后在手机浏览器里打开 <span class='lan-url'>${esc(url)}</span> 就行，不用再扫码</li>
       <li>在手机浏览器的菜单里点「<b>添加到桌面 / 主屏幕</b>」，以后像 App 一样一点就开</li>
       <li>电脑要开着，扣扣米原图检索器也要开着（在托盘里就行）</li>
-      <li>不用了可以在顶栏「手机 → 手机访问…」关掉，或者删掉某台手机</li></ul>
+      <li>不用了可以在顶栏「手机 → 手机访问」关掉，或者删掉某台手机</li></ul>
       <div id='lgAuto'></div>`;
     f = `<button class='primary' onclick='closeLanGuide()'>完成</button>`;
     api('/api/autostart').then(a => { const el = $('lgAuto'); if (el && !a.error && !a.enabled) el.innerHTML = `<div class='lg-note'>想开机就能用？<a href='javascript:void 0' onclick='lgAutoStart()'>打开「开机自动启动」</a>，登录 Windows 后检索器自动在托盘里开着。</div>`; });
@@ -2821,7 +2938,7 @@ function lanAppCard(standalone) {
   let qr = ''; try { qr = QR.svg(ANDROID_GITEE, standalone ? 156 : 124); } catch (e) { qr = ''; }
   return `<div class='lan-app'>${qr ? `<div><div class='lan-qr' title='用安卓手机扫这个二维码下载 App'>${qr}</div><div class='lan-app-qrtip'>扫码下载 App</div></div>` : ''}<div class='lan-app-txt'>
     <b>${standalone ? '用安卓手机扫左边的二维码下载' : '安卓手机也可以装 App'}</b>（${standalone ? '苹果手机用' : '可选，苹果手机用上面的'}浏览器方式就行${standalone ? `：<a href='javascript:void 0' onclick='closeModal("appModal"); openLanModal()'>手机访问</a>` : ''}）<br>
-    App 能把手机相册当图库用（读参数、解混淆、找相似图都在手机上完成），也能连这台电脑看图库：打开 App 左上角菜单 →「连接电脑…」，会自动在 Wi-Fi 里找到这台电脑，输一次配对码就行（${standalone ? `要先在<a href='javascript:void 0' onclick='closeModal("appModal"); openLanModal()'>「手机访问」</a>里打开「允许手机访问」，配对码也在那里` : '要先打开上面的「允许手机访问」'}）。<br>
+    App 能把手机相册当图库用（读参数、解混淆、找相似图都在手机上完成），也能连这台电脑看图库：打开 App 左上角菜单 →「连接电脑」，会自动在 Wi-Fi 里找到这台电脑，输一次配对码就行（${standalone ? `要先在<a href='javascript:void 0' onclick='closeModal("appModal"); openLanModal()'>「手机访问」</a>里打开「允许手机访问」，配对码也在那里` : '要先打开上面的「允许手机访问」'}）。<br>
     <span class='lan-sub'>下载地址：<a href='${ANDROID_GITEE}' target='_blank' rel='noopener noreferrer'>Gitee（国内镜像）</a> · <a href='${ANDROID_GITHUB}' target='_blank' rel='noopener noreferrer'>GitHub</a>　安装时手机会问是否允许「安装未知来源的应用」，选允许</span></div></div>`;
 }
 document.addEventListener('mousedown', e => { if (isOptMenuOpen() && !$('optMenu').contains(e.target)) closeOptMenu(); });
@@ -2840,7 +2957,7 @@ document.addEventListener('mousedown', e => { if (isPhoneMenuOpen() && !$('phone
 // ===== 手机请求配对：手机 App 在「连接电脑」里点了这台电脑 → 电脑把这个网页切到前台，在这里显示配对码 =====
 // 网页一直挂着一个 /api/lan/ask_wait（等最多 25 秒，有请求马上回答）；收到后弹出配对码，并把标签页标题改成「📱 手机请求配对 · …」，
 // 电脑靠这个标题在浏览器里找到这个标签、切到前台（LanPairAsk.cs）。配对成功后显示「已配对」，3 秒后自己关掉。
-let pairAsk = null;   // { seq, name, pairSeq, doneAt, timer, title }
+let pairAsk = null;   // { seq, name, pairSeq, doneAt, timer, title, idle, idleAt }
 // 开着好几个标签页时只让其中一个等（关掉它，下一个自动接上）：浏览器对同一个地址最多 6 条连接，每个标签都占一条的话，别的请求就要排队
 function startLanAsk() {
   if (navigator.locks && navigator.locks.request) navigator.locks.request('kokomi-lan-ask', () => lanAskLoop()).catch(() => {});
@@ -2863,7 +2980,7 @@ async function openPairAskIfRecent() {
 async function showPairAsk(name) {
   let st = null; try { st = await api('/api/lan/status'); } catch (e) { }
   if (!pairAsk) pairAsk = { title: document.title };
-  pairAsk.name = name; pairAsk.pairSeq = st && typeof st.pair_seq === 'number' ? st.pair_seq : -1; pairAsk.doneAt = 0;
+  pairAsk.name = name; pairAsk.pairSeq = st && typeof st.pair_seq === 'number' ? st.pair_seq : -1; pairAsk.doneAt = 0; pairAsk.idle = '';
   if (!document.title.startsWith('📱')) document.title = '📱 手机请求配对 · ' + pairAsk.title;
   $('pairAskModal').style.display = 'flex';
   renderPairAsk(st);
@@ -2880,13 +2997,17 @@ function renderPairAsk(st) {
     if (document.title.startsWith('📱')) document.title = pairAsk.title;
     return;
   }
+  // 没有能用的配对码（过期了，或「手机访问」关了）满 30 秒、连不上检索器满 1 分钟：自己关掉并恢复标签页标题（以前会一直停在那里）。有能用的配对码时不关
+  const idle = !st || st.error ? 'offline' : st.listening && st.code && st.code_left > 0 ? '' : 'nocode';
+  if (idle !== pairAsk.idle) { pairAsk.idle = idle; pairAsk.idleAt = Date.now(); }
+  if (idle && Date.now() - pairAsk.idleAt > (idle === 'offline' ? 60000 : 30000)) { closePairAsk(); return; }
   let body;
   if (!st || st.error) body = `<div class='pa-code'>— — —</div><div class='pa-sub'>读不到配对码，可以点下面「打开「手机访问」设置」看。</div>`;
-  else if (!st.listening) body = `<div class='pa-code'>— — —</div><div class='pa-sub'>「手机访问」已经关掉了。</div>`;
+  else if (!st.listening) body = `<div class='pa-code'>— — —</div><div class='pa-sub'>「手机访问」已经关掉了（窗口稍后自己关掉）。</div>`;
   else if (st.code && st.code_left > 0) {
     const m = Math.floor(st.code_left / 60), sec = String(st.code_left % 60).padStart(2, '0');
     body = `<div class='pa-code'>${esc(st.code.slice(0, 3))} ${esc(st.code.slice(3))}</div><div class='pa-sub'>在手机上输入这 6 位配对码。还剩 ${m}:${sec}（用一次就换新的）</div>`;
-  } else body = `<div class='pa-code'>— — —</div><div class='pa-sub'>配对码过期了：在手机上再点一次这台电脑，会显示新的。</div>`;
+  } else body = `<div class='pa-code'>— — —</div><div class='pa-sub'>配对码过期了：在手机上再点一次这台电脑，会显示新的（窗口稍后自己关掉）。</div>`;
   $('pairAskBody').innerHTML = who + body + `<div class='pa-note'>不是你的手机？关掉就行：不输入配对码，谁也连不上这台电脑。</div>`;
 }
 function closePairAsk() {
@@ -2914,8 +3035,8 @@ function renderFolderFavMenu() {
   const cur = normPath(lastScannedFolder || $('folderInput').value);
   let h = `<div class='ff-head'>已有图库 · 点一下切换（扫描过的图库会自动加进来）</div>`;
   if (!folderFavs.length) h += `<div class='ff-empty'>还没有图库。选好图库目录、点「扫描 / 刷新」以后，它就会出现在这里，以后点一下就能切换。</div>`;
-  else h += `<div class='ff-list'>` + folderFavs.map((f, i) => `<div class='ff-item ${normPath(f.path) === cur ? 'cur' : ''}' onclick='switchFolderFav(${i})' title='${esc(f.path)}'>${ico(f.kind === 'qq' ? 'chat' : 'folder')}<div class='ff-text'><div class='ff-name'>${esc(f.name)}</div><div class='ff-path'>${esc(shortPath(f.path))}</div></div><button class='ff-act' onclick='event.stopPropagation(); renameFolderFav(${i})' title='改名'>${ico('edit', 'sm')}</button><button class='ff-act ff-del' onclick='event.stopPropagation(); deleteLibrary(${i})' title='删除这个图库（连同它的索引、星标、缩略图等缓存数据；不会删除原图）'>${ico('trash', 'sm')}</button></div>`).join('') + `</div>`;
-  h += `<div class='ff-foot'><button onclick='openGuide()' title='找 QQ 聊天图片或选择图片文件夹'>${ico('folder', 'sm')}选择新图库…</button></div>`;
+  else h += `<div class='ff-list'>` + folderFavs.map((f, i) => `<div class='ff-item ${normPath(f.path) === cur ? 'cur' : ''}' onclick='switchFolderFav(${i})' title='${esc(f.path)}'>${ico(f.kind === 'qq' ? 'chat' : 'folder')}<div class='ff-text'><div class='ff-name'>${esc(f.name)}</div><div class='ff-path'>${esc(shortPath(f.path))}</div></div><button class='ff-act' onclick='event.stopPropagation(); renameFolderFav(${i})' title='改名'>${ico('edit', 'sm')}</button><button class='ff-act ff-del' onclick='event.stopPropagation(); deleteLibrary(${i})' title='删除这个图库（只删它的索引和缩略图；原图和星标都保留）'>${ico('trash', 'sm')}</button></div>`).join('') + `</div>`;
+  h += `<div class='ff-foot'><button onclick='openGuide()' title='找 QQ 聊天图片或选择图片文件夹'>${ico('folder', 'sm')}选择新图库</button></div>`;
   $('ffPop').innerHTML = h;
 }
 function switchFolderFav(i) {
@@ -2932,13 +3053,13 @@ async function addFolderFav(path, silent) {
   if (r.error) { toast(r.error, 'err'); return false; }
   folderFavs = r.folder_favs || folderFavs;
   updateFolderFavButton(); if (isFolderFavMenuOpen()) renderFolderFavMenu();
-  if (!silent) toast(r.exists ? '已经在收藏里了' : `已收藏「${r.added.name}」`, 'ok', { timeout: 2500 });
+  if (!silent) toast(r.exists ? '已经在「已有图库」里了' : `已加进「已有图库」：${r.added.name}`, 'ok', { timeout: 2500 });
   return true;
 }
 async function addCurrentFolderFav() { const p = $('folderInput').value.trim(); if (p) await addFolderFav(p); }
 async function saveFolderFavs(list) {
   const r = await api('/api/folder_favs', { folder_favs: list });
-  if (r.error) { toast('保存收藏失败：' + r.error, 'err'); return false; }
+  if (r.error) { toast('保存图库列表失败：' + r.error, 'err'); return false; }
   folderFavs = r.folder_favs || [];
   updateFolderFavButton(); if (isFolderFavMenuOpen()) renderFolderFavMenu();
   return true;
@@ -2946,9 +3067,10 @@ async function saveFolderFavs(list) {
 async function renameFolderFav(i) {
   const f = folderFavs[i]; if (!f) return;
   closeFolderFavMenu();
-  const v = await uiForm('收藏改名', f.path, [{ id: 'name', label: '名字', value: f.name, required: true, maxlength: 60 }], '保存');
+  const v = await uiForm('图库改名', f.path, [{ id: 'name', label: '名字', value: f.name, required: true, maxlength: 60 }], '保存');
   if (!v) return;
-  await saveFolderFavs(folderFavs.map((x, j) => ({ path: x.path, name: j === i ? v.name : x.name })));
+  const c = await api('/api/config'), now = Array.isArray(c.folder_favs) ? c.folder_favs : folderFavs; // 在后台最新的一份上只改这一个，别处改过的名字不会变回去
+  await saveFolderFavs(now.map(x => ({ path: x.path, name: normPath(x.path) === normPath(f.path) ? v.name : x.name })));
 }
 // 删除图库（v2.4）：先统计会删掉哪些缓存数据，页面内弹框写清楚再确认；和别的图库重叠的数据保留；正在打开的图库不能删
 async function deleteLibrary(i) {
@@ -2991,14 +3113,14 @@ async function pickTiefsee() {
   const cur = r.current_ok ? `<div class='guide-tip'>现在绑定的是：${esc(r.current)}</div>` : '';
   if (!cands.length) {
     const c = await uiChoice('没有找到别的 Tiefsee', cur + '<div>这台电脑上没找到其它位置的 Tiefsee。</div>',
-      [{ key: '', label: '取消' }, { key: 'pick', label: '自己选择 Tiefsee.exe…', cls: 'primary' }], { html: true });
+      [{ key: '', label: '取消' }, { key: 'pick', label: '自己选择 Tiefsee.exe', cls: 'primary' }], { html: true });
     if (c === 'pick') return pickTiefseeManually();
     return;
   }
   const btns = cands.slice(0, 4).map((c, i) => ({ key: 'c' + i, label: cands.length > 1 ? `用第 ${i + 1} 个` : '用这个', cls: i === 0 ? 'primary' : '' }));
   const body = cur + `<div>找到了${cands.length > 1 ? ' ' + cands.length + ' 个' : ''} Tiefsee${r.current_ok ? '（和现在绑定的不同）' : ''}：</div>` +
     cands.slice(0, 4).map((c, i) => `<div class='guide-opt'><div><div class='go-main'>${cands.length > 1 ? (i + 1) + '. ' : ''}${esc(c.path)}</div><div class='go-sub'>${esc(c.how)}${c.version ? ' · 版本 ' + esc(c.version) : ''}</div></div></div>`).join('');
-  const c = await uiChoice('绑定 Tiefsee', body, [{ key: '', label: '取消' }, { key: 'pick', label: '都不是，自己选…' }].concat(btns), { html: true });
+  const c = await uiChoice('绑定 Tiefsee', body, [{ key: '', label: '取消' }, { key: 'pick', label: '都不是，自己选' }].concat(btns), { html: true });
   if (c === 'pick') return pickTiefseeManually();
   if (!c || c[0] !== 'c') return;
   const chosen = cands[parseInt(c.slice(1), 10)];
@@ -3073,9 +3195,12 @@ async function importQqExport() {
 }
 
 // useSystem：没装 Tiefsee 时在安装向导里选了「这次先用 Windows 看图打开」
+let viewerBusy = false;
+function viewNotes(res) { return (res.copied ? `\n（有 ${res.copied} 张不能直接链接，复制了一份）` : '') + (res.failed ? `\n有 ${res.failed} 张没能放进去（文件不在了或打不开）` : ''); }
 async function openFilteredInTiefsee(checkedOnly, useSystem) {
   const count = checkedOnly ? checkedIds.size : totalMatched;
   if (count <= 0) return toast(checkedOnly ? '还没有勾选图片' : '当前没有筛选命中的图片', 'warn');
+  if (viewerBusy) return toast('上一次翻看还在准备，请等它打开', 'warn');
   setStatus(`正在给 ${count} 张图排好顺序…`);
   const params = buildQueryParams(); // 在单独的列表里（找相似图、相同的图、按规则查图……）处理的就是列表里这批图
   if (checkedOnly) params.ids = Array.from(checkedIds);
@@ -3084,7 +3209,8 @@ async function openFilteredInTiefsee(checkedOnly, useSystem) {
   params.fallback_id = currentItems.length > 0 ? currentItems[0].id : -1;
   params.use_tiefsee = !useSystem; // 翻看全部 / 翻看勾选交给 Tiefsee；没装时后台不打开，回 need_tiefsee
   params.ask_install = true;
-  const res = await api('/api/open_filtered_tiefsee', params);
+  viewerBusy = true; let res;
+  try { res = await api('/api/open_filtered_tiefsee', params); } finally { viewerBusy = false; }
   setStatus(formatStatusCount(totalMatched));
   if (res.error) return uiAlert('没能打开看图软件', res.error);
   if (res.need_tiefsee) { tiefseeExePath = ''; updateViewerLabels(); return openTiefseeGuide({ checkedOnly: !!checkedOnly, n: count }); }
@@ -3094,9 +3220,9 @@ async function openFilteredInTiefsee(checkedOnly, useSystem) {
     const diff = res.tiefsee_sort && res.tiefsee_sort !== 'name' && res.tiefsee_sort !== same;
     return toast((res.tiefsee_list ? `已在 Tiefsee 里打开全部 ${res.total} 张图的列表，点一张放大，左上角箭头回到列表` : `已用 Tiefsee 打开（共 ${res.total} 张）。没能自动切到列表，在 Tiefsee 里按 B 键就是全部图的列表`)
       + (diff ? `\n你的 Tiefsee 设成了自己排序，顺序和这里不一样。想一样：Tiefsee 设置 →「默认排序」→ 文件默认排序选「文件名」` : '')
-      + (res.copied ? `\n（这个磁盘不支持硬链接，复制了 ${res.copied} 张）` : ''), res.tiefsee_list ? 'ok' : 'warn', diff ? { timeout: 9000 } : undefined);
+      + viewNotes(res), res.tiefsee_list ? 'ok' : 'warn', diff ? { timeout: 9000 } : undefined);
   }
-  toast(`已用系统看图打开（${res.opened_name ? '从 ' + res.opened_name + ' 开始，' : ''}共 ${res.total} 张），在看图软件里按 ← → 翻看${res.copied ? `\n（这个磁盘不支持硬链接，复制了 ${res.copied} 张）` : ''}`, 'ok');
+  toast(`已用系统看图打开（${res.opened_name ? '从 ' + res.opened_name + ' 开始，' : ''}共 ${res.total} 张），在看图软件里按 ← → 翻看${viewNotes(res)}`, 'ok');
 }
 
 // 批量复制 / 移动：先选目标文件夹 → 页面内确认框写清「多少张、什么条件、到哪里」→ 执行时后台再核对张数（审查 F1）→ 移动后可撤销（功能建议 6）
@@ -3108,11 +3234,12 @@ function describeFilters() {
   return activeFilterList().map(f => f.label + '：' + f.value).join('；') || '无（全部图片）';
 }
 async function batchExport(isMove, checkedOnly) {
-  const params = buildQueryParams();
+  if (checkedOnly && !checkedIds.size) return toast('还没有勾选图片', 'warn'); // 勾选刚被清掉：不拦的话后台会当成「没有指定 = 全部筛选结果」
+  const params = buildQueryParams(); delete params.keep_ids; // 只看星标时刚取消星标、变暗留在列表里的，不算在「筛选结果」里
   if (checkedOnly) params.ids = Array.from(checkedIds);
   const cnt = await api('/api/count', params); // 此刻真实的张数（不用上一次查询的结果）
   if (cnt.error) return toast(cnt.error, 'err');
-  let count = cnt.count || 0, one = cnt.count_one || count; // one：相同的图只算一份
+  let count = cnt.count || 0, one = cnt.count_one || count, sig = cnt; // one：相同的图只算一份；sig：是哪几张的校验值
   if (count <= 0) return toast(checkedOnly ? '勾选的图片已经不在了，请重新勾选' : '当前没有筛选命中的图片', 'warn');
   const verb = isMove ? '移动' : '复制';
   const pick = await api('/api/pick_export_dir', { title: `选择要${verb}到的文件夹（${count} 张）` });
@@ -3128,31 +3255,44 @@ async function batchExport(isMove, checkedOnly) {
     if (c !== 'ok' && c !== 'one') return;
     const want = c === 'one' ? one : count;
     setStatus(`正在${verb} ${want} 张图片…`);
-    const res = await api('/api/batch_export', Object.assign({}, params, { mode: isMove ? 'move' : 'copy', target_dir: pick.path, expected_count: want, same_one: c === 'one' }));
+    const res = await api('/api/batch_export', Object.assign({}, params, { mode: isMove ? 'move' : 'copy', target_dir: pick.path, expected_count: want, expected_sig: (c === 'one' ? sig.sig_one : sig.sig) || '', same_one: c === 'one' }));
     setStatus(formatStatusCount(totalMatched));
-    if (res.count_changed) { const c2 = await api('/api/count', params); count = c2.count || 0; one = c2.count_one || count; toast(`期间图片有变化，现在是 ${count} 张，请再确认一次`, 'warn'); if (!count) return; continue; }
+    if (res.count_changed) { const c2 = await api('/api/count', params); count = c2.count || 0; one = c2.count_one || count; sig = c2; toast(`期间图片有变化，现在是 ${count} 张，请再确认一次`, 'warn'); if (!count) return; continue; }
     if (res.error) return uiAlert(`${verb}失败`, res.error);
     if (res.cancelled) return;
     const parts = [`成功 ${res.ok_count} 张`];
     if (res.skip_count) parts.push(`已在目标文件夹里而跳过 ${res.skip_count} 张`);
     if (res.fail_count) parts.push(`失败 ${res.fail_count} 张`);
-    const msg = `${verb}完成：${parts.join('，')}`;
+    const msg = `${verb}完成：${parts.join('，')}${replacedText(res)}` + (res.left_copies ? `。其中 ${res.left_copies} 张在 QQ 文件夹里还有缩略图或另一份，没有动，重新扫描后会再出现` : '');
     if (isMove && res.ok_count > 0) {
       if (checkedOnly) { checkedIds.clear(); onlyChecked = false; }
-      toast(msg, res.fail_count ? 'warn' : 'ok', { action: res.can_undo ? { label: '撤销', fn: undoMove } : null, timeout: 20000 });
+      moveToast(msg, res.fail_count || res.replaced ? 'warn' : 'ok', res.can_undo ? '撤销' : '', 20000);
       toast('打开目标文件夹？', '', { action: { label: '打开', fn: () => api('/api/open_folder', { dir: res.target_dir }) }, timeout: 8000 });
       await bgSyncCheck(); runQuery();
     } else {
-      toast(msg, res.fail_count ? 'warn' : 'ok', { action: { label: '打开文件夹', fn: () => api('/api/open_folder', { dir: res.target_dir }) } });
+      toast(msg, res.fail_count || res.replaced ? 'warn' : 'ok', { action: { label: '打开文件夹', fn: () => api('/api/open_folder', { dir: res.target_dir }) } });
+      if (res.replaced) { await bgSyncCheck(); runQuery({ keepScroll: true }); }
     }
     return;
   }
 }
+// 只能撤销最近的一次移动：同一时间只留一条带「撤销」的提示，不然点的是上一次的、撤的是这一次的
+let closeMoveToast = null;
+function moveToast(msg, kind, undoLabel, timeout, onX) {
+  if (closeMoveToast) closeMoveToast();
+  closeMoveToast = toast(msg, kind, { action: undoLabel ? { label: undoLabel, fn: undoMove } : null, timeout, onX });
+}
+// 上次移动移到一半程序被关掉、断电：打开网页时说一声，可以移回去。点 × 关掉的这一次不再提
+async function checkInterruptedMove() {
+  const u = await api('/api/move_undo_info');
+  if (u.error || !u.interrupted || !u.moved || lsGet('tf_move_seen') === u.time) return;
+  moveToast(`上次移动图片没有做完（${u.time}），有 ${u.moved} 张已经搬到了「${u.target_dir}」。要移回原来的位置吗？`, 'warn', '移回原处', 60000, () => lsSet('tf_move_seen', u.time));
+}
 async function undoMove() {
   const res = await api('/api/undo_move', {});
-  if (res.error) return uiAlert('没能撤销', res.error);
+  if (res.error) return res.retry ? moveToast(res.error, 'err', '再试一次', 60000) : uiAlert('没能撤销', res.error);
   const extra = [res.missing ? `${res.missing} 张已不在目标文件夹` : '', res.conflict ? `${res.conflict} 张原位置已有同名文件` : '', res.fail ? `${res.fail} 张失败` : ''].filter(Boolean).join('，');
-  toast(`已移回 ${res.restored} 张${extra ? '（' + extra + '）' : ''}`, extra ? 'warn' : 'ok');
+  moveToast(`已移回 ${res.restored} 张${extra ? '（' + extra + '）' : ''}`, extra ? 'warn' : 'ok', res.left ? '再试一次' : '', res.left ? 60000 : 0);
   await bgSyncCheck(); runQuery();
 }
 
@@ -3186,7 +3326,9 @@ function updateTrashMode() {
   const tip = on ? '彻底删除，不能恢复（点一下后再点一次确认）' : '删除（Delete）：点一下后再点一次确认。先放进回收站，1 天后才彻底删除，期间可以还原';
   ['btnDeleteSelected', 'lbDelete', 'btnDeleteChecked'].forEach(id => { $(id).title = tip; });
 }
+let scanErr = ''; // 图库没能载入的原因（盘没接上、文件夹打不开）：列表空着时正中写它，不能写「没有找到图片」
 function applyTrashStatus(st) {
+  scanErr = st.scan_error || '';
   if (typeof st.trash_count !== 'number') return;
   const changed = st.trash_version !== trashInfo.version, first = trashInfo.version === -1;
   trashInfo = { count: st.trash_count, version: st.trash_version };
@@ -3214,7 +3356,7 @@ function deleteSelected(btn) {
 }
 function deleteChecked(btn) {
   const n = checkedIds.size; if (!n) return;
-  const stars = currentItems.filter(x => x.starred && checkedIds.has(x.id)).length;
+  const stars = Array.from(checkedIds).filter(id => seenStars.has(id)).length;
   confirmClick(btn, inTrash() ? `再点一次，彻底删除 ${n} 张（不能恢复）` : `再点一次，删除 ${n} 张${stars ? `（有 ${stars} 张星标）` : ''}`, () => deleteImages(Array.from(checkedIds)), n);
 }
 function emptyTrash(btn) {
@@ -3226,11 +3368,12 @@ function restoreAll() { trashAction('/api/trash/restore', { all: true }, restore
 function restoreImages(ids) { return trashAction('/api/trash/restore', { ids }, restoreMsg); }
 function deleteImages(ids) {
   if (inTrash()) return trashAction('/api/trash/purge', { ids }, purgeMsg);
-  return trashAction('/api/delete_images', { ids }, r => toast(`已放进回收站（${r.ok_count} 张），1 天后彻底删除`, 'ok', { action: { label: '撤销', fn: () => restoreImages(r.deleted_ids) }, timeout: 12000 }));
+  return trashAction('/api/delete_images', { ids }, r => toast(`已放进回收站（${r.ok_count} 张），1 天后彻底删除${replacedText(r)}`, r.replaced ? 'warn' : 'ok', { action: { label: '撤销', fn: () => restoreImages(r.deleted_ids) }, timeout: 12000 }));
 }
+function replacedText(r) { return r.replaced ? `。另有 ${r.replaced} 张已经换成新的了（同名的另一张图），没有动` : ''; }
 function restoreMsg(r) { toast(`已还原 ${r.restored} 张${r.gone ? `，另有 ${r.gone} 张的文件已经不在了` : ''}`, r.gone ? 'warn' : 'ok', { timeout: 3500 }); }
 function purgeMsg(r) {
-  const bad = [r.kept ? `${r.kept} 张暂时删不了（文件正在使用，或所在的盘没接上），先留在回收站里，稍后自动再试` : '', r.changed ? `${r.changed} 张放进来以后文件被改过，没有删，已放回图库` : ''].filter(Boolean).join('；');
+  const bad = [r.kept ? `${r.kept} 张暂时删不了（文件正在使用，或所在的盘没接上），先留在回收站里，稍后自动再试` : '', r.changed ? `${r.changed} 张放进来以后文件被改过（或者又下载了原图），没有删，已放回图库` : '', r.shared ? `${r.shared} 张在图库里还有另一张卡片，其实是同一个文件（文件夹链接），没有删，已放回图库` : ''].filter(Boolean).join('；');
   toast(`已彻底删除 ${r.ok_count} 张${bad ? '。' + bad : ''}`, bad ? 'warn' : 'ok', { timeout: bad ? 9000 : 3500 });
 }
 // 放进回收站 / 还原 / 彻底删除共用：做完刷新当前页，选中的图没了就选中顶上来的下一张（大图里接着看下一张）
@@ -3240,7 +3383,11 @@ async function trashAction(url, args, done) {
   try {
     const selId = selectedItem && !selectedItem.drop ? selectedItem.id : 0, before = currentItems.map(x => x.id), hadNotice = watchPendingChanges > 0;
     const r = await api(url, Object.assign({ run_id: bootRunId }, args));
-    if (r.error) { toast(r.error, 'err'); return; }
+    if (r.error) {
+      toast(r.error, 'err');
+      if (r.replaced) { sourceCache.clear(); await bgSyncCheck(); await runQuery({ keepScroll: true }); showReplaced(args.ids); }
+      return;
+    }
     sourceCache.clear();
     await bgSyncCheck();
     if (!hadNotice) dismissNotice(); // 这次变化是自己造成的，不用再提示「图库有变化」
@@ -3248,12 +3395,19 @@ async function trashAction(url, args, done) {
     if (args.ids) args.ids.forEach(id => checkedIds.delete(id)); else checkedIds.clear();
     if (checkedIds.size === 0) onlyChecked = false;
     await runQuery({ keepScroll: true });
+    if (r.replaced) showReplaced(args.ids);
     refreshCheckedUI();
     if (starOnly) refreshStarScopes();
     const left = new Set(currentItems.map(x => x.id)), at = before.indexOf(selId), touched = args.all || (args.ids || []).includes(selId);
     if (selId && touched && at >= 0 && !left.has(selId)) selectAfterDelete(at - before.slice(0, at).filter(id => !left.has(id)).length);
+    else if (selId && touched && at < 0 && !left.has(selId)) { if (lbOpen) selectAfterDelete(Math.max(0, selIdx)); else clearSelection(); } // 删的是别的页选中的那张：不能还选着已经删掉的图
     done(r);
   } finally { trashBusy = false; }
+}
+// 有的图已经换成了同名的另一张（编号不变）：列表刚换上新的，右边栏记着的旧提示词也换掉
+function showReplaced(ids) {
+  (ids || []).forEach(id => detailCache.delete(id));
+  if (selectedItem && !selectedItem.drop && (ids || []).includes(selectedItem.id)) renderSidePanel(selectedItem);
 }
 function selectAfterDelete(i) {
   if (!currentItems.length) { if (lbOpen && !dropMode) closeLightbox(false, true); clearSelection(); return; }
@@ -3270,7 +3424,8 @@ async function shutdownApp() {
 }
 
 async function startScan() {
-  const folder = $('folderInput').value.trim();
+  let folder = $('folderInput').value.trim().replace(/^"+|"+$/g, '').trim(); // 资源管理器「复制文件地址」得到的路径两头带引号
+  $('folderInput').value = folder;
   if (!folder) { toast('请先选择图库目录', 'warn'); openGuide(); return; }
   hideScanGuide();
   const prevFolder = lastScannedFolder;
@@ -3289,12 +3444,13 @@ async function startScan() {
     isScanning = false;
     if (prevFolder) $('folderInput').value = prevFolder;
     updateFolderFavButton(); renderMonthSelect();
-    return toast(r.error + (r.error.indexOf('不存在') >= 0 ? '\n（U 盘拔掉了或文件夹被移走了？可以在「已有图库」里删掉它）' : ''), 'err', { timeout: 9000 });
+    return toast(r.error + (r.error.indexOf('不存在') < 0 ? '' : libFavIndex(folder) >= 0 ? '\n（U 盘拔掉了，或者文件夹改名、换了位置？星标还记在原来的位置，把名字改回去就会回来；确定不要了再到「已有图库」里删掉它）' : '\n（检查一下路径有没有写错）'), 'err', { timeout: 9000 });
   }
+  if (r.folder) { if ($('folderInput').value === folder) $('folderInput').value = r.folder; folder = r.folder; } // 后台整理过的写法（正斜杠换成反斜杠等），以后都按它比较
   if (normPath(folder) !== normPath(prevFolder) && !firstLoadPending) $('subdirFilter').value = ''; // 换了图库：子文件夹筛选清空（同一个图库重扫、打开页面刚还原时保留）
   lastScannedFolder = folder;
   clearSelection();
-  checkedIds.clear(); starKeepIds.clear(); onlyChecked = false; anchorIdx = -1; detailCache.clear(); sourceCache.clear(); renderMonthSelect(); // 重扫后记录 id 全部重新分配
+  checkedIds.clear(); starKeepIds.clear(); onlyChecked = false; anchorId = 0; detailCache.clear(); sourceCache.clear(); renderMonthSelect(); // 重扫后记录 id 全部重新分配
   dismissNotice();
   if (Array.isArray(r.folder_favs)) { folderFavs = r.folder_favs; updateFolderFavButton(); } // 扫描过的图库自动加入「已有图库」
   schedulePoll(0);
@@ -3302,13 +3458,23 @@ async function startScan() {
 
 // 扫描进度轮询：用链式定时器，上一次没回来不会叠加（以前 setInterval 在后台忙时会越堆越多，审查 F5）
 function schedulePoll(ms) { clearTimeout(pollTimer); pollTimer = setTimeout(pollScanStatus, ms); }
+// 扫描时还没有图可看：正中写读到哪了（以前一直写着「点左上角…开始」，看起来像没开始）。只看星标、回收站、找相似图查过以后是空的，那是另有原因，不换
+let scanProg = null;
+function renderScanHint(st) {
+  if (st) scanProg = st;
+  if (!isScanning || currentItems.length || (shownViewKey && (starOnly || inTrash() || similarState))) return false;
+  const p = scanProg, e = $('emptyHint');
+  e.innerHTML = (p && p.total ? `正在读取图片：${fmtCount(p.done)} / ${fmtCount(p.total)}（${Math.floor(p.done * 100 / p.total)}%）` : '正在读取文件夹…') + '<br>读完会自动显示';
+  e.style.display = 'block';
+  return true;
+}
 async function pollScanStatus() {
   const st = await api('/api/scan_status');
   if (st.error) { setStatus('连不上后台程序，稍后自动重试…'); schedulePoll(2000); return; }
   applyTrashStatus(st);
   if (typeof st.deduped === 'number') lastDeduped = st.deduped;
-  if (st.scanning) { setStatus(st.total ? `扫描中 ${st.done} / ${st.total} …` : '正在读取缓存与目录…'); schedulePoll(400); return; }
-  pollTimer = null; isScanning = false;
+  if (st.scanning) { renderScanHint(st); setStatus(st.total ? `扫描中 ${st.done} / ${st.total} …` : '正在读取缓存与目录…'); schedulePoll(400); return; }
+  pollTimer = null; isScanning = false; scanProg = null;
   lastDataVersion = st.version || lastDataVersion;
   lastWatchVersion = st.watch_version || 0; lastWatchAdded = st.watch_added || 0;
   if (st.fav_counts) favCounts = st.fav_counts;
@@ -3354,6 +3520,7 @@ function restoreLastStateEarly(lastFolder) {
     else if (s && (s.source || 'all') === 'all') { s.source = 'meta'; s.page = 1; }
   }
   if (!s) { markActiveFilters(); return; }
+  s.family = String(s.family || ''); // 存的内容不对时不能让整个网页打不开
   const same = !!lastFolder && normPath(s.folder) === normPath(lastFolder); // 同一个图库才还原和图库有关的（模型、群、子文件夹、页码、选中的图）
   restoreSelect('sourceFilter', s.source || '');
   $('promptInput').value = s.prompt || ''; restoreSelect('scopeSelect', s.scope || 'pos');
@@ -3461,6 +3628,7 @@ function resetPageAndQuery(o) { rememberView(); similarState = null; queryNewVie
 // 以前一律回到第 1 页。只记在这个网页里（刷新页面、重新扫描后清空），最多记 40 组。
 const viewMemory = new Map(); // 条件 → { page, jumpId, anchor, boxes, sel }
 let shownViewKey = '';        // 网格里现在显示的结果对应的条件
+let viewShown = true;         // false = 换了条件，结果还没显示出来（queryNewView → runQuery）
 function buildQueryParams() {
   const params = getFilterParams();
   if (similarState && similarState.kind === 'rule') { params.ph_rule = similarState.rule; delete params.only_ids; }
@@ -3475,7 +3643,7 @@ function viewKeyOf(params) {
   return JSON.stringify([lastScannedFolder || '', runId || '', p]);
 }
 function rememberView() {
-  if (!shownViewKey || !currentItems.length) return;
+  if (!shownViewKey || !currentItems.length || !viewShown) return; // 上一次换条件的结果还没显示出来：选中的图已经清掉了，记下来反而会盖掉原来那份
   const anchor = captureScrollAnchor(), boxes = {};
   // 选中的图在视野里：优先按它对齐（期间新收了图、瀑布流排法变了时，至少选中的那张回到原来的屏幕位置）
   if (anchor && anchor.anchors && selectedItem && !selectedItem.drop) {
@@ -3498,7 +3666,7 @@ function forgetViews() { viewMemory.clear(); shownViewKey = ''; }
 async function queryNewView(o) {
   o = o || {};
   const v = o.fresh ? null : viewMemory.get(viewKeyOf(buildQueryParams()));
-  clearSelection();
+  clearSelection(); viewShown = false;
   if (!v) { currentPage = 1; return runQuery({ resetAnchor: true, anchor: { atTop: true } }); }
   currentPage = v.page;
   const res = await runQuery({ resetAnchor: true, jumpId: v.jumpId, anchor: v.anchor, boxes: v.boxes });
@@ -3508,11 +3676,17 @@ async function queryNewView(o) {
   return res;
 }
 
-let querySeq = 0;
+// 列表已经换成重启后的编号：以前按编号记着的全部作废，选中的图按路径对回去（正在看大图、暂时不能刷新网页时会走到这里）
+function dropOldIds(items) {
+  checkedIds.clear(); starKeepIds.clear(); seenStars.clear(); onlyChecked = false; anchorId = 0; forgetViews(); detailCache.clear(); sourceCache.clear();
+  if (selectedItem && !selectedItem.drop) selectedItem = items.find(x => x.path === selectedItem.path) || Object.assign({}, selectedItem, { id: 0 });
+}
+let querySeq = 0, pendingOpts = null, failedQuery = null; // failedQuery：因为连不上后台没查成的那一次，连上以后在 bgSyncCheck 里自动补查
 // opts.jumpDate / opts.jumpId：让后台算出这一天 / 这张图在第几页
 async function runQuery(opts) {
   opts = opts || {};
-  const seq = ++querySeq;
+  if (opts.keepScroll && pendingOpts) opts = pendingOpts; // 用户刚换了条件 / 翻了页、结果还没回来，后台又要自动刷新：按用户那次的位置显示，不要停在上一个列表的滚动位置
+  const seq = ++querySeq; pendingOpts = opts;
   markActiveFilters();
   if (facets && facetWant !== $('sourceFilter').value) loadFacetsFor($('sourceFilter').value); // 来源换了：右边几个下拉的张数跟着换
   const params = buildQueryParams(); params.page = currentPage; params.page_size = pageSize;
@@ -3520,18 +3694,20 @@ async function runQuery(opts) {
   if (opts.jumpId) params.jump_id = opts.jumpId;
   const res = await api('/api/query', params);
   if (seq !== querySeq) return null; // 快速连续改筛选时，丢弃先发后到的旧结果
-  if (res.error) { setStatus('查询失败：' + res.error); return null; }
-  if (res.run_id) runId = res.run_id;
+  pendingOpts = null;
+  if (res.error) { if (res.offline) failedQuery = opts; setStatus('查询失败：' + res.error); return null; }
+  failedQuery = null; viewShown = true;
+  if (res.run_id && res.run_id !== runId) { runId = res.run_id; dropOldIds(res.items || []); }
   shownViewKey = viewKeyOf(params);
-  const prevPage = currentPage;
   totalMatched = res.total || 0; totalFiles = res.files || 0; currentItems = res.items || [];
+  currentItems.forEach(x => { if (x.starred) seenStars.add(x.id); else seenStars.delete(x.id); });
   if (typeof res.same_version === 'number') shownSameVer = res.same_version;
   if (res.page) currentPage = res.page; // 后台会把超出范围的页码夹回来（数据变少后不会停在空页，审查 F3）
-  if (currentPage !== prevPage || opts.resetAnchor) anchorIdx = -1; // Shift 连选的起点不跨页（审查 F6）
+  if (opts.resetAnchor) anchorId = 0; // Shift 连选的起点记的是图不是第几张：不在这一页就不算（onCardClick 里找），来了新图也不会错位
   if (selectedItem) {
     const refreshed = currentItems.find(x => x.id === selectedItem.id);
     // 混淆图在后台读出了藏着的参数（或改回了「无数据」）：右边栏跟着更新
-    if (refreshed) { const ch = refreshed.source !== selectedItem.source; selectedItem = refreshed; if (ch) { detailCache.delete(refreshed.id); renderSidePanel(refreshed); } }
+    if (refreshed) { selIdx = currentItems.indexOf(refreshed); const ch = refreshed.source !== selectedItem.source; selectedItem = refreshed; if (ch) { detailCache.delete(refreshed.id); renderSidePanel(refreshed); } }
   }
   setStatus(formatStatusCount(totalMatched));
   renderSimilarBar(res.similar || res.special || null);
@@ -3554,11 +3730,13 @@ function renderGrid(opts) {
   $('selBar').style.display = checkedIds.size > 0 ? 'flex' : 'none'; // 只有勾选了图片才显示，平时把空间让给图片
   if (currentItems.length === 0) {
     grid.innerHTML = ''; empty.style.display = 'block'; pager.style.display = 'none'; $('pagerTop').style.display = 'none';
+    if (renderScanHint()) { refreshCheckedUI(); return; } // 正在扫描：列表本来就是空的，写进度
     empty.textContent = inTrash() && !activeFilterList().some(f => f.key !== 'source') ? '回收站是空的。删除的图片会先放在这里，1 天后才彻底删除' : $('sourceFilter').value === 'anim' && animIncomplete() ? `后台正在识别动图（已检查 ${animInfo.done} / ${animInfo.total} 张），认出来的会自动出现在这里` : sameBusy && ['twin', 'dup'].includes($('sourceFilter').value) ? '后台正在比较哪些图是同一张，找到的会自动出现在这里（进度在「选项」里）' : $('sourceFilter').value === 'tomato' && !activeFilterList().some(f => f.key !== 'source') ? '还没有认出混淆图：网格里显示过的图会在后台检查是不是小番茄混淆图（每张只查一次），认出来的会自动出现在这里；没认出来的可以在大图里点「解混淆」' : similarState && similarState.kind === 'rule' ? '当前图库里没有命中这条规则的图' : similarState && similarState.kind ? '没有找到别的图' : similarState ? '没有找到相似的图：可以在上方把「相似程度」改成「宽松」试试；后台相似图索引没建完时，没算到的图也找不到' : activeFilterList().some(f => f.key !== 'source' || $('sourceFilter').value !== defSource()) ? '没有符合筛选条件的图片（可以在上方关掉几个筛选条件，或点「重置」）' + (needsComma($('promptInput').value) ? '。搜几个标签时要用逗号隔开，例：silver hair, red eyes' : '')
       : (lastScannedFolder ? '这个文件夹里没有找到图片（图片在子文件夹里的话，勾上「包含子目录」再点「扫描 / 刷新」）' : '还没有选图库：点左上角「选择图库目录」开始，或者把图片拖进来查看元数据');
     // 默认只列「有元数据」：图库里有图但一张带参数的都没有时，别让人以为是空的
     if (!similarState && $('sourceFilter').value === 'meta' && !changedFilterKeys().length && (lastSourceStats && lastSourceStats.all > 0))
       empty.innerHTML = `${isScanning ? '正在读取图片里的生成参数，读到的会出现在这里。' : `这个图库里的 ${fmtCount(lastSourceStats.all)} 张图都没有生成参数，所以「有元数据」里是空的。`}<br><button style='margin-top:12px' onclick="$('sourceFilter').value='all';onSourceChange()">看全部来源的图</button>`;
+    if (scanErr && !isScanning && !inTrash() && !similarState && !(lastSourceStats && lastSourceStats.all > 0)) empty.textContent = '这个图库没能载入。' + scanErr;
     refreshCheckedUI(); return;
   }
   empty.style.display = 'none'; applyGridCols();
@@ -3603,7 +3781,7 @@ function renderGrid(opts) {
     const pb = prevBox[it.id];
     const cardStyle = pb && /^span \d+$/.test(pb.span) ? ` style='grid-row-end:${pb.span}'` : '';
     const boxAttr = pb && /^[\d.]+$/.test(pb.ar) ? ` style='--ar:${pb.ar}' data-ar='${pb.ar}'` : '';
-    return sep + `<div class='card ${selectedItem && selectedItem.id === it.id ? 'active' : ''} ${checkedIds.has(it.id) ? 'checked' : ''} ${it.starred ? 'starred' : ''} ${starOnly && !it.starred ? 'unstarred' : ''} ${it.is_target ? 'sim-target' : ''} ${st ? 'stacked' : ''}' data-id='${it.id}'${cardStyle} draggable='true' onclick='onCardClick(event, ${idx}, this)' ondblclick='onCardDblClick(event, ${idx}, this)'><div class='thumb-box'${boxAttr}><img src='${thumbUrl(it)}' loading='lazy' alt='' draggable='false' /><span class='sel-box' title='勾选 / 取消勾选' onclick='onSelBoxClick(event, ${idx})'></span><span class='star-badge ${it.starred ? 'on' : ''}' title='星标 / 取消星标' onclick='event.stopPropagation();toggleStarIdx(${idx})'>${ico('star')}</span>${srcBadge}${cornerBadges}${trBadges}${it.sender_qq ? `<span class='qq-badge ${fav ? 'is-fav' : ''}' title='${esc(qqTip)}' onclick='event.stopPropagation();filterByCardQq(${idx})'>${fav ? ico('pin', 'sm') : ''}${esc(senderLabel(it))}</span>` : ''}</div><div class='card-foot' title='${esc(it.path)}'>${esc(it.name)}</div>${it.lib ? `<div class='card-lib' title='这张图在图库「${esc(it.lib)}」里（不是现在打开的图库）'>${ico('folder', 'sm')}<span>${esc(it.lib)}</span></div>` : ''}${mt.model ? `<div class='card-model ${genTags ? 'has-gen' : ''} ${(it.gen || '').length > 1 ? 'gen2' : ''}' title='${modelTip}'>${ico(tw ? 'link' : 'cube', 'sm')}<span>${modelShort}</span>${genTags}</div>` : ''}${prmLine}</div>`;
+    return sep + `<div class='card ${selectedItem && selectedItem.id === it.id ? 'active' : ''} ${checkedIds.has(it.id) ? 'checked' : ''} ${it.starred ? 'starred' : ''} ${starOnly && !it.starred ? 'unstarred' : ''} ${it.is_target ? 'sim-target' : ''} ${st ? 'stacked' : ''}' data-id='${it.id}'${cardStyle} draggable='true' onclick='onCardClick(event, ${idx}, this)' ondblclick='onCardDblClick(event, ${idx}, this)'><div class='thumb-box'${boxAttr}><img src='${thumbUrl(it)}' loading='lazy' alt='' draggable='false' /><span class='sel-box' title='勾选 / 取消勾选' onclick='onSelBoxClick(event, ${idx})'></span><span class='star-badge ${it.starred ? 'on' : ''}' title='星标 / 取消星标' onclick='event.stopPropagation();toggleStarIdx(${idx})'>${ico('star')}</span>${srcBadge}${cornerBadges}${trBadges}${it.sender_qq ? `<span class='qq-badge ${fav ? 'is-fav' : ''}' title='${esc(qqTip)}' onclick='event.stopPropagation();filterByCardQq(${idx})'>${fav ? ico('pin', 'sm') : ''}<span class='nm'>${esc(senderLabel(it))}</span></span>` : ''}</div><div class='card-foot' title='${esc(it.path)}'>${esc(it.name)}</div>${it.lib ? `<div class='card-lib' title='这张图在图库「${esc(it.lib)}」里（不是现在打开的图库）'>${ico('folder', 'sm')}<span>${esc(it.lib)}</span></div>` : ''}${mt.model ? `<div class='card-model ${genTags ? 'has-gen' : ''} ${(it.gen || '').length > 1 ? 'gen2' : ''}' title='${modelTip}'>${ico(tw ? 'link' : 'cube', 'sm')}<span>${modelShort}</span>${genTags}</div>` : ''}${prmLine}</div>`;
   }).join('');
   const totalPages = Math.max(1, Math.ceil(totalMatched / pageSize));
   pager.style.display = $('pagerTop').style.display = totalPages > 1 ? 'flex' : 'none';
@@ -3630,10 +3808,12 @@ function onCardDblClick(e, idx, el) {
   openCardInLightbox(idx, el);
 }
 
+const seenStars = new Set(); // 看到过的图里打了星标的编号：勾选可以跨页，删除前要数上别的页的星标
+let selIdx = -1; // 选中的图最近一次在这一页的第几张（看大图时它离开了这一页，靠这个接着翻）
 function selectCard(idx, cardEl, noScroll) {
   disarmButton(); // 换了一张图：上一张「再点一次删除」作废
   if (dropMode) { if (dropSaved) dropSaved.item = currentItems[idx] || null; return; } // 正在看拖进来的图：关大图后再显示这次选中的（审查 B13）
-  selectedItem = currentItems[idx];
+  selectedItem = currentItems[idx]; selIdx = idx;
   document.querySelectorAll('.card.active').forEach(c => c.classList.remove('active'));
   if (cardEl) cardEl.classList.add('active');
   renderSidePanel(selectedItem);
@@ -3702,7 +3882,7 @@ function renderSidePanel(it) {
   const dn = $('sideDropNote');
   if (it.drop) {
     dn.style.display = 'block';
-    dn.innerHTML = `<div class='drop-note'>拖进来查看的图片，不会加进图库。<a class='dn-sim' onclick='startSimilar(selectedItem)' title='在当前图库里找这张图的原图或相似的图（同一张图被压缩、缩小、转发过也能找到）'>在图库里找原图 / 相似图</a></div>` + (it.untomato ? `<div class='drop-note tomato-note'>${ico('check-square', 'sm')}这张图被小番茄混淆过，已经自动还原。<a href='${imgUrl(it)}&dl=1' download>保存还原后的图片</a></div>` : '');
+    dn.innerHTML = `<div class='drop-note'>拖进来查看的图片，不会加进图库。<a class='dn-sim' onclick='startSimilar(selectedItem)' title='在全部图库里找这张图的原图或相似的图（同一张图被压缩、缩小、转发过也能找到）'>在图库里找原图 / 相似图</a></div>` + (it.untomato ? `<div class='drop-note tomato-note'>${ico('check-square', 'sm')}这张图被小番茄混淆过，已经自动还原。<a href='${imgUrl(it)}&dl=1' download>保存还原后的图片</a></div>` : '');
   } else { dn.style.display = 'none'; dn.innerHTML = ''; }
   updateStarButtons();
   // 来源 / 提示词 / 拖出文件名三个请求稍等一下再发：按住方向键快速翻时不会每张都发一遍（审查 P10）
@@ -3725,7 +3905,7 @@ function totalPagesNow() { return Math.max(1, Math.ceil(totalMatched / pageSize)
 function changePage(delta) { gotoPage(currentPage + delta); }
 function gotoPage(n) {
   const total = totalPagesNow();
-  if (!isFinite(n)) n = total;
+  if (n === Infinity) n = total; // 只有「末页」按钮传 Infinity；框里清空后按回车是 NaN，留在这一页
   if (!(n >= 1)) { $('pageInput').value = $('pageInputTop').value = String(currentPage); return; }
   n = Math.min(total, Math.max(1, Math.floor(n)));
   if (n === currentPage) { $('pageInput').value = $('pageInputTop').value = String(currentPage); return; }
@@ -4091,23 +4271,24 @@ function leaveDropMode() {
 
 function onCardClick(e, idx, el) {
   const it = currentItems[idx]; if (!it) return;
-  if (e.shiftKey && anchorIdx >= 0 && anchorIdx < currentItems.length) {
+  const anchorIdx = anchorId ? currentItems.findIndex(x => x.id === anchorId) : -1;
+  if (e.shiftKey && anchorIdx >= 0) {
     const a = Math.min(anchorIdx, idx), b = Math.max(anchorIdx, idx);
     for (let i = a; i <= b; i++) idsOfItem(currentItems[i]).forEach(id => checkedIds.add(id));
     refreshCheckedUI();
   } else if (e.ctrlKey || e.metaKey) {
-    toggleChecked(it.id); anchorIdx = idx;
+    toggleChecked(it.id); anchorId = it.id;
   } else {
-    anchorIdx = idx;
+    anchorId = it.id;
   }
   selectCard(idx, el);
 }
-function onSelBoxClick(e, idx) { e.stopPropagation(); const it = currentItems[idx]; if (!it) return; toggleChecked(it.id); anchorIdx = idx; }
+function onSelBoxClick(e, idx) { e.stopPropagation(); const it = currentItems[idx]; if (!it) return; toggleChecked(it.id); anchorId = it.id; }
 // 叠着的一张 = 里面几张一起勾（要单独勾某一张就先展开）
 function toggleChecked(id) { const on = !checkedIds.has(id); idsOfCard(id).forEach(x => { if (on) checkedIds.add(x); else checkedIds.delete(x); }); refreshCheckedUI(); }
 function selectAllPage() { currentItems.forEach(it => idsOfItem(it).forEach(id => checkedIds.add(id))); refreshCheckedUI(); }
 function invertPageSelection() { currentItems.forEach(it => { const on = !checkedIds.has(it.id); idsOfItem(it).forEach(id => { if (on) checkedIds.add(id); else checkedIds.delete(id); }); }); refreshCheckedUI(); }
-function clearChecked() { checkedIds.clear(); anchorIdx = -1; const wasOnly = onlyChecked; onlyChecked = false; refreshCheckedUI(); if (wasOnly) resetPageAndQuery(); }
+function clearChecked() { checkedIds.clear(); anchorId = 0; const wasOnly = onlyChecked; onlyChecked = false; refreshCheckedUI(); if (wasOnly) resetPageAndQuery(); }
 // 「只看已勾选」：跨页勾了很多张后在网页里复查（审查功能建议 5）
 function toggleOnlyChecked() {
   if (!onlyChecked && checkedIds.size === 0) return;
@@ -4128,10 +4309,7 @@ function refreshCheckedUI() {
   if (lbOpen) updateLightboxButtons();
 }
 function onGlobalKey(e) {
-  if (isModalOpen()) {
-    if (e.key === 'Escape' && $('choiceModal').style.display === 'none') { if ($('qceModal').style.display !== 'none') closeQceSettings(); if ($('phModal').style.display !== 'none') { if (phView === 'list') closePhModal(); else renderPhList(); } ['healthModal', 'helpModal', 'guideModal', 'appModal'].forEach(closeModal); if ($('pairAskModal').style.display !== 'none') closePairAsk(); }
-    return;
-  }
+  if (isModalOpen()) { if (e.key === 'Escape') { closeTopModal(); e.preventDefault(); } return; } // 弹窗开着：Esc 关最上面的那个，别的快捷键都不管后面的图
   if (e.key === 'Escape' && isQceMenuOpen()) { closeQceMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && isFolderFavMenuOpen()) { closeFolderFavMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && isOptMenuOpen()) { closeOptMenu(); e.preventDefault(); return; }
@@ -4141,6 +4319,7 @@ function onGlobalKey(e) {
   if (e.key === 'Escape' && isViewMenuOpen()) { closeViewMenu(); e.preventDefault(); return; }
   if (e.key === 'Escape' && document.querySelector('.side-dd.open')) { closeSideDd(); e.preventDefault(); return; }
   if (e.key === 'Escape' && $('scanBubble')) { hideScanGuide(); e.preventDefault(); return; }
+  if (isAnyMenuOpen()) return; // 顶栏的下拉菜单（含 QCE 扫码的二维码）、右侧「打开 / 复制」菜单开着：快捷键也不作用到后面的图
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (e.altKey) return;
@@ -4488,12 +4667,13 @@ function applyStarSortMode() {
 }
 async function setStarred(ids, starred) {
   if (!ids.length) return;
-  const res = await api('/api/star', { ids: ids, starred: starred });
+  const res = await api('/api/star', { run_id: bootRunId, ids: ids, starred: starred });
   if (res.error) return toast(res.error, 'err');
   const set = new Set(ids);
   // 只看星标时取消星标：图先留在列表里（变暗），可以再点回来；退出只看星标后才消失（v2.8）
   ids.forEach(id => { if (starred) starKeepIds.delete(id); else if (starOnly) starKeepIds.add(id); });
   currentItems.forEach(it => { if (set.has(it.id)) it.starred = starred; });
+  set.forEach(id => { if (starred) seenStars.add(id); else seenStars.delete(id); });
   if (selectedItem && set.has(selectedItem.id)) selectedItem.starred = starred;
   document.querySelectorAll('#grid .card').forEach(c => {
     if (!set.has(Number(c.dataset.id))) return;
@@ -4532,7 +4712,16 @@ async function moveSelection(key) {
   const cards = Array.from(document.querySelectorAll('#grid .card'));
   if (!cards.length) return;
   const idx = selectedItem ? currentItems.findIndex(x => x.id === selectedItem.id) : -1;
-  if (idx < 0) { selectCard(0, cards[0]); return; }
+  if (idx < 0) {
+    if (!lbOpen || !selectedItem || selIdx < 0) { selectCard(0, cards[0]); return; }
+    // 正在看的大图不在这一页了（被新图挤到下一页，或者已经移走 / 删掉）：先找它现在在第几页，找不到就从原来的位置接着看，不跳回第 1 张
+    const id = selectedItem.id, at = selIdx, back = key === 'ArrowLeft' || key === 'ArrowUp';
+    let res; navBusy = true;
+    try { res = await runQuery({ jumpId: id }); } finally { navBusy = false; }
+    if (!res || !lbOpen || !currentItems.length) return;
+    if (currentItems.some(x => x.id === id)) return moveSelection(key);
+    const n = Math.max(0, Math.min(back ? at - 1 : at, currentItems.length - 1)); selectCard(n, document.querySelectorAll('#grid .card')[n]); return;
+  }
   let next = idx;
   if (key === 'ArrowLeft') next = idx - 1;
   else if (key === 'ArrowRight') next = idx + 1;
@@ -4782,7 +4971,7 @@ function toggleTfMenu(e) {
 document.addEventListener('mousedown', e => { if (isTfMenuOpen() && !$('tfMenu').contains(e.target)) closeTfMenu(); });
 function renderTfMenu() {
   const on = !!tiefseeExePath, sub = on ? '现在用的：' + tiefseeExePath : '已经装了会自动找到；还没装有安装向导';
-  $('tfPop').innerHTML = `<div class='ff-head'>看图软件 Tiefsee${on ? '（已绑定）' : '（还没绑定）'}</div><div class='ff-item' onclick='closeTfMenu(); pickTiefsee()' title='${esc(sub)}'>${ico(on ? 'folder-open' : 'sliders')}<div class='ff-text'><div class='ff-name'>${on ? '换一个 Tiefsee…' : '绑定 / 安装 Tiefsee…'}</div><div class='ff-path'>${esc(sub)}</div></div></div>`;
+  $('tfPop').innerHTML = `<div class='ff-head'>看图软件 Tiefsee${on ? '（已绑定）' : '（还没绑定）'}</div><div class='ff-item' onclick='closeTfMenu(); pickTiefsee()' title='${esc(sub)}'>${ico(on ? 'folder-open' : 'sliders')}<div class='ff-text'><div class='ff-name'>${on ? '换一个 Tiefsee' : '绑定 / 安装 Tiefsee'}</div><div class='ff-path'>${esc(sub)}</div></div></div>`;
 }
 function lbRender() {
   if (!selectedItem) return;
@@ -4834,12 +5023,13 @@ function lbStep(d) {
 function lbToggleCheck() { if (selectedItem && !selectedItem.drop) toggleChecked(selectedItem.id); }
 
 // ===== 复制图片 / 导出带参数 PNG =====
-async function copySelectedImage() {
+async function copySelectedImage(strip) {
   if (!selectedItem) return;
-  setStatus('正在复制图片…');
-  const res = await api('/api/copy_image', { id: selectedItem.id });
+  setStatus(strip ? '正在去掉参数…' : '正在复制图片…');
+  const res = await api('/api/copy_image', strip ? { id: selectedItem.id, strip: true } : { id: selectedItem.id });
   setStatus(formatStatusCount(totalMatched));
   if (res.error) return toast('复制失败：' + res.error, 'err');
+  if (strip) return toast('已复制去掉参数的图片：可直接粘贴到 QQ 或网页，原图没有变', 'ok');
   toast(res.with_bitmap ? `已复制${metaOf(selectedItem) !== selectedItem ? '带参数的那一份' : '图片'}：可直接粘贴到 QQ（原文件）或网页 / 画图软件` : '已复制原文件（这种格式生成不了位图，粘贴到网页可能无效）', 'ok', { timeout: 3000 });
 }
 // ===== 左上角 Takoma 图标（v1.46）：后台先找浏览器里已经开着的 Takoma 生图页，切过去并提到前台；没开再新开（和「导入到 Takoma」一样，只是不粘贴）=====
@@ -4888,7 +5078,7 @@ function startSpecial(kind, it, toTwin) {
 }
 function enterSimilar(state, pickPath) {
   similarState = state;
-  currentPage = 1; clearSelection();
+  currentPage = 1; clearSelection(); viewShown = false; // 结果出来之前又换了条件：别把「没选中」记进原来那份
   runQuery({ resetAnchor: true, anchor: { atTop: true } }).then(() => { // 选中「本图」，右边信息栏显示它
     let i = pickPath ? currentItems.findIndex(x => x.path === pickPath) : -1;
     if (i < 0) i = currentItems.findIndex(x => x.is_target);
@@ -4931,8 +5121,9 @@ function renderSimilarBar(info) {
   const scBtn = (k, t, tip) => `<button class='${sc === k ? 'on' : ''}' title='${tip}' onclick='setSimilarScope("${k}")'>${t}</button>`;
   const notes = [];
   if (!info.ok) notes.push('这张图读不出来，没法找相似图');
-  else if (info.total > 0 && info.done < info.total) notes.push(info.enabled
-    ? `相似图索引还在后台建（${sc === 'all' ? '全部图库' : '当前图库'} ${fmtCount(info.done)} / ${fmtCount(info.total)}），没算到的图暂时找不到`
+  else if (info.total > 0 && info.done < info.total) notes.push(info.enabled && !info.running && info.total - info.done < 100
+    ? `有 ${info.total - info.done} 张图没算出指纹（文件打不开或已经不在了），找不到它们` // 已经算完了，不是还在建
+    : info.enabled ? `相似图索引还在后台建（${sc === 'all' ? '全部图库' : '当前图库'} ${fmtCount(info.done)} / ${fmtCount(info.total)}），没算到的图暂时找不到`
     : `后台相似图索引已关闭（可以在「选项」里打开），只能找到已经算过的 ${fmtCount(info.done)} 张`);
   if (info.removed > 0) notes.push(`顺手清掉了 ${info.removed} 条无效索引（那些图的文件已经不在了）`);
   bar.innerHTML = `<div class='similar-bar'>${ico('search', 'sm')}<span class='sb-title'>和「${esc(info.target_name || '')}」相似的图 · ${totalMatched} 张</span>`
@@ -4993,7 +5184,7 @@ function renderSideTomato() {
 }
 async function markNotTomato() {
   const it = selectedItem; if (!it || !it.tomato) return;
-  const res = await api('/api/tomato_mark', { id: it.id, tomato: false });
+  const res = await api('/api/tomato_mark', { run_id: bootRunId, id: it.id, tomato: false });
   if (res.error) return toast(res.error, 'err');
   it.tomato = false; applyTomatoItem(it, res.item);
   const card = document.querySelector(`#grid .card[data-id='${it.id}']`);
@@ -5030,7 +5221,7 @@ async function toggleManualTomato() {
   }
   if (it.tomato) return markNotTomato();
   setStatus('正在解混淆…');
-  const res = await api('/api/tomato_mark', { id: it.id, tomato: true });
+  const res = await api('/api/tomato_mark', { run_id: bootRunId, id: it.id, tomato: true });
   setStatus(formatStatusCount(totalMatched));
   if (res.error) return toast(res.error, 'err');
   it.tomato = true; const gotMeta = applyTomatoItem(it, res.item); it._tmv = Date.now(); // _tmv：换掉浏览器里缓存的旧还原图（手动可能换了来源 / 方向）
@@ -5080,8 +5271,24 @@ let qceActivePoll = null;
 let qceQrShownVer = 0, qceQrAutoOpened = false, qceQrLastAutoVer = 0;
 let qceStatus = null, qceBusy = '', qceJobSeen = null, qceGroups = [], qceGroupChecked = new Set(), qceGroupsApiUp = false, qceGroupsLoaded = false;
 
-function isModalOpen() { return ['qceModal', 'choiceModal', 'healthModal', 'helpModal', 'guideModal', 'phModal', 'pairAskModal'].some(id => $(id).style.display !== 'none'); }
+// 弹窗都是 .modal-mask，层级一样，写在后面的盖在上面；按类名找，以后加了新弹窗不用再来这里登记
+function topModal() { return Array.from(document.querySelectorAll('.modal-mask')).filter(m => m.style.display !== 'none').pop() || null; }
+function isModalOpen() { return !!topModal(); }
 function closeModal(id) { const m = $(id); if (m) m.style.display = 'none'; }
+// Esc：只关最上面的那个；有自己的关闭方法（要停定时器等）的走自己的。选择框 / 输入框（choiceModal）自己处理 Esc
+function closeTopModal() {
+  const m = topModal(); if (!m || m.id === 'choiceModal') return;
+  const own = { qceModal: closeQceSettings, lanGuide: closeLanGuide, lanModal: closeLanModal, pairAskModal: closePairAsk, guideModal: closeGuide, phModal: () => { if (phView === 'list') closePhModal(); else renderPhList(); } }[m.id];
+  if (own) own(); else closeModal(m.id);
+}
+function isAnyMenuOpen() { return isQceMenuOpen() || isFolderFavMenuOpen() || isOptMenuOpen() || isPhoneMenuOpen() || isStarScopeMenuOpen() || isTfMenuOpen() || isViewMenuOpen() || !!document.querySelector('.side-dd.open'); }
+// 弹窗开着、焦点还留在后面的按钮 / 下拉 / 输入框上时（刚点过的「删除」、弹窗自己跳出来……），回车、空格、方向键、打字会直接作用到它们：拦下来
+document.addEventListener('keydown', e => {
+  const m = topModal(), t = e.target;
+  if (!m || e.key === 'Escape' || e.key === 'Tab' || /^F\d+$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!t || t === document.body || t === document.documentElement || m.contains(t) || (t.closest && t.closest('#toastWrap'))) return;
+  e.preventDefault(); e.stopPropagation(); if (t.blur) t.blur();
+}, true);
 function openHelp() { $('helpModal').style.display = 'flex'; renderUpdateBox(); }
 
 // 页面内选择框（替代 confirm/alert：不阻塞页面，也能写清楚每个按钮的后果）。buttons 按显示顺序，最后一个通常是推荐项。
@@ -5156,7 +5363,7 @@ async function openSyncHealth() {
   if (r.error) { body.textContent = '读取失败：' + r.error; return; }
   let h = '';
   const warn = [];
-  if (r.pending_rows > 0) warn.push(`有 ${r.pending_rows} 条来源记录还没写进 image_sources.tsv（文件可能被占用），会自动重试`);
+  if (r.pending_rows > 0) warn.push(`有 ${r.pending_rows} 条来源记录还没写进来源档案（数据库可能被占用），会自动重试`);
   (r.warnings || []).forEach(w => warn.push(w));
   h += warn.length ? `<div class='qce-detect bad'>${warn.map(esc).join('<br>')}</div>` : `<div class='qce-detect ok'>${ico('check-square', 'sm')} 没有发现问题</div>`;
   h += `<div class='meta-line'>来源档案：${r.sightings} 条出现记录 · ${r.images} 张图 · ${r.people} 个 QQ · ${r.groups_known} 个群　|　QCE 导出目录：${esc(r.export_dir || '')}（${r.export_files} 个文件，已同步 ${r.synced_files} 个）${r.last_sync ? '　|　上次同步：' + esc(r.last_sync) : ''}</div>`;
@@ -5414,7 +5621,7 @@ async function detectQceDirInput() {
   const r = await api('/api/qce/detect', { dir });
   if (r.error) { box.className = 'qce-detect bad'; box.textContent = r.error; return; }
   if (!r.exists) { box.className = 'qce-detect bad'; box.textContent = '文件夹不存在'; return; }
-  if (r.edition === 'unknown') { box.className = 'qce-detect bad'; box.textContent = '这里没有找到 QCE 的启动程序（napiLoader.bat / launcher.bat）。请选 QCE 解压后、能直接看到这些文件的那一层文件夹。'; return; }
+  if (r.edition === 'unknown') { box.className = 'qce-detect bad'; box.textContent = '这里没有找到 QCE 的启动程序（napiLoader.bat / launcher-user.bat / launcher.bat）。请选 QCE 解压后、能直接看到这些文件的那一层文件夹。'; return; }
   box.className = 'qce-detect ok';
   const ver = [r.qce_version ? 'QCE v' + r.qce_version : '', r.napcat_version ? 'NapCat ' + r.napcat_version : ''].filter(Boolean).join(' · ');
   const acc = r.accounts && r.accounts.length ? ' · 登录过的账号：' + r.accounts.join('、') : '';
@@ -5623,7 +5830,7 @@ function renderSidePh() {
 }
 async function phMarkException(add) {
   const it = selectedItem; if (!it) return;
-  const r = await api('/api/ph_exception', { id: it.id, add });
+  const r = await api('/api/ph_exception', { run_id: bootRunId, id: it.id, add });
   if (r.error) return toast(r.error, 'err');
   it.ph = r.ph || undefined; it.ph_exc = r.ph_exc || undefined;
   renderSidePh();
@@ -5645,7 +5852,7 @@ async function openPhModal() {
   const f = await api('/api/ph_rules');
   if (f.error || seq !== phOpenSeq || !phData) return;
   const key = x => JSON.stringify(x.conditions);
-  phData.rules.forEach(x => { if (x.count < 0) { const y = f.rules.find(z => key(z) === key(x)); if (y) x.count = y.count; } });
+  phData.rules.forEach(x => { if (x.count < 0) { const y = f.rules.find(z => key(z) === key(x)); if (y) { x.count = y.count; x.slow = y.slow; } } });
   if (phView === 'list' && $('phModal').style.display !== 'none') { const top = $('phBody').scrollTop; renderPhList(); $('phBody').scrollTop = top; }
 }
 function closePhModal() { $('phModal').style.display = 'none'; clearTimeout(phPreviewTimer); phEdit = null; }
@@ -5664,7 +5871,7 @@ function renderPhList() {
     <div class='ph-rule ${r.enabled ? '' : 'off'}'>
       <input type='checkbox' ${r.enabled ? 'checked' : ''} onchange='phToggle(${i}, this.checked)' title='启用 / 停用这条规则' style='margin-top:3px' />
       <div class='ph-main'><div class='ph-name'>${esc(r.name)}</div><div class='ph-sum'>${(r.conditions || []).map(c => esc(phCondText(c))).join('　并且　')}</div></div>
-      <span class='ph-count'>${!r.enabled ? '已停用' : r.count < 0 ? '正在数…' : `命中 ${r.count} 张`}${r.needs_params && pinc ? '（参数读取中）' : ''}</span>
+      <span class='ph-count'>${!r.enabled ? '已停用' : r.slow ? '正则太慢，已停下' : r.count < 0 ? '正在数…' : `命中 ${r.count} 张`}${r.needs_params && pinc ? '（参数读取中）' : ''}</span>
       <span class='ph-btns'><button onclick='phSeeRule(${i})' ${r.count ? '' : 'disabled'} title='${r.count ? '列出当前图库里这条规则命中的图' + (r.count > 0 ? '（' + r.count + ' 张）' : '') : '当前图库里没有命中这条规则的图'}'>${ico('image', 'sm')}看图</button><button onclick='phEditRule(${i})'>编辑</button><button onclick='phDelete(${i})' title='删除这条规则'>${ico('trash', 'sm')}</button></span>
     </div>`).join('') : `<div class='ph-intro'>还没有规则。可以点「新建规则」，或「恢复默认规则」。</div>`) + `</div>`;
   h += `<div class='ph-tip'>${phData.exceptions ? `已有 ${phData.exceptions} 张图被标为「不是占位图」（在右栏点「撤销」可以恢复）。` : ''}${phData.using_defaults ? '现在用的是内置默认规则。' : ''}</div>`;
@@ -5697,7 +5904,7 @@ async function phSave(rules) {
 async function phToggle(i, on) { const rules = phRulesForSave(); rules[i].enabled = on; if (await phSave(rules)) renderPhList(); }
 async function phDelete(i) {
   const rule = phData.rules[i]; if (!rule) return;
-  const c = await uiChoice('删除规则', `删除「${esc(rule.name)}」？`, [{ key: '', label: '取消' }, { key: 'del', label: '删除', cls: 'danger' }]);
+  const c = await uiChoice('删除规则', `删除「${rule.name}」？`, [{ key: '', label: '取消' }, { key: 'del', label: '删除', cls: 'danger' }]);
   if (c !== 'del') return;
   const rules = phRulesForSave(); rules.splice(i, 1);
   if (await phSave(rules)) renderPhList();
@@ -5807,13 +6014,20 @@ function markActiveFilters() {
   // 有任何筛选（含只看星标 / 收藏 / 已勾选）时「重置」也亮：点它就全清掉。单独的列表里「只看星标」这类按钮仍亮着，所以重置也跟着亮
   $('btnReset').classList.toggle('f-on', on.size > 0 || keys.some(k => k === 'star' || k === 'fav' || k === 'checked'));
 }
+// 用鼠标选完筛选下拉后把焦点还给网页：不然接着按方向键想翻图，改掉的是下拉里的选项。用键盘选的保留焦点
+let selByMouse = false;
+[$('filterRow'), $('monthSelect')].forEach(el => { // monthSelect：QQ 图库的月份下拉，按方向键会直接换图库
+  el.addEventListener('pointerdown', e => { selByMouse = e.target.tagName === 'SELECT'; });
+  el.addEventListener('keydown', () => { selByMouse = false; });
+  el.addEventListener('change', e => { if (selByMouse && e.target.tagName === 'SELECT') e.target.blur(); });
+});
 ['input', 'change'].forEach(ev => $('filterRow').addEventListener(ev, () => markActiveFilters()));
 // ===== 常用筛选：把当前筛选组合存成一项，下次一键套用（存在这个浏览器里）=====
-function loadPresets() { try { return JSON.parse(lsGet('tf_presets') || '[]') || []; } catch (e) { return []; } }
+function loadPresets() { try { const l = JSON.parse(lsGet('tf_presets') || '[]'); return Array.isArray(l) ? l.filter(p => p && p.name) : []; } catch (e) { return []; } } // 存的内容不对时当成没有，不能让整个网页打不开
 function renderPresets() {
   const sel = $('presetSelect'), list = loadPresets();
   sel.innerHTML = `<option value=''>常用筛选${list.length ? '（' + list.length + '）' : ''}</option>` + list.map((p, i) => `<option value='${i}'>${esc(p.name)}</option>`).join('')
-    + `<option value='__save'>＋ 把当前筛选存为常用…</option>` + (list.length ? `<option value='__del'>删除某个常用筛选…</option>` : '');
+    + `<option value='__save'>＋ 把当前筛选存为常用</option>` + (list.length ? `<option value='__del'>删除某个常用筛选</option>` : '');
   sel.value = '';
 }
 function currentPresetState() {
@@ -5843,9 +6057,9 @@ async function onPresetSelect() {
   }
   const p = list[parseInt(v, 10)]; if (!p) return;
   $('sourceFilter').value = p.source || 'all'; renderModelOptions(p.family || ''); $('modelFilter').value = p.family || '';
-  restoreSelect('groupFilter', p.group || ''); if (!p.group) $('groupFilter').value = '';
+  setSelectEarly('groupFilter', p.group || '', p.group === 'unknown' ? '（来源未知）' : '群 ' + p.group); // 下拉里只列当前来源有图的群：没有的先补上，不然会悄悄变成「全部群」或留着原来选的
   $('originFilter').value = p.origin || 'all'; lsSet('tf_origin', $('originFilter').value);
-  restoreSelect('subdirFilter', p.subdir || ''); if (!p.subdir) $('subdirFilter').value = '';
+  setSelectEarly('subdirFilter', qqLibMode === false ? p.subdir || '' : '', p.subdir === '.' ? '（只看最外层的图）' : p.subdir); // QQ 图库没有「子文件夹」这一项
   $('dateFilter').value = p.date || ''; $('dateFrom').value = p.dateFrom || ''; $('dateTo').value = p.dateTo || '';
   $('dateCustom').style.display = p.date === 'custom' ? 'inline' : 'none'; lsSet('tf_date', $('dateFilter').value);
   $('promptInput').value = p.prompt || ''; restoreSelect('scopeSelect', p.scope || 'pos');

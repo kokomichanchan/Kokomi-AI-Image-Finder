@@ -118,6 +118,7 @@
   .card.sel .selmark { background: var(--blue); border-color: var(--blue); }
   .card.sel .selmark::after { content: ''; width: 9px; height: 5px; border-left: 2.5px solid #0e0f21; border-bottom: 2.5px solid #0e0f21; transform: translateY(-1px) rotate(-45deg); }
   .card { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  @supports (-webkit-touch-callout: none) { .card img { -webkit-user-drag: none; } } /* 只有苹果手机认：长按是进多选，别把图片拖起来 */
   .search .scope { flex: none; font-size: 12px; padding: 5px 9px; border-radius: 12px; background: var(--btn); color: var(--muted); }
   .search .scope.set { color: var(--accent); }
   .simbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: color-mix(in srgb, var(--accent) 10%, var(--panel)); border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -135,7 +136,7 @@
   body.selecting #toasts { bottom: calc(80px + env(safe-area-inset-bottom)); }
   .selbar button.del { color: color-mix(in srgb, var(--red) 70%, #fff); }
   .selbar button.del.arm { color: #fff; }
-  body.selecting .more { padding-bottom: 90px; }
+  body.selecting { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }   /* 给底部操作条留位置：加在整页最下面，翻页按钮才不会被盖住 */
   .src-info { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); line-height: 1.6; }
   .src-info b { color: var(--blue); font-weight: 600; }
   .src-info .row2 { color: var(--faint); font-size: 12.5px; }
@@ -393,10 +394,11 @@ const SORT_LABEL = { new: '最新', old: '最早', size_desc: '最大', size_asc
 const PAGE_SIZES = [60, 100, 200];   // 每页几张（默认 100，和电脑版一样；手机相册那边最多 200）
 const S = {
   source: 'meta', family: '', sort: 'new', q: '', star: false, perm: '', meta: null, layout: 'full',
-  scope: 'pos', folder: '', origin: 'all', similar: null, sel: null, animCount: 0, tomatoCount: 0, searchOpen: false, cols: 0, tmVer: -1, trashCount: 0, trashVer: -1, phOn: false, phVer: -1, genVer: -1, srcGen: 0, lastFolder: undefined,
+  scope: 'pos', folder: '', origin: 'all', similar: null, sel: null, animCount: 0, tomatoCount: 0, searchOpen: false, cols: 0, tmVer: -1, trashCount: 0, trashVer: -1, phOn: false, phVer: -1, genVer: -1, srcGen: 0, lastFolder: undefined, scanGen: undefined,
   items: [], page: 0, pages: 1, total: 0, loading: false, gen: 0,
   runId: '', dataVer: -1, watchVer: -1, info: null, stats: null, facets: null, scanning: false,
-  cur: -1, keep: new Set(), pageSize: 100, stack: false, savedPage: null, selItems: new Map(), starBack: null, starScope: 'all', viewKey: '', lastId: 0, anchor: null
+  cur: -1, keep: new Set(), pageSize: 100, stack: false, savedPage: null, selItems: new Map(), starBack: null, starScope: 'all', viewKey: '', lastId: 0, anchor: null,
+  loadErr: 0, fill: null, pairHost: '', netLost: false, vwLost: null   // loadErr = 断网时没载出来的那一页（连上后自动再载）；fill = 删图后正在补这一页；netLost = 刚才断过线；vwLost = 看图页没载出来的那张
 };
 const LS_KEY = 'kk_m_state';
 function ico(name, cls) { return `<svg class='i ${cls || ''}'><use href='#i-${name}'/></svg>`; }
@@ -416,6 +418,7 @@ function cleanItem(it) {
   if (it.twin) it.twin.size = num(it.twin.size);
   return it;
 }
+function cleanItems(r) { return (Array.isArray(r.items) ? r.items : []).filter(it => it && typeof it === 'object').map(cleanItem); }
 function toast(msg, kind) {
   const el = document.createElement('div'); el.className = 'toast ' + (kind || ''); el.textContent = msg;
   $('toasts').appendChild(el);
@@ -433,15 +436,26 @@ window.kk = Object.assign(window.kk || {}, {
   updateChanged() { refreshUpd(); },  // App：检查更新 / 下载有了结果
   deleted(ids) { removeItems(ids || []); if (ids && ids.length) toast(`已删除 ${ids.length} 张（在手机相册的回收站里能找回）`, 'ok'); checkStatus(true); }
 });
+// 浏览器里连不上、收到一半断了、等太久没回答，报的都是英文：一律换成「连不上电脑」。必须还是 TypeError，loadPage 靠它判断是不是断网
+function lostErr(e) { return e instanceof SyntaxError ? new Error('回答的内容读不懂') : new TypeError('连不上电脑'); }
 async function api(path, body) {
   if (native && native.api) {
     return await new Promise(res => { const r = ++reqSeq; reqs.set(r, res); native.api(r, path, body === undefined ? '' : JSON.stringify(body)); });
   }
   const opt = body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-  const r = await fetch(path, opt);
+  // 电脑收下请求却一直不回答时，不能没完没了地等（以前会一直转圈，后面的查询也全被挡住）。只限读取用的：删除、切换图库这些电脑可能还在做，说连不上会让人重复点
+  const wait = body === undefined ? 30000 : path === '/api/query' ? 60000 : 0;
+  if (wait && window.AbortSignal && AbortSignal.timeout) opt.signal = AbortSignal.timeout(wait);
+  let r; try { r = await fetch(path, opt); } catch (e) { throw lostErr(e); }
   if (r.status === 401) { location.href = '/pair'; throw new Error('需要先和电脑配对'); }
   if (!r.ok) { let m = 'HTTP ' + r.status; try { const d = await r.json(); if (d.error) m = d.error; } catch (e) {} throw new Error(m); }
-  return await r.json();
+  try { return await r.json(); } catch (e) { throw lostErr(e); }
+}
+// 会改东西的请求带上「这些编号是电脑哪次启动时的」：电脑重启过、编号对不上时由电脑拒绝，不会改到别的图上（旧版电脑不看这个，照旧）
+async function change(path, body) {
+  const r = await api(path, S.runId && S.runId !== 'x' ? Object.assign({ run_id: S.runId }, body) : body);
+  if (r && r.run_changed) checkStatus(true);
+  return r;
 }
 function thumbUrl(it) { return `/api/thumb?id=${it.id}&r=${S.runId}&m=${it.mtime || 0}&s=${it.size || 0}` + (it.tomato ? '&tm=1' : ''); }
 function imgUrl(it) { return `/api/img?id=${it.id}&r=${S.runId}&m=${it.mtime || 0}` + (it._raw ? '&raw=1' : (it._tm || it.tomato) ? '&tm=1' : ''); }
@@ -458,12 +472,14 @@ function saveState() {
   try {
     let old = null; try { old = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) {}
     // 看到第几页：找相似图时不算
-    const pg = !S.similar && S.page > 0 ? { page: S.page, page_key: pageKey() } : { page: old && old.page, page_key: old && old.page_key };
+    const pg = !S.similar && S.page > 0 ? { page: S.page, page_key: savedPageKey() } : { page: old && old.page, page_key: old && old.page_key };
     localStorage.setItem(LS_KEY, JSON.stringify(Object.assign({ src_meta: 1, source: S.source, family: S.family, sort: S.sort, q: S.q, star: S.star, layout: S.layout, scope: S.scope, cols: S.cols, page_size: S.pageSize, stack_on: S.stack, star_back: S.star ? S.starBack : null, star_scope: S.starScope }, pg)));
   } catch (e) {}
 }
 // 「看到第几页」只对同一个地方（手机相册 / 哪台电脑的哪个图库）有效
 function pageKey() { const i = S.info || {}; const lib = (i.library && i.library.path) || ''; return i.remote ? 'pc:' + (i.pc_id || i.pc_host || '') + ':' + lib : i.app === 'phone' ? 'phone' : 'web:' + lib; }
+// 记页码用的：选着的文件夹 / 原图·缩略图不会记到下次，页码要是照样记，下次打开就停在不相干的一页。接在后面，对不上就从第 1 页开始
+function savedPageKey() { return pageKey() + (S.folder ? '|' + S.folder : '') + (S.origin !== 'all' ? '|' + S.origin : ''); }
 // 来源默认「有元数据」（同电脑网页）；只看星标时默认全部来源（没有元数据的星标图也要看得到）
 function defSource() { return S.star ? 'all' : 'meta'; }
 function loadState() {
@@ -495,42 +511,44 @@ let checkAgain = false;
 async function checkStatusInner() {
   let st;
   const srcGen = S.srcGen;
-  try { st = await api('/api/scan_status'); } catch (e) { if (srcGen === S.srcGen) setStatus(`<span>连不上${native ? '' : '电脑'}：${esc(e.message)}</span>`); return; }
+  try { st = await api('/api/scan_status'); } catch (e) { if (e instanceof TypeError) S.netLost = true; if (srcGen === S.srcGen) setStatus(`<span>${e instanceof TypeError ? '连不上电脑，连上以后会自动恢复' : '连不上' + (native ? '' : '电脑') + '：' + esc(e.message)}</span>`); return; }
   if (srcGen !== S.srcGen) return;   // 等回答的时候换了图库 / 换了电脑：这是旧的回答，不用
   const runChanged = S.runId && st.run_id && st.run_id !== S.runId;
   S.scanning = !!st.scanning; S.stats = st.stats || null; S.perm = st.perm || '';
   S.phOn = !!st.ph_filter;
   // 过滤规则的判断有变化（后台读到了新参数 / 标了「不是占位图」）：正在看「过滤图」时安静地刷新一下
-  if (typeof st.gen_version === 'number') { if (S.genVer >= 0 && st.gen_version !== S.genVer && isGenSrc(S.source) && !runChanged && !layers.length && window.scrollY < 120) resetAndLoad(); S.genVer = st.gen_version; }
-  if (typeof st.ph_version === 'number') { if (S.phVer >= 0 && st.ph_version !== S.phVer && S.source === 'filtered' && !runChanged && !layers.length && window.scrollY < 120) resetAndLoad(); S.phVer = st.ph_version; }
+  if (typeof st.gen_version === 'number' && !S.loading) { if (S.genVer >= 0 && st.gen_version !== S.genVer && isGenSrc(S.source) && !runChanged && !layers.length && window.scrollY < 120) resetAndLoad(); S.genVer = st.gen_version; }
+  if (typeof st.ph_version === 'number' && !S.loading) { if (S.phVer >= 0 && st.ph_version !== S.phVer && S.source === 'filtered' && !runChanged && !layers.length && window.scrollY < 120) resetAndLoad(); S.phVer = st.ph_version; }
   S.animCount = st.anim_count || 0; if (typeof st.tomato_count === 'number') S.tomatoCount = st.tomato_count;
   // 后台又认出了混淆图：已经显示的图换成还原后的样子
   if (typeof st.tomato_version === 'number') { if (S.tmVer >= 0 && st.tomato_version !== S.tmVer && !runChanged) refreshTomatoFlags(); S.tmVer = st.tomato_version; }
   S.trashCount = st.trash_count || 0;
-  if (typeof st.trash_version === 'number') { if (S.trashVer >= 0 && st.trash_version !== S.trashVer && S.source === 'trash' && !runChanged && !layers.includes('vw')) resetAndLoad(); S.trashVer = st.trash_version; }
+  S.scanErr = st.scan_error || '';
+  if (typeof st.trash_version === 'number' && !S.loading) { if (S.trashVer >= 0 && st.trash_version !== S.trashVer && S.source === 'trash' && !runChanged && !layers.includes('vw')) resetAndLoad(); S.trashVer = st.trash_version; }
   S.meta = st.meta_total > 0 && st.meta_done < st.meta_total ? { done: st.meta_done, total: st.meta_total } : null;
   S.needPerm = !!st.need_perm;
   if (S.needPerm) { showPermCard(); return; }
   if (st.error) {
+    if (st.offline) S.netLost = true;
     // App 看电脑时：电脑关了 / 配对被删了。给出重新连接、改看手机相册的按钮
-    let h = `<span>${esc(st.error)}</span>`;
-    if (st.need_pair) h += `<button class='act' onclick='openConnect(${JSON.stringify(st.host || '')})'>重新配对</button>`;
+    let h = `<span>${esc(st.offline && S.loadErr ? '连不上电脑，连上以后会自己载出来' : st.error)}</span>`;   // 列表那里已经写了原因，不重复一大段
+    if (st.need_pair) { S.pairHost = String(st.host || ''); h += `<button class='act' onclick='openConnect(S.pairHost)'>重新配对</button>`; }
     if (S.info && S.info.in_app && S.info.remote) h += `<button class='act' onclick="switchSource('phone')">看手机相册</button>`;
     setStatus(h); return;
   }
   if (runChanged) {
     // 电脑上的检索器重启过：每张图的编号都换了，正在看的图再去取会取成别的图，所以全部关掉重来
-    if (dropLayers()) toast('电脑上的检索器重新启动了，列表已经刷新', 'ok');
-    S.runId = safeId(st.run_id); S.folder = ''; S.similar = null; renderSimBar(); await loadInfo(); await loadFacets(); resetAndLoad(); return;
+    await listGone('电脑上的检索器重新启动了，列表已经刷新', st.run_id); return;
   }
   if (!S.runId) S.runId = safeId(st.run_id) || 'x';
-  // 电脑上换了图库（换得快时两次查询之间看不到「正在载入」）：编号全换了，关掉所有层重新载入
+  // 电脑上换了图库，或者把同一个图库重新扫描了一遍（快的时候两次查询之间看不到「正在载入」，手机锁屏时更是完全看不到）：
+  // 编号全换了，关掉所有层重新载入。scan_gen 每次扫描完都会变（旧版电脑没有）；看到过「正在载入」的（dataVer 是 -2）下面会处理，这里不重复
   if (typeof st.folder === 'string' && !S.scanning) {
-    const prev = S.lastFolder; S.lastFolder = st.folder;
-    if (prev !== undefined && prev !== st.folder) {
-      if (dropLayers()) toast('电脑上换了图库，列表已经刷新', 'ok');
-      S.dataVer = st.version; S.watchVer = st.watch_version; S.folder = '';
-      await loadInfo(); await loadFacets(); resetAndLoad(); return;
+    const prev = S.lastFolder, gen = S.scanGen; S.lastFolder = st.folder; S.scanGen = st.scan_gen;
+    const moved = prev !== undefined && prev !== st.folder;
+    if (moved || (gen !== undefined && st.scan_gen !== undefined && gen !== st.scan_gen && S.dataVer !== -2)) {
+      S.dataVer = st.version; S.watchVer = st.watch_version;
+      await listGone(moved ? '电脑上换了图库，列表已经刷新' : '图库重新载入了，列表已经刷新'); return;
     }
   }
   if (S.scanning) {
@@ -538,50 +556,122 @@ async function checkStatusInner() {
     S.dataVer = -2;
     return;
   }
+  reloadLost();
+  // 刚才断网没载出来的那一页：现在连上了，自动再载
+  if (S.loadErr && !S.loading) { loadPage(S.loadErr); return; }
   const changed = S.dataVer !== st.version, watched = S.watchVer >= 0 && S.watchVer !== st.watch_version;
   // 数据变了：刚打开 / 刚扫描完 / 列表是空的 → 直接重载；其它（电脑收到新图、导入了聊天记录…）
-  // 只有在最上面、没在看图、没在多选时才自动刷新，往下翻着的时候只提示「有新图片」，不跳回顶上
-  const quietOk = () => S.page <= 1 && window.scrollY < 120 && S.cur < 0 && !S.sel && !S.similar;
+  // 只有在最上面、没在看图、没在多选时才自动刷新（quietNow），往下翻着的时候只提示「有新图片」，不跳回顶上
   if (changed) {
     const first = S.dataVer === -1, afterScan = S.dataVer === -2;
+    // 正在翻页 / 换筛选：等这一页载完再说（版本号先不记，下次查状态还会走到这里），不然会把人拉回第 1 页
+    if (!first && !afterScan && S.loading) { renderStatus(); return; }
     S.dataVer = st.version; S.watchVer = st.watch_version;
+    if (afterScan && (!native || (S.info && S.info.remote))) { await listGone('图库重新载入了，列表已经刷新'); return; }   // 电脑重新载入图库后编号全换了（手机相册的编号不会变）
     await loadInfo(); await loadFacets();
-    if (first && S.items.length) renderStatus();
-    else if (afterScan && native && !(S.info && S.info.remote)) resetAndLoad();   // 手机相册的编号不会变
-    else if (afterScan) { if (dropLayers()) toast('图库重新载入了，列表已经刷新', 'ok'); resetAndLoad(); }   // 电脑重新载入图库后编号全换了
-    else if (first || !S.items.length) resetAndLoad();
-    else await maybeNewInFilter(quietOk);
+    if (!S.items.length && !S.loading) resetAndLoad();
+    else if (first || S.loading) renderStatus();
+    else if (afterScan) await autoReload();
+    else await maybeNewInFilter();
     return;
   }
   if (watched) {
+    if (S.loading) { renderStatus(); return; }
     S.watchVer = st.watch_version;
-    if (!S.items.length) { await loadFacets(); resetAndLoad(); }
-    else await maybeNewInFilter(quietOk);
+    if (!S.items.length) { await loadFacets(); if (!S.items.length && !S.loading) resetAndLoad(); }
+    else await maybeNewInFilter();
     return;
   }
   // 新图来的时候手机相册正在识别参数，所以当时只浮了「有 N 张新图片」没刷新：识别完了、还停在最上面没动，就补上刷新
-  if (newPending && !S.meta && !S.loading && quietOk()) { newPending = false; $('newFloat').hidden = true; await loadFacets(); resetAndLoad(); return; }
+  if (newPending && !S.meta && quietNow()) { await autoReload(); return; }
+  // 看图 / 多选 / 往下翻时电脑上的图有变化，当时没有动列表：回到最上面、手上没事了再对一遍（翻过页、换过筛选 S.gen 会变，那次载的就是新的）
+  if (S.again === S.gen && !S.meta && quietNow()) { S.again = -1; await maybeNewInFilter(); return; }
   if (!S.items.length && S.page > 0 && !S.loading) showEmpty(true);
   renderStatus();
 }
+// 断线时没载出来的缩略图和大图，连上以后自己补上：地址不变，原样再设一次浏览器就会重新去取。
+// 断得很短、两次查状态之间看不出来，所以平时也补，但每张只补一次（文件真的坏了不会反复取）；确实断过线的全部再补
+function reloadLost() {
+  const lost = S.netLost; S.netLost = false;
+  if (!isPc()) return;   // 手机相册的图不经过网络
+  $('grid').querySelectorAll('.card > img').forEach(img => {
+    if (!img.complete || img.naturalWidth || (img.dataset.again && !lost)) return;
+    img.dataset.again = '1';
+    img.addEventListener('load', () => { const c = img.parentNode; if (c && c.dataset.ar) c.dataset.ar = Math.min(5, Math.max(0.2, img.naturalWidth / img.naturalHeight || 1)); }, { once: true });   // 没载出来时先当正方形放的：记下真的比例，转屏重排时用
+    img.src = img.src;
+  });
+  const it = S.vwLost; if (!it) return;
+  if (lost) it._again = false;
+  if (S.items[S.cur] === it && !it._again && layers[layers.length - 1] === 'vw') { it._again = true; const y = $('vwBody').scrollTop; showItem(S.cur); $('vwBody').scrollTop = y; }   // 开着全屏 / 选择列表时先不动，关掉以后再补
+}
+// 现在能不能自己刷新列表：停在第 1 页最上面、没在看图 / 多选 / 找相似图，也没有正在载入别的页
+function quietNow() { return S.page <= 1 && window.scrollY < 120 && S.cur < 0 && !S.sel && !S.similar && !S.loading; }
+// 后台自己要刷新列表（不是用户点的）。取张数要等一下，这期间用户可能点开了图、开始多选、翻了页：
+// 等完再看一次，不合适就只浮「有新图片」。以前不再看，看图时列表被换掉，删除 / 星标会落到旁边那张
+async function autoReload(o) {
+  const gen = S.gen;
+  await loadFacets();
+  if (gen !== S.gen) { renderStatus(); return; }   // 等的时候翻过页 / 换过筛选：那次载的就是新的
+  if (!quietNow()) { newPending = true; renderStatus(); return; }
+  resetAndLoad(o);
+}
+// 整个列表作废（电脑重启 / 换了图库 / 重新载入，编号全换了）：关掉看图和多选，马上清空旧的格子（等新列表的时候点旧格子会点到别的图），再重新载入
+async function listGone(msg, runId) {
+  if (dropLayers()) toast(msg, 'ok');
+  if (runId) { S.runId = safeId(runId); S.dataVer = -1; S.scanGen = undefined; S.similar = null; renderSimBar(); }   // 版本号也是重启后从头数的：不清掉的话，正好和以前一样时会当成没变化，空列表一直转圈
+  S.folder = ''; S.keep.clear(); S.lastId = 0; S.anchor = null; views.clear();
+  S.gen++; S.loading = false; S.loadErr = 0; S.items = []; S.viewKey = ''; clearGrid(); renderPager();
+  $('more').innerHTML = `<div class='spin' style='margin:0 auto'></div>`;
+  const gen = S.gen;
+  await loadInfo(); await loadFacets();
+  if (gen === S.gen) resetAndLoad();
+}
 // 图库有变化时：按现在的筛选条件问一次总共几张，比列表多了才算有新图（别的类别里来的新图不提示）
-async function maybeNewInFilter(quietOk) {
+async function maybeNewInFilter() {
   if (S.similar) { renderStatus(); return; }
-  let total;
+  const gen = S.gen; let total;
   try { const r = await api('/api/query', Object.assign(queryBody(1), { page_size: 1 })); if (r.error) { renderStatus(); return; } total = r.total || 0; }
   catch (e) { renderStatus(); return; }
+  if (gen !== S.gen) { renderStatus(); return; }   // 问的时候翻了页 / 换了筛选：那次载的就是新的
   const n = total - S.total;
-  if (n <= 0) { renderStatus(); return; }
+  if (n <= 0) {
+    // 电脑上删了图：停在最上面就直接刷新；不然先把张数改对，后面来的新图才看得出「变多了」（以前要等新图比删掉的还多才会显示）
+    if (n < 0 && S.info && isPc()) {
+      if (quietNow() && !S.meta) { S.newCount = 0; await autoReload({ fresh: true }); return; }
+      const pages = Math.max(1, Math.ceil(total / S.pageSize));
+      S.total = total; S.again = S.gen; if (pages !== S.pages) { S.pages = pages; renderPager(); }
+      renderStatus(); return;
+    }
+    // 手机相册：在别的 App 里删了图 / 换了图，张数不会变多，但这一页列着的可能已经没了。把这一页再问一次，和现在列着的一张张对
+    // 看电脑时也一样（删几张、又来几张，张数正好没变），只在停在最上面时对
+    if (S.info && isPc() && !quietNow()) S.again = S.gen;
+    if (!S.info || isPc() && !quietNow() || !S.items.length) { renderStatus(); return; }
+    let r; try { r = await api('/api/query', queryBody(S.page)); } catch (e) {}
+    if (!r || r.error || gen !== S.gen) { renderStatus(); return; }
+    const ids = cleanItems(r).map(x => x.id);
+    // 列着的都还在（后面少几张不算：刚在这里删过图，这一页还没补满）：只改张数和页数
+    if (S.items.every((x, i) => x.id === ids[i])) { S.total = num(r.total); S.pages = num(r.pages) || 1; renderStatus(); renderPager(); return; }
+    S.newCount = 0;
+    if (quietNow() && !S.meta) { await autoReload({ fresh: true }); return; }
+    newPending = true; renderStatus(); return;
+  }
   // 在最上面、没在看图 / 多选时直接刷新（手机相册还在识别参数时不自动刷，免得每隔几秒重排）
-  if (quietOk() && !S.meta) { await loadFacets(); resetAndLoad({ fresh: true }); return; }
-  S.newCount = n; newPending = true; renderStatus();
+  S.newCount = n;
+  if (quietNow() && !S.meta) { await autoReload({ fresh: true }); return; }
+  newPending = true; renderStatus();
 }
 function setStatus(html) { $('status').innerHTML = html; }
 function renderStatus() {
-  let h = S.loading && !S.items.length ? `<div class='spin'></div><span>正在载入…</span>` : `<span>${S.total ? '共 ' + fmtNum(S.total) + ' 张' + (S.under > 0 ? '（另有 ' + fmtNum(S.under) + ' 张相同的叠在下面）' : '') : ''}${S.star ? ' · 只看星标' : ''}${S.q ? ' · 搜索「' + esc(S.q) + '」' : ''}</span>`;
-  if (S.meta) h += `<span>· 正在识别参数 ${fmtNum(S.meta.done)} / ${fmtNum(S.meta.total)}</span>`;
+  // 一段一段收着再用「·」连起来：没有张数（搜不到图）时前面不会多一个点
+  const first = S.loading && !S.items.length, parts = [];
+  const main = first ? '正在载入…' : [
+    S.total ? '共 ' + fmtNum(S.total) + ' 张' + (S.under > 0 ? '（另有 ' + fmtNum(S.under) + ' 张相同的叠在下面）' : '') : '',
+    S.star ? '只看星标' : '', S.q ? '搜索「' + esc(S.q) + '」' : ''].filter(Boolean).join(' · ');
+  if (main) parts.push(main);
+  if (S.meta) parts.push(`正在识别参数 ${fmtNum(S.meta.done)} / ${fmtNum(S.meta.total)}`);
   const si = S.similar && S.simInfo;
-  if (si && si.total > si.done) h += `<span>· 还有 ${fmtNum(si.total - si.done)} 张图没算好指纹，结果可能不全（后台在算）</span>`;
+  if (si && si.total > si.done) parts.push(`还有 ${fmtNum(si.total - si.done)} 张图没算好指纹，结果可能不全（后台在算）`);
+  let h = (first ? `<div class='spin'></div>` : '') + parts.map((x, i) => `<span>${i ? '· ' : ''}${x}</span>`).join('');
   if (S.perm === 'partial' && native) h += `<button class='note-btn' onclick='native.requestPerm()' title='现在只允许了部分照片，没选的图这里看不到'>只看得到部分照片 ›</button>`;
   const nNew = newPending ? (S.newCount || 0) : 0;
   // 新图提示只用顶栏下面浮着的那一个（#newFloat），状态栏里不再重复放
@@ -589,7 +679,7 @@ function renderStatus() {
   $('newFloat').hidden = !newPending || S.cur >= 0;
   $('newFloat').textContent = nNew ? `↑ 有 ${fmtNum(nNew)} 张新图片` : '↑ 图库有更新';
 }
-function takeNew() { newPending = false; $('newFloat').hidden = true; window.scrollTo({ top: 0 }); loadFacets().then(() => resetAndLoad({ fresh: true })); }
+function takeNew() { newPending = false; $('newFloat').hidden = true; window.scrollTo({ top: 0 }); resetAndLoad({ fresh: true }); loadFacets(); }
 function startStatusLoop() {
   clearInterval(statusTimer);
   statusTimer = setInterval(() => { if (!document.hidden) checkStatus(); }, S.scanning || S.meta ? 2500 : 6000);
@@ -656,11 +746,12 @@ for (const ev of ['touchstart', 'wheel', 'keydown', 'mousedown']) addEventListen
 $('grid').addEventListener('load', applyAnchor, true);
 // fresh = 从第 1 页最上面开始（刷新、有新图、图库重新载入）；平时换筛选时，以前看过这组条件就回到那时的位置
 function resetAndLoad(o) {
+  if (layers.includes('vw')) dropLayers();   // 还开着看图（比如刚打完搜索词就点开了图）：先关掉，不能在看图的时候把列表换掉
   rememberView();
   S.items = []; S.page = 0; S.pages = 1; S.total = 0; newPending = false; S.newCount = 0;
   // 刚打开：回到上次看到的那一页（同一个地方才算）；之后换筛选都从第 1 页开始
   let p = 1, v = null;
-  if (S.savedPage) { if (S.savedPage.key === pageKey()) p = S.savedPage.page; S.savedPage = null; }
+  if (S.savedPage) { if (S.savedPage.key === savedPageKey()) p = S.savedPage.page; S.savedPage = null; }
   else if (!(o && o.fresh)) { v = views.get(viewKeyNow()) || null; if (v) p = v.page; }
   if (S.facets && S.facetsSrc !== S.source) loadFacets();
   renderChips();
@@ -668,37 +759,50 @@ function resetAndLoad(o) {
 }
 // 翻页：每次只载一页（以前是往下滑自动接着载，找很后面的图要载很多次，看过的图也一直占着内存）
 async function loadPage(n, v) {
-  if (S.scanning || S.needPerm) return;
+  if (S.scanning || S.needPerm) {
+    // 载入图库的时候换了筛选：列表已经清空了，屏幕上的旧格子点了没反应，清掉并写明白（翻页时列表还在，旧格子留着）
+    if (S.scanning && !S.needPerm && !S.items.length) { clearGrid(); renderPager(); $('more').textContent = '正在载入图库，载完自动显示'; }
+    return;
+  }
   n = Math.max(1, Math.floor(n) || 1);
-  S.gen++; const gen = S.gen; S.loading = true; S.loadingGen = gen; S.anchor = null;
+  S.gen++; const gen = S.gen; S.loading = true; S.loadingGen = gen; S.anchor = null; S.loadErr = 0;
   S.items = []; clearGrid(); renderStatus(); renderPager();
   const body = queryBody(n); if (v && v.id) body.jump_id = v.id;   // 期间收了新图：按那张图找它现在在第几页
   $('more').innerHTML = `<div class='spin' style='margin:0 auto'></div>`;
   window.scrollTo({ top: 0 });
   let r;
   try { r = await api('/api/query', body); }
-  catch (e) { if (gen === S.gen) { S.loading = false; $('more').innerHTML = `载入失败：${esc(e.message)}<br><button style='margin-top:10px' onclick='loadPage(${n})'>再试一次</button>`; renderStatus(); } return; }
+  catch (e) { r = { error: '载入失败：' + (e instanceof TypeError ? '连不上电脑' : e.message), offline: e instanceof TypeError }; }   // TypeError = 浏览器连不上
   if (gen !== S.gen) return;   // 等回答的时候又翻了页 / 换了筛选：这是旧的回答
   S.loading = false;
   if (S.needPerm) { showPermCard(); return; }   // 等回答的时候查到了没有权限：提示卡片留着，不用空列表的说明盖掉
-  if (r.error) { $('more').textContent = r.error; return; }
+  if (r.error) {
+    // 连不上电脑：连上以后自动再载这一页（checkStatusInner），也可以自己点
+    if (r.offline) S.loadErr = n;
+    $('more').innerHTML = esc(r.error) + (r.need_pair ? '' : `<br><button style='margin-top:10px' onclick='loadPage(${n})'>再试一次</button>`);
+    renderStatus(); return;
+  }
+  // 电脑上的检索器重启过：选着的图、相似图的目标都还是旧编号，整个重来（以前这里悄悄换成新的，多选删除会删到别的图）
+  if (r.run_id && S.runId && S.runId !== 'x' && safeId(r.run_id) !== S.runId) { await listGone('电脑上的检索器重新启动了，列表已经刷新', r.run_id); return; }
   if (r.run_id) S.runId = safeId(r.run_id);
   S.simInfo = r.similar || null;
-  S.pages = r.pages || 1; S.total = r.total || 0; S.under = Math.max(0, num(r.files) - S.total);   // under = 叠在下面的相同的图
+  S.pages = num(r.pages) || 1; S.total = num(r.total); S.under = Math.max(0, num(r.files) - S.total);   // under = 叠在下面的相同的图
   if (!(r.items || []).length && S.total > 0 && n > S.pages) { loadPage(S.pages); return; }   // 页码超出（图变少了）：去最后一页
-  S.page = r.page || n;
-  S.items = (r.items || []).map(cleanItem);
+  S.page = num(r.page) || n;
+  S.items = cleanItems(r);
   if (!window.kkFirstItemsAt && S.items.length) window.kkFirstItemsAt = Math.round(performance.now());   // 打开后第一屏图出来用了多久（排查启动慢用）
   $('more').textContent = ''; S.viewKey = viewKeyNow();
   if (v && v.id && S.items.some(x => x.id === v.id)) S.anchor = { id: v.id, top: v.top, until: Date.now() + 3000 };
   appendCards(0, v && v.ars);
   applyAnchor();
   renderStatus(); renderPager(); saveState();
+  if (S.sel) renderSelBar();   // 多选时翻了页：「其中几张在别的页」「本页全选」跟着换
   if (!S.items.length) showEmpty();
   // 「看那一份」：直接打开带参数的那一份（返回就是这几份相同的图的列表）
   if (S.similar && S.similar.open) { const k = S.items.findIndex(x => x.path === S.similar.open); S.similar.open = ''; if (k >= 0) openViewer(k); }
 }
-function gotoPage(n) {
+async function gotoPage(n) {
+  if (S.fill && n > S.page) { const gen = S.gen; await S.fill; if (gen !== S.gen) return; }   // 刚删过图、这一页还在补：等补完再翻，不然会漏看几张
   n = Math.min(S.pages, Math.max(1, Math.floor(+n) || 1));
   if (n === S.page && S.items.length) { renderPager(); return; }
   loadPage(n);
@@ -721,6 +825,7 @@ document.addEventListener('focusin', e => { if (e.target.classList && e.target.c
 // 搜索词里有空格、没有逗号：空格和下划线算同一个字，隔开几个标签只能用逗号
 function needsComma(q) { return !/[,，、"“”]/.test(q) && /[^\s]\s+[^\s-]/.test(q.trim()); }
 function emptyText() {
+  if (S.scanErr && S.source !== 'trash' && !(S.stats && num(S.stats.all) > 0)) return `这个图库没能载入。<br>${esc(S.scanErr)}`; // 盘没接上、文件夹打不开：不能写「还没有图片」
   if (S.q) return `没有找到包含「${esc(S.q)}」的图。<br>${needsComma(S.q) ? '几个标签要用逗号隔开，例：silver hair, red eyes' : '换个词试试，或者把来源 / 模型改回全部。'}`;
   if (S.star) return '还没有打星标的图。<br>看图时点右上角的星星就能打星标。';
   const plain = !S.family && !S.folder && S.origin === 'all', all = S.stats ? num(S.stats.all) : 0;
@@ -796,21 +901,34 @@ function masPump() {
     if (!card.dataset.gone) masPlace(card, ar > 0 && isFinite(ar) ? Math.min(5, Math.max(0.2, ar)) : 1);   // 等的时候被删掉了就不放
     mas.busy = false; masPump();
   };
-  if (img.complete && img.naturalWidth) { finish(img.naturalWidth / img.naturalHeight); return; }
+  if (img.complete) { finish(img.naturalWidth ? img.naturalWidth / img.naturalHeight : 1); return; }   // 已经失败的坏图也是 complete，不会再有事件：直接当正方形放，不然每张白等 1.5 秒
   img.addEventListener('load', () => finish(img.naturalWidth / img.naturalHeight), { once: true });
   img.addEventListener('error', () => finish(1), { once: true });
   timer = setTimeout(() => finish(1), 1500);
 }
 // 转屏 / 窗口变宽变窄：列数变了就按原来的顺序重新摆
 let masResizeTimer = 0;
+// 屏幕最上面是哪张图、顶栏下面露出它的几成（负数 = 还没碰到顶栏）：滚动停下时记好，等转屏了再量就不准了（浏览器已经按新的宽度排过一次）
+let topCard = null, topTimer = 0;
+function noteTop() {
+  topCard = null; if (window.scrollY < 8 || !isFull()) return;
+  let best = null, br = null;
+  $('grid').querySelectorAll('.card').forEach(c => { const r = c.getBoundingClientRect(); if (r.bottom > 130 && r.top < innerHeight && (!br || r.top < br.top)) { best = c; br = r; } });
+  if (best) topCard = { id: +best.dataset.id, cut: (130 - br.top) / (br.height || 1), top: br.top };
+}
+addEventListener('scroll', () => { clearTimeout(topTimer); if (!masResizeTimer) topTimer = setTimeout(noteTop, 150); }, { passive: true });
 addEventListener('resize', () => {
-  clearTimeout(masResizeTimer);
+  clearTimeout(masResizeTimer); clearTimeout(topTimer);
   masResizeTimer = setTimeout(() => {
-    if (!isFull() || !mas.cols.length || masColCount() === mas.cols.length) return;
+    masResizeTimer = 0;
+    if (!isFull() || !mas.cols.length || masColCount() === mas.cols.length) { topTimer = setTimeout(noteTop, 150); return; }
     const cards = [...$('grid').querySelectorAll('.card')].sort((a, b) => a.dataset.i - b.dataset.i);
     const rest = (mas.cur ? [mas.cur] : []).concat(mas.queue); clearGrid(); masEnsure();   // 正在等缩略图的那张也放回队列，不然转屏时会丢一张
     for (const c of cards) masPlace(c, parseFloat(c.dataset.ar) || 1);
-    mas.queue = rest; masPump();
+    // 重摆会回到最上面：把刚才屏幕最上面的那张放回原处（和退出找相似图时用同一套，手指一碰屏幕就不再动）
+    const at = topCard, el = at && cards.find(c => +c.dataset.id === at.id);
+    if (el) S.anchor = { id: at.id, top: at.cut > 0 ? 130 - at.cut * el.getBoundingClientRect().height : Math.min(at.top, innerHeight / 3), until: Date.now() + 3000 };
+    mas.queue = rest; masPump(); applyAnchor();
   }, 250);
 });
 function openLayoutSheet() {
@@ -851,9 +969,28 @@ function refreshCard(i) {
   if (!it.starred && s) s.remove();
   if (it.tomato && !el.querySelector('.badge')) el.insertAdjacentHTML('beforeend', `<span class='badge tm'>混淆图</span>`);
 }
-$('grid').addEventListener('click', e => { const c = e.target.closest('.card'); if (!c) return; if (S.sel) toggleSel(+c.dataset.i); else openViewer(+c.dataset.i); });
+$('grid').addEventListener('click', e => { const c = e.target.closest('.card'); if (!c || Date.now() < lp.until) return; if (S.sel) toggleSel(+c.dataset.i); else openViewer(+c.dataset.i); });
 // 长按（电脑上是右键）进入多选
-$('grid').addEventListener('contextmenu', e => { const c = e.target.closest('.card'); if (!c) return; e.preventDefault(); if (!S.sel) enterSel(+c.dataset.i); else toggleSel(+c.dataset.i); });
+$('grid').addEventListener('contextmenu', e => { const c = e.target.closest('.card'); if (!c) return; e.preventDefault(); if (Date.now() < lp.until) return; if (lp.timer) { clearTimeout(lp.timer); lp.timer = 0; lp.until = Infinity; } longPick(c); });
+function longPick(c) { if (!S.sel) enterSel(+c.dataset.i); else toggleSel(+c.dataset.i); }
+// 苹果手机的浏览器长按时不发 contextmenu，以前根本进不了多选：自己数时间，按住半秒没动就算长按。
+// 只在苹果手机上数（别的手机照旧靠 contextmenu），免得一次长按算两次、把刚选上的又取消掉。until = 在这之前的点击和 contextmenu 都是这次长按带出来的，不算
+const lp = { timer: 0, x: 0, y: 0, until: 0 };
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || !!(window.CSS && CSS.supports && CSS.supports('-webkit-touch-callout', 'none'));   // iPad 会自称是苹果电脑，靠后一条认
+if (IOS) (function initLongPress() {
+  const g = $('grid'), stop = () => { clearTimeout(lp.timer); lp.timer = 0; }; let scrollAt = 0;
+  addEventListener('scroll', () => { scrollAt = Date.now(); stop(); }, { passive: true });
+  g.addEventListener('touchstart', e => {
+    stop(); lp.until = 0;
+    const c = e.target.closest('.card'), t = e.touches[0];
+    if (!c || e.touches.length > 1 || Date.now() - scrollAt < 150) return;   // 两根手指、页面还在滑（按住让它停下）都不算
+    lp.x = t.clientX; lp.y = t.clientY;
+    lp.timer = setTimeout(() => { lp.timer = 0; if (!c.isConnected) return; lp.until = Infinity; longPick(c); }, 500);
+  }, { passive: true });
+  g.addEventListener('touchmove', e => { const t = e.touches[0]; if (lp.timer && Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10) stop(); }, { passive: true });
+  const end = e => { stop(); if (!lp.until) return; if (e.cancelable) e.preventDefault(); lp.until = Date.now() + 700; };   // 松手后浏览器可能再补一次点击
+  g.addEventListener('touchend', end); g.addEventListener('touchcancel', end);
+})();
 
 // ===== 筛选小条 =====
 function renderChips() {
@@ -964,9 +1101,9 @@ async function openFamilySheet() {
     const mm = f.nai ? /^NAI V[\d.]+/.exec(f.family) : null;
     if (mm && mm[0] !== major) {
       // 每个 NAI 大版本前插一项「全部」（V4 不含 V4.5：后台按「后面是空格或括号」判断）
-      major = mm[0];
+      major = mm[0]; const mj = major;   // 下面的 pick 等用户点了才跑，那时 major 已经是最后一个大版本：用这一轮自己的
       const total = list.filter(x => x.nai && (x.family === major || x.family.startsWith(major + ' ') || x.family.startsWith(major + '（') || x.family.startsWith(major + '('))).reduce((a, x) => a + x.count, 0);
-      opts.push({ label: major + ' 全部', count: num(total), on: S.family === major + '*', pick: () => { S.family = major + '*'; resetAndLoad(); } });
+      opts.push({ label: major + ' 全部', count: num(total), on: S.family === mj + '*', pick: () => { S.family = mj + '*'; resetAndLoad(); } });
     }
     opts.push({ label: f.family, count: num(f.count), sub: !!mm, on: S.family === f.family, pick: () => { S.family = f.family; resetAndLoad(); } });
   }
@@ -1030,7 +1167,7 @@ function openLibSheet() {
     opts.push({ label: '选一张图看参数 / 解混淆', icon: 'image', pick: () => native.openInspector() });
     if (S.perm === 'partial') opts.push({ label: '改成允许读取全部照片', pick: () => native.requestPerm() });
   }
-  opts.push({ label: '刷新', icon: 'refresh', pick: () => { loadInfo().then(loadFacets).then(() => resetAndLoad({ fresh: true })); } });
+  opts.push({ label: '刷新', icon: 'refresh', pick: () => { resetAndLoad({ fresh: true }); loadInfo().then(loadFacets); } });
   openSheet(S.info && S.info.app === 'phone' ? '图库' : '切换电脑上的图库（电脑上显示的图库也会跟着切换）', opts);
 }
 async function switchLib(l) {
@@ -1049,7 +1186,7 @@ async function switchLib(l) {
 function openAppLibSheet() {
   const info = S.info || {}, opts = [{ group: '看哪里的图' }];
   for (const x of info.sources || []) opts.push({ label: x.name, on: x.current, icon: x.kind === 'pc' ? 'monitor' : 'image', pick: () => switchSource(x.key) });
-  opts.push({ label: '连接电脑…', icon: 'plus', pick: () => openConnect('') });
+  opts.push({ label: '连接电脑', icon: 'plus', pick: () => openConnect('') });
   if (info.remote) {
     const libs = info.libraries || [];
     if (libs.length) {
@@ -1068,7 +1205,7 @@ function openAppLibSheet() {
 }
 async function reloadAll() {
   dropLayers();   // 看图、多选、找相似图这些层都关掉（以前只改了状态，返回记录里还留着，之后按返回会出怪事）
-  S.srcGen++; S.gen++; S.lastFolder = undefined;
+  S.srcGen++; S.gen++; S.lastFolder = S.scanGen = undefined;
   S.runId = ''; S.dataVer = -1; S.watchVer = -1; S.items = []; S.page = 0; S.pages = 1; S.total = 0; S.family = ''; S.keep.clear();
   S.folder = ''; S.origin = 'all'; S.starScope = 'all'; S.similar = null; exitSel(true); renderSimBar();
   clearGrid(); $('more').textContent = ''; setStatus(`<div class='spin'></div><span>正在载入…</span>`);
@@ -1098,6 +1235,7 @@ let connState = { found: [], host: '', step: 'find', busy: false };
 function openConnect(host) {
   if (layers[layers.length - 1] !== 'conn') { pushLayer('conn'); $('conn').hidden = false; document.body.classList.add('lock'); }
   connState = { found: [], host: host || '', step: host ? 'code' : 'find', busy: false, err: '', ask: '' };
+  $('connBody').innerHTML = '';   // 上次打开时输的地址 / 配对码不留到这次
   renderConn();
   if (!host) discoverPcs(''); else askPcCode();
 }
@@ -1127,16 +1265,19 @@ async function doPair() {
   connState.busy = true; connState.err = ''; renderConn();
   const r = await api('/api/app/pair', { host: connState.host, code });
   connState.busy = false;
-  if (r.error) { connState.err = r.error; renderConn(); return; }
-  toast('配对成功，正在打开电脑上的图库', 'ok');
-  history.back();
+  if (r.error) {
+    connState.err = r.error;
+    if (/配对码(不对|已经过期)|已经作废/.test(r.error)) { const c = $('connCode'); if (c) { c.value = ''; c.focus(); } }   // 码不对：清空好直接重输；连不上电脑这类错误留着，不用再输一遍
+    renderConn(); return;
+  }
+  toast(r.warn || '配对成功，正在打开电脑上的图库', r.warn ? 'err' : 'ok');
   window.scrollTo({ top: 0 });
-  reloadAll();
+  reloadAll();   // 里面会关掉这一层；这里再退一步的话一共退两步，会退到之前打开过的「看参数」页
 }
 function renderConn() {
   const c = connState; let h = '';
   if (c.step === 'find') {
-    h += `<div class='conn-tip'>1. 在电脑上打开扣扣米原图检索器，点顶栏的「手机」→「手机访问…」（旧版本在「选项」里），勾上<b>允许手机访问</b>。<br>2. 手机连上和电脑<b>同一个 Wi-Fi</b>。<br>3. 下面会列出找到的电脑，点它，电脑上会弹出 6 位配对码，在手机上输入就行。</div>`;
+    h += `<div class='conn-tip'>1. 在电脑上打开扣扣米原图检索器，点顶栏的「手机」→「手机访问」（旧版本在「选项」里），勾上<b>允许手机访问</b>。<br>2. 手机连上和电脑<b>同一个 Wi-Fi</b>。<br>3. 下面会列出找到的电脑，点它，电脑上会弹出 6 位配对码，在手机上输入就行。</div>`;
     h += `<div class='conn-tip'>电脑上还没装检索器？<a href='javascript:void 0' onclick='openPcDownload()'>下载电脑版（Windows）</a></div>`;
     if (c.busy) h += `<div class='status' style='padding:4px 2px'><div class='spin'></div><span>正在找同一个 Wi-Fi 里的电脑…（几秒钟）</span></div>`;
     else {
@@ -1147,7 +1288,7 @@ function renderConn() {
     h += `<div class='conn-tip' style='margin-top:6px'>找不到的话，也可以直接输电脑上「手机访问」窗口里写的地址：</div><div class='row'><input id='connHost' inputmode='decimal' placeholder='例如 192.168.1.5'><button onclick="discoverPcs($('connHost').value)">连接</button></div>`;
   } else {
     h += `<div class='conn-tip'>电脑：<b>${esc(c.name || c.host)}</b>（${esc(c.host)}）</div>`;
-    const where = '在电脑上点顶栏的「手机」→「手机访问…」（旧版本在「选项」里）也能看到配对码';
+    const where = '在电脑上点顶栏的「手机」→「手机访问」（旧版本在「选项」里）也能看到配对码';
     if (c.ask === 'asking') h += `<div class='status' style='padding:4px 2px'><div class='spin'></div><span>正在叫电脑弹出配对码…</span></div>`;
     else if (c.ask === 'shown') h += `<div class='conn-tip'>电脑上的检索器网页已经切到前台、显示了配对码，把那 <b>6 位数字</b>输到下面就行（10 分钟内有效）。<br><small>没看到？<a href='javascript:void 0' onclick='askPcCode()'>让电脑再弹一次</a>，或者${where}。</small></div>`;
     else if (c.ask === 'old') h += `<div class='conn-tip'>这台电脑上的检索器版本较旧，不会自动弹出配对码：${where}，输入里面的 <b>6 位配对码</b>。</div>`;
@@ -1158,9 +1299,19 @@ function renderConn() {
     h += `<button onclick="connState.step='find'; connState.err=''; renderConn(); if (!connState.found.length) discoverPcs('')">换一台电脑</button>`;
   }
   h += `<div class='err'>${esc(c.err || '')}</div>`;
-  const keep = $('connCode') ? $('connCode').value : '';
-  $('connBody').innerHTML = h;
-  if (keep && $('connCode')) $('connCode').value = keep;
+  // 找完电脑、叫电脑弹配对码时都会重画：正在打字的那个输入框原地不动，只换它前后的内容（换掉的话输到一半的字没了、键盘也收起来）
+  const box = $('connBody'), fresh = document.createElement('div'); fresh.innerHTML = h;
+  const topOf = (el, root) => { while (el && el.parentNode !== root) el = el.parentNode; return el; };
+  for (const id of ['connHost', 'connCode']) {
+    const old = topOf($(id), box), now = topOf(fresh.querySelector('#' + id), fresh);
+    if (!old || !now) continue;
+    while (old.previousSibling) old.previousSibling.remove();
+    while (old.nextSibling) old.nextSibling.remove();
+    while (fresh.firstChild !== now) box.insertBefore(fresh.firstChild, old);
+    now.remove(); while (fresh.firstChild) box.appendChild(fresh.firstChild);
+    return;
+  }
+  box.innerHTML = h;
 }
 
 // ===== App：关于 / 检查更新（App 自己的 AppUpdate.cs 回答） =====
@@ -1310,7 +1461,7 @@ addEventListener('popstate', () => {
   if (ignorePop) { ignorePop--; return; }
   const top = layers.pop();
   if (top === 'sheet') { $('sheetMask').classList.remove('show'); $('sheet').classList.remove('show'); }
-  else if (top === 'lb') { $('lb').classList.remove('show'); lv.pts.clear(); }
+  else if (top === 'lb') { $('lb').classList.remove('show'); lv.pts.clear(); lv.closedAt = Date.now(); }
   else if (top === 'vw') { hideViewer(); }
   else if (top === 'conn') { $('conn').hidden = true; document.body.classList.remove('lock'); }
   else if (top === 'about') { $('about').hidden = true; document.body.classList.remove('lock'); clearInterval(aboutTimer); }
@@ -1336,14 +1487,15 @@ function hideViewer() {
   if (newPending) renderStatus();
 }
 let detailSeq = 0;
+function renderIdx() { $('vwIdx').innerHTML = `${fmtNum((Math.max(1, S.page) - 1) * S.pageSize + S.cur + 1)} / ${fmtNum(S.total || S.items.length)}<small>滑动换图 · 双击放大</small>`; }
 function showItem(i) {
   const it = S.items[i]; if (!it) return;
-  S.cur = i;
-  $('vwIdx').innerHTML = `${fmtNum((Math.max(1, S.page) - 1) * S.pageSize + i + 1)} / ${fmtNum(S.total || S.items.length)}<small>滑动换图 · 双击放大</small>`;
+  S.cur = i; S.vwLost = null;
+  renderIdx();
   $('vwStar').classList.toggle('on', !!it.starred);
   const img = $('vwImg'); $('vwLoading').hidden = false;
   img.onload = () => { $('vwLoading').hidden = true; };
-  img.onerror = () => { $('vwLoading').hidden = false; $('vwLoading').textContent = '图片读不出来（文件可能已经不在了）'; };
+  img.onerror = () => { $('vwLoading').hidden = false; $('vwLoading').textContent = isPc() ? '图片没载出来（连不上电脑，或者文件已经不在了）' : '图片读不出来（文件可能已经不在了）'; S.vwLost = it; };
   $('vwLoading').textContent = '正在载入…';
   img.removeAttribute('src'); img.src = imgUrl(it);
   const tw = twinOf(it), src = tw ? tw.source : effSource(it), mt = it._tm && !it._raw ? it._tm : tw || it;
@@ -1411,13 +1563,14 @@ function showItem(i) {
       if (S.items[S.cur] === it) showItem(S.cur);
       return;
     }
-    if (d.error) { $('vwDetail').innerHTML = `<div class='dhint'>${esc(d.error)}</div>`; return; }
+    if (d.error) { if (d.offline) S.vwLost = it; $('vwDetail').innerHTML = `<div class='dhint'>${esc(d.error)}</div>`; return; }
     it._d = d; $('vwDetail').innerHTML = detailHtml(it, d); fixCopyButtons(it); renderRel(it);
-  }).catch(e => { if (seq === detailSeq) $('vwDetail').innerHTML = `<div class='dhint'>读取提示词失败：${esc(e.message)}</div>`; });
+  }).catch(e => { if (seq === detailSeq) { if (e instanceof TypeError) S.vwLost = it; $('vwDetail').innerHTML = `<div class='dhint'>读取提示词失败：${esc(e.message)}</div>`; } });
 }
 async function step(d) {
   if (S.loading) return;   // 正在载入上 / 下一页
-  const n = S.cur + d;
+  let n = S.cur + d;
+  if (n >= S.items.length && S.fill) { await S.fill; if (S.loading || !layers.includes('vw')) return; n = S.cur + d; }   // 刚删过图、这一页还在补
   if (n >= 0 && n < S.items.length) { showItem(n); return; }
   // 滑过这一页的头 / 尾：载入上一页 / 下一页接着看
   const to = n < 0 ? S.page - 1 : S.page + 1;
@@ -1445,6 +1598,7 @@ async function step(d) {
     if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4 && Date.now() - st < 700) { lastTap = 0; clearTimeout(tapTimer); step(dx < 0 ? 1 : -1); return; }
     if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - st < 350) {
       e.preventDefault();
+      if (st - lv.closedAt < 350) return;   // 全屏里习惯性地连点两下：第一下已经退出全屏，第二下落在这里，不能再当成「回图库」
       const now = Date.now();
       lastTap = now; lastX = t.clientX; lastY = t.clientY; clearTimeout(tapTimer); dim(true);
       tapTimer = setTimeout(() => { dim(false); if (lastTap === now && layers[layers.length - 1] === 'vw') { lastTap = 0; closeLayer('vw'); } }, 200);
@@ -1458,12 +1612,13 @@ async function step(d) {
 async function toggleStarCur() {
   const it = S.items[S.cur]; if (!it) return;
   const want = !it.starred;
-  try { const r = await api('/api/star', { ids: want ? [it.id] : idsOf(it), starred: want }); if (r && r.error) { toast(r.error, 'err'); return; } }
+  try { const r = await change('/api/star', { ids: want ? [it.id] : idsOf(it), starred: want }); if (r && r.error) { toast(r.error, 'err'); return; } }
   catch (e) { toast(e.message, 'err'); return; }
   it.starred = want;
   if (S.star && !want) S.keep.add(it.id);
-  $('vwStar').classList.toggle('on', want);
-  refreshCard(S.cur);
+  // 等回答的时候可能已经滑到别的图、关掉了看图：按编号找回这一张，右上角的星星只在还看着它时才改
+  const i = S.items.findIndex(x => x.id === it.id);
+  if (i >= 0) { S.items[i].starred = want; refreshCard(i); if (S.cur === i) $('vwStar').classList.toggle('on', want); }
   toast(want ? '已加星标' : '已取消星标', 'ok');
 }
 
@@ -1484,9 +1639,11 @@ function srcInfoHtml(d) {
 function startSimilar() {
   const it = S.items[S.cur]; if (!it) return;
   const target = { id: it.id, name: it.name, th: 90, scope: 'all' };
+  const nested = layers.includes('sim');   // 已经在相似图列表里：换成新的列表，按一次返回就回到图库
   afterPop = () => {
     S.similar = target; exitSel(true);
-    pushLayer('sim'); renderSimBar(); renderChips();
+    if (!nested) pushLayer('sim');
+    renderSimBar(); renderChips();
     resetAndLoad(); window.scrollTo({ top: 0 });
   };
   history.back();   // 先关掉看图
@@ -1580,12 +1737,13 @@ function selAll() {
 }
 async function selStar(on) {
   const ids = [...S.sel], sel = new Set(ids);   // 等回答时可能已经退出多选（S.sel 变成 null）
-  try { const r = await api('/api/star', { ids, starred: on }); if (r && r.error) { toast(r.error, 'err'); return; } }
+  let miss = 0;   // 电脑上已经移走 / 删掉的：没打上，不能算进去
+  try { const r = await change('/api/star', { ids, starred: on }); if (r && r.error) { toast(r.error, 'err'); return; } miss = num(r && r.missing); }
   catch (e) { toast(e.message, 'err'); return; }
   S.items.forEach((it, i) => { if (sel.has(it.id)) { it.starred = on; if (S.star && !on) S.keep.add(it.id); refreshCard(i); } });
   if (S.selItems) for (const id of ids) { const it = S.selItems.get(id); if (it) it.starred = on; }   // 别的页选中的也跟着改
   renderSelBar();   // 「星标 / 取消星标」按钮跟着变
-  toast((on ? '已给 ' : '已取消 ') + ids.length + ' 张' + (on ? '加星标' : '的星标'), 'ok');
+  toast((on ? '已给 ' : '已取消 ') + (ids.length - miss) + ' 张' + (on ? '加星标' : '的星标') + (miss ? `，另有 ${miss} 张已经不在了` : ''), 'ok');
 }
 function selApp(what) {
   const ids = selTop(); if (!ids.length) return;
@@ -1648,7 +1806,7 @@ function openItemMore() {
   const opts = [];
   if (app && S.info && S.info.takoma) opts.push({ label: '导入到 Takoma', note: '复制这张图（带参数）并打开 Takoma；在 Takoma 的「图&参考」里点「粘贴图片」，长按输入框选「粘贴」', icon: 'share', pick: () => act('takoma') });
   opts.push({ label: '找相似图', note: isPc() ? '在电脑的图库里找同一张图的其它版本（压缩过、转过、翻转过的也算）' : '在手机相册里找同一张图的其它版本（压缩过、转过、翻转过的也算）', icon: 'search', pick: () => startSimilar() });
-  opts.push({ group: '小番茄混淆：打乱后再发，QQ 不容易吞图；对方用小番茄或扣扣米 App 能还原。打乱过的图会自动还原（分享混淆图在「分享」里）' });
+  opts.push({ group: '小番茄混淆：打乱后再发，QQ 不容易吞图；对方用小番茄或扣扣米 App 能还原。打乱过的图会自动还原' + (app ? '（分享混淆图在「分享」里）' : '') });   // 「分享」按钮只有 App 里有
   if (app && outMeta(it)) opts.push({ label: '去掉参数后存到手机', note: '提示词和隐写都删掉，存到相册的「扣扣米」文件夹', icon: 'download', pick: () => act('save_clean') });
   if (app) opts.push({ label: '存混淆图到手机', note: '存到相册的「扣扣米」文件夹', icon: 'download', pick: () => act('save_tomato') });
   if (it._tm || it.tomato) {
@@ -1663,7 +1821,7 @@ function openItemMore() {
 async function setTomato(it, on) {
   if (on) toast('正在解混淆…');
   let r;
-  try { r = isPc() ? await api('/api/tomato_mark', { id: it.id, tomato: on }) : await api('/api/app/tomato', on ? { id: it.id, force: true } : { id: it.id, off: true }); }
+  try { r = isPc() ? await change('/api/tomato_mark', { id: it.id, tomato: on }) : await api('/api/app/tomato', on ? { id: it.id, force: true } : { id: it.id, off: true }); }
   catch (e) { toast(e.message, 'err'); return; }
   if (r && r.error) { toast(r.error, 'err'); return; }
   if (r && r.item) Object.assign(it, cleanItem(r.item));   // 还原后读出了藏着的参数（或撤销后没有了）
@@ -1710,11 +1868,11 @@ async function togglePh() {
   if (!r || r.error) { toast((r && r.error) || '没改成', 'err'); return; }
   S.phOn = !!r.filter_on;
   toast(S.phOn ? '已打开：命中过滤规则的图只在「过滤图」里出现' : '已关掉：过滤图回到普通列表里', 'ok');
-  await checkStatus(true); await loadFacets(); resetAndLoad();
+  resetAndLoad(); loadFacets(); checkStatus(true);
 }
 async function setPhException(it, add) {
   let r;
-  try { r = await api('/api/ph_exception', { id: it.id, add }); } catch (e) { toast(e.message, 'err'); return; }
+  try { r = await change('/api/ph_exception', { id: it.id, add }); } catch (e) { toast(e.message, 'err'); return; }
   if (!r || r.error) { toast((r && r.error) || '没改成', 'err'); return; }
   it.ph = r.ph || ''; it.ph_exc = r.ph_exc || '';
   if (S.items[S.cur] === it) showItem(S.cur);
@@ -1755,16 +1913,21 @@ async function deleteItems(ids, purge) {
   let r;
   try { r = await api(purge ? '/api/trash/purge' : '/api/delete_images', { ids, run_id: S.runId }); }
   catch (e) { toast(e.message, 'err'); return; }
-  if (!r || r.error) { toast((r && r.error) || '删除失败', 'err'); return; }
+  if (!r || r.error) {
+    toast((r && r.error) || '删除失败', 'err');
+    if (r && r.replaced) resetAndLoad();   // 文件换成了同名的另一张：换上新的内容给用户看
+    checkStatus(true); return;
+  }
   const gone = purge ? ids : (r.deleted_ids || ids);
   removeItems(gone);
-  toast(purge ? `已彻底删除 ${r.ok_count != null ? r.ok_count : gone.length} 张` : `已放进回收站 ${gone.length} 张（一天后才真的删掉）`, 'ok');
+  toast(purge ? `已彻底删除 ${r.ok_count != null ? r.ok_count : gone.length} 张` : `已放进回收站 ${gone.length} 张（一天后才真的删掉）` + (r.replaced ? `，另有 ${r.replaced} 张已经换成新的了，没有动` : ''), 'ok');
+  if (r.replaced) resetAndLoad();
   checkStatus(true);
 }
 async function restoreItems(ids) {
   let r;
   try { r = await api('/api/trash/restore', { ids, run_id: S.runId }); } catch (e) { toast(e.message, 'err'); return; }
-  if (!r || r.error) { toast((r && r.error) || '还原失败', 'err'); return; }
+  if (!r || r.error) { toast((r && r.error) || '还原失败', 'err'); checkStatus(true); return; }
   removeItems(ids);
   toast(`已还原 ${r.restored != null ? r.restored : ids.length} 张` + (r.gone ? `（${r.gone} 张文件已经不在了）` : ''), 'ok');
   checkStatus(true);
@@ -1790,7 +1953,25 @@ function removeItems(ids) {
   }
   renderStatus();
   if (!S.items.length && S.total > 0) loadPage(Math.min(S.page, Math.max(1, Math.ceil(S.total / S.pageSize))));
-  else renderPager();
+  else { renderPager(); refillPage(); }
+}
+// 删掉几张以后，后面的图会往前移：把这一页再问一次，接上最后一张后面的几张。不补的话翻到下一页会漏看同样多张
+let fillSeq = 0;
+function refillPage() {
+  if (!S.items.length || S.loading || S.page >= S.pages) return;
+  const gen = S.gen, page = S.page, seq = ++fillSeq;
+  const p = (async () => {
+    let r; try { r = await api('/api/query', queryBody(page)); } catch (e) { return; }
+    if (gen !== S.gen || seq !== fillSeq || !r || r.error || (r.run_id && safeId(r.run_id) !== S.runId)) return;
+    const have = new Set(S.items.map(x => x.id)), got = cleanItems(r), from = S.items.length;
+    let k = got.length; while (k > 0 && !have.has(got[k - 1].id)) k--;   // 我们已有的最后一张在新的这一页里的位置
+    if (!k) { if (!layers.length) loadPage(page); return; }   // 一张都对不上（前面几页删了很多）：整页重载
+    S.total = num(r.total); S.pages = num(r.pages) || 1; S.under = Math.max(0, num(r.files) - S.total);
+    S.items.push(...got.slice(k));
+    if (S.items.length > from) appendCards(from);
+    renderStatus(); renderPager(); if (S.cur >= 0) renderIdx(); if (S.sel) renderSelBar();
+  })();
+  S.fill = p; p.finally(() => { if (S.fill === p) S.fill = null; });
 }
 function toggleRaw() { const it = S.items[S.cur]; if (!it) return; it._raw = !it._raw; it._d = null; showItem(S.cur); }
 function fixCopyButtons(it) {
@@ -1877,7 +2058,7 @@ function fmtPrompt(t) {
 }
 
 // ===== 全屏看图：双指缩放、单指拖动、双击放大 / 还原 =====
-const lv = { s: 1, tx: 0, ty: 0, fit: 1, w: 0, h: 0, pts: new Map(), last: null, tapAt: 0 };
+const lv = { s: 1, tx: 0, ty: 0, fit: 1, w: 0, h: 0, pts: new Map(), last: null, tapAt: 0, closedAt: 0 };
 function openLb() {
   const it = S.items[S.cur]; if (!it) return;
   const img = $('lbImg');
@@ -1928,6 +2109,8 @@ function lbZoomAt(ns, cx, cy) {
   };
   box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
   addEventListener('resize', () => { if (box.classList.contains('show') && lv.w) lbFit(); });
+  // 点一下退出全屏时，这一下不能再落到下面大图页的按钮上（以前偶尔会顺带打开「更多」）
+  $('vw').addEventListener('click', e => { if (Date.now() - lv.closedAt < 350) { e.stopPropagation(); e.preventDefault(); } }, true);
 })();
 
 // ===== 启动 =====
