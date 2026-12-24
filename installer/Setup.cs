@@ -1,10 +1,10 @@
 ﻿// 扣扣米原图检索器 安装 / 升级程序（单个 exe）。
 // 由 build.ps1 编译到「发布\扣扣米原图检索器_安装升级.exe」，内嵌当次编译好的 扣扣米原图检索器.exe。
 // 只带程序本体：不含任何缓存、配置、星标、来源档案。目标目录里已有这些数据就原样沿用（从不改动），没有就全新部署。
-// 命令行（测试 / 自动化用）：--dir=目录  --auto（打开即执行，结束自动关闭；退出码 0=成功，1=安装失败，2=目录不可用）  --no-launch  --no-shortcuts  --log=日志文件
+// 命令行（测试 / 自动化用）：--dir=目录  --auto（打开即执行，装好自动关闭；没装成就停在说明上，带了 --log 时照样直接关；退出码 0=成功，1=安装失败，2=目录不可用）  --no-launch  --no-shortcuts  --log=日志文件
 // 安全规则：不直接装进桌面 / 下载 / 文档 / 盘符根目录等公共位置（自动改用其下的「扣扣米原图检索器」子文件夹）；绝不关闭 / 覆盖安装包自己；
 // 程序文件名带版本号（如「扣扣米原图检索器_v1.8.exe」）：旧版本文件在新版核对、启动正常后才处理——最新的一个改名成「原文件名.bak」留作一代备份，其余删除；
-// 同版本重装时先把同名旧文件复制成 .exe.bak。写入后逐字节核对，被杀毒软件删掉时自动换回旧版。快捷方式（含任务栏固定的）都改指向新文件。
+// 同版本重装：程序文件一模一样就不替换也不备份；内容不同时先把同名旧文件复制成 .exe.bak，装好后有更早版本的备份就只留那份（数据转换不成时要靠它「先用回旧版」）。写入后逐字节核对，被杀毒软件删掉时自动换回旧版。快捷方式（含任务栏固定的）都改指向新文件。
 // 注意：C# 5（系统自带 csc），不要用字符串插值、?. 等新语法。
 using System;
 using System.Collections.Generic;
@@ -104,6 +104,8 @@ namespace KokomiSetup
         private static readonly string[,] DataFiles =
         {
             { "tiefsee_filter_config.json", "配置" },
+            { "kokomi_index.db", "图片索引" },            // v2.10 起的数据库；下面的 .jsonl / .tsv / qq_map.json 是更早的版本用的
+            { "kokomi_archive.db", "来源档案和 QQ 对照表" },
             { "tiefsee_filter_cache.jsonl", "图片元数据缓存" },
             { "image_stars.json", "星标" },
             { "image_sources.tsv", "图片来源档案" },
@@ -550,6 +552,41 @@ namespace KokomiSetup
             catch { return null; }
         }
 
+        /// <summary>这个检索器正在用的端口（问它的 /api/config，进程编号对得上才算）；找不到返回 0。</summary>
+        private static int FindPortOf(RunningApp a, int totalRunning)
+        {
+            bool noPid;
+            if (AnswersAs(a, a.Port, out noPid)) return a.Port;
+            bool oldOne = noPid && totalRunning == 1;   // 很早的版本没有 pid 字段：只有它一个在跑时才认定是它
+            if ((a.CommandLine ?? "").IndexOf("--port=", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                // 默认端口被别的软件占着时，检索器会自己换到后面 57 个里的一个（PortGuard.cs），命令行里看不出来：在正被监听的端口里找
+                try
+                {
+                    var tried = new List<int>();
+                    foreach (var ep in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
+                    {
+                        if (ep.Port <= DefaultPort || ep.Port >= DefaultPort + 58 || tried.Contains(ep.Port)) continue;
+                        tried.Add(ep.Port);
+                        bool x;
+                        if (AnswersAs(a, ep.Port, out x)) return ep.Port;
+                    }
+                }
+                catch { }
+            }
+            return oldOne ? a.Port : 0;
+        }
+
+        /// <param name="noPid">有回答，但里面没有进程编号</param>
+        private static bool AnswersAs(RunningApp a, int port, out bool noPid)
+        {
+            string cfg = HttpLocal("GET", port, "/api/config", 1500);
+            var m = Regex.Match(cfg ?? "", "\"pid\"\\s*:\\s*(\\d+)");
+            noPid = cfg != null && !m.Success;
+            int pid;
+            return m.Success && int.TryParse(m.Groups[1].Value, out pid) && pid == a.Pid;
+        }
+
         /// <summary>先请求 /api/shutdown 让检索器正常退出（会保存好数据），等不到再强制结束。</summary>
         public static void CloseApps(List<RunningApp> requested, int totalRunning, Action<string> log)
         {
@@ -559,16 +596,8 @@ namespace KokomiSetup
             if (apps.Count == 0) return;
             foreach (var a in apps)
             {
-                string cfg = HttpLocal("GET", a.Port, "/api/config", 1500);
-                bool graceful = false;
-                if (cfg != null)
-                {
-                    var m = Regex.Match(cfg, "\"pid\"\\s*:\\s*(\\d+)");
-                    int pid;
-                    if (m.Success && int.TryParse(m.Groups[1].Value, out pid)) graceful = pid == a.Pid;
-                    else graceful = totalRunning == 1;   // 很早的版本没有 pid 字段：只有它一个在跑时才认定是它
-                }
-                if (graceful && HttpLocal("POST", a.Port, "/api/shutdown", 2000) != null)
+                int port = FindPortOf(a, totalRunning);
+                if (port > 0 && HttpLocal("POST", port, "/api/shutdown", 2000) != null)
                     log("  已请求 PID " + a.Pid + " 正常退出");
             }
             DateTime deadline = DateTime.Now.AddSeconds(8);
@@ -685,7 +714,7 @@ namespace KokomiSetup
             if (IsOwnExe(Path.Combine(dir, ExeName)))
             {
                 info.Problem = "这个安装包自己就叫「" + ExeName + "」，而且就放在要安装的文件夹里，没法覆盖正在运行的自己。\r\n\r\n" +
-                    "请先把安装包改个名字（例如「" + AppName + "_安装升级.exe」）再双击运行；或者点「更改…」换一个安装位置。";
+                    "请先把安装包改个名字（例如「" + AppName + "_安装升级.exe」）再双击运行；或者点「更改」换一个安装位置。";
                 return info;
             }
 
@@ -732,6 +761,13 @@ namespace KokomiSetup
                 if (Directory.Exists(Path.Combine(dir, ThumbCacheDir))) info.DataLines.Add("  · 缩略图缓存　" + ThumbCacheDir + " 文件夹");
             }
 
+            // 太深的文件夹装得上，但缩略图和每天的自动备份存不进去（最长的文件名后面还要占 65 个字符）。已经装在里面的不拦，否则没法升级
+            if (dir.Length > 190 && !LooksInstalled(dir))
+            {
+                info.Problem = "这个文件夹的路径太长（" + dir.Length + " 个字符），装进去以后缩略图和自动备份会存不下来。\r\n\r\n请点「更改」换一个短一点的位置，例如 D:\\扣扣米原图检索器";
+                return info;
+            }
+
             foreach (var r in running)
             {
                 if (r.Dir != null && SameDir(r.Dir, dir)) info.RunningHere.Add(r);
@@ -756,7 +792,49 @@ namespace KokomiSetup
 
         // ---------------------------------------------------------------- 执行安装 / 升级
 
+        /// <summary>没装成的话，把刚才关掉的检索器重新打开（勾了「完成后启动」时）：不然用户只看到托盘图标没了，以为更新把程序弄坏了。</summary>
         public static void Install(DirInfo info, bool shortcuts, bool launch, Action<string> log)
+        {
+            var closed = new List<RunningApp>();
+            // 两个安装包同时装到一个文件夹，会互相删掉对方的临时文件，还可能把旧版备份弄丢：后来的那个先等着
+            using (var only = new Mutex(false, "Local\\KokomiSetup_" + StringComparer.OrdinalIgnoreCase.GetHashCode(info.Dir).ToString("x8")))
+            {
+                bool mine;
+                try { mine = only.WaitOne(0); } catch (AbandonedMutexException) { mine = true; }   // 上一个安装包装到一半被结束了
+                if (!mine) throw new SetupError("另一个安装窗口正在往这个文件夹里装。等它装好就行，这个窗口可以关掉。");
+                try { InstallCore(info, shortcuts, launch, log, closed); }
+                catch (Exception ex)
+                {
+                    throw new SetupError((ex is SetupError ? "" : "意外错误：") + ex.Message + (launch ? ReopenClosed(closed, info.Dir, log) : ""));
+                }
+                finally { only.ReleaseMutex(); }
+            }
+        }
+
+        /// <summary>重新打开关掉的那份（旧程序还在的话），返回接在错误说明后面的话。只在托盘里待着、不另开网页，免得盖住安装窗口里的说明。</summary>
+        private static string ReopenClosed(List<RunningApp> closed, string dir, Action<string> log)
+        {
+            try
+            {
+                RunningApp old = null;
+                foreach (var a in closed)
+                {
+                    if (string.IsNullOrEmpty(a.ExePath) || !File.Exists(a.ExePath) || StillSameApp(a)) continue;
+                    if (old == null || SameDir(a.Dir, dir) && !SameDir(old.Dir, dir)) old = a;   // 只能开一份：先开这个文件夹里的
+                }
+                if (old == null) return "";
+                foreach (var r in ListRunning()) if (SameDir(r.Dir, old.Dir)) return "";
+                var psi = new ProcessStartInfo(old.ExePath, "--no-browser" + (old.Port != DefaultPort ? " --port=" + old.Port : "")) { UseShellExecute = true, WorkingDirectory = old.Dir };
+                using (var p = Process.Start(psi))
+                    if (p != null && p.WaitForExit(1500)) return "";
+                log("  已重新打开 " + old.ExePath);
+                return "\r\n原来的检索器已经重新打开（在右下角托盘里），数据没有受影响。";
+            }
+            catch (Exception ex) { log("  [警告] 没能重新打开原来的检索器：" + ex.Message); return ""; }
+        }
+
+        /// <param name="closed">放进这次请去关掉的检索器：没装成时要重新打开</param>
+        private static void InstallCore(DirInfo info, bool shortcuts, bool launch, Action<string> log, List<RunningApp> closed)
         {
             string dir = info.Dir;
             string exe = Path.Combine(dir, ExeName);
@@ -787,6 +865,7 @@ namespace KokomiSetup
             }
             catch (IOException ex)
             {
+                TryDelete(tmp);   // 硬盘满了时会留下写了一半的
                 throw new SetupError("无法写入这个目录：" + ex.Message);
             }
             string tmpProblem = VerifyAgainstPayload(tmp, payload);
@@ -800,7 +879,7 @@ namespace KokomiSetup
 
             log("[2/5] 关闭正在运行的检索器 ...");
             var running = ListRunning();
-            var toClose = new List<RunningApp>();
+            var toClose = closed;
             foreach (var r in running)
             {
                 bool here = r.Dir != null && SameDir(r.Dir, dir);
@@ -819,24 +898,28 @@ namespace KokomiSetup
             var otherExes = FindAppExes(dir).FindAll(f => !SamePath(f, exe));
             bool haveBak = false;
             bool hadExe = File.Exists(exe);
-            if (hadExe)
+            bool same = hadExe && VerifyAgainstPayload(exe, payload) == null;   // 重装同一个安装包：不用替换，也不拿它顶掉更早版本的备份
+            if (same) log("  程序文件和安装包里的一样，不用替换");
+            else if (hadExe)
             {
+                ClearReadOnly(exe); ClearReadOnly(bak);   // 只读的文件覆盖不了
                 try { File.Copy(exe, bak, true); haveBak = true; log("  旧程序已备份为 " + bak); }
                 catch (Exception ex) { log("  [警告] 备份旧程序失败（继续替换）：" + ex.Message); }
             }
-            string lastErr = null;
-            bool ok = false;
+            Exception lastErr = null;
+            bool ok = same;
             for (int i = 0; i < 20 && !ok; i++)
             {
                 try { File.Copy(tmp, exe, true); ok = true; }
-                catch (Exception ex) { lastErr = ex.Message; Thread.Sleep(300); }
+                catch (Exception ex) { lastErr = ex; Thread.Sleep(300); }
             }
             if (!ok)
             {
+                bool tmpGone = !File.Exists(tmp);
                 TryDelete(tmp);
-                throw new SetupError("无法覆盖 " + exe + "\r\n原因：" + lastErr +
-                    "\r\n请在右下角托盘里退出检索器（或在任务管理器里结束 " + ExeName + "）后点「重试」。" +
-                    (File.Exists(exe) ? "" : RestoreBackup(exe, bak, haveBak, log)));
+                if (!hadExe) TryDelete(exe);   // 可能只写了一半
+                throw new SetupError("无法写入 " + exe + "\r\n原因：" + lastErr.Message + "\r\n" + CopyFailHint(lastErr, tmpGone) +
+                    (File.Exists(exe) && !(haveBak && Differs(exe, bak)) ? "" : RestoreBackup(exe, bak, haveBak, log)));
             }
             TryDelete(tmp);
             // 杀毒软件往往在文件写完后一两秒内才拦截 / 隔离：稍等一下再逐字节核对
@@ -924,8 +1007,25 @@ namespace KokomiSetup
                 }
             }
             else log("[5/5] 不启动（没勾选）");
+            // 同一个版本号、内容不同的安装包：自己这份备份只在替换时有用，有更早的版本就留更早的（数据转换不成时「先用回旧版」要靠它）
+            if (haveBak && (otherExes.Count > 0 || AppBaks(dir).Exists(f => !SamePath(f, bak)))) { TryDelete(bak); haveBak = false; }
             FinalizeOtherVersions(otherExes, haveBak ? bak : null, log);
             if (haveBak) log("  （上一版程序留作备份：" + bak + "，新版有问题时可以把它改名换回）");
+        }
+
+        /// <summary>目录里检索器程序的备份（各版本的「….exe.bak」）。</summary>
+        private static List<string> AppBaks(string dir)
+        {
+            var res = new List<string>();
+            try { foreach (string f in Directory.GetFiles(dir, "*.exe.bak")) if (IsAppExeName(Path.GetFileNameWithoutExtension(f))) res.Add(f); } catch { }
+            return res;
+        }
+
+        /// <summary>2.0 及更早的版本（数据存在文本文件里；文件名不带版本号的更早）。</summary>
+        private static bool IsTextEra(string file)
+        {
+            var m = Regex.Match(Path.GetFileName(file), @"_v(\d+)\.(\d+)");
+            return !m.Success || int.Parse(m.Groups[1].Value) < 2 || int.Parse(m.Groups[1].Value) == 2 && int.Parse(m.Groups[2].Value) == 0;
         }
 
         /// <summary>新版就位后处理旧版本文件：最新的一个改名成「原文件名.bak」留作一代备份（同版本重装时已有 exe.bak 就不再留），其余删除；顺带清掉更早留下的 .bak。</summary>
@@ -933,31 +1033,38 @@ namespace KokomiSetup
         {
             if (others == null) return;
             string keptBak = existingBak;
+            // 数据一直没转换成新格式（没有数据库）：只有 2.0 和更早的程序用得了，备份就留那种，不让 2.10 以后的顶掉
+            string at = others.Count > 0 ? Path.GetDirectoryName(others[0]) : null;
+            if (keptBak == null && at != null && !File.Exists(Path.Combine(at, "kokomi_index.db")) && !File.Exists(Path.Combine(at, "kokomi_archive.db")))
+            {
+                var usable = others.FindAll(IsTextEra);
+                if (usable.Count == 0) keptBak = AppBaks(at).Find(IsTextEra);
+                usable.AddRange(others.FindAll(f => !IsTextEra(f)));
+                others = usable;
+            }
             foreach (string f in others)
             {
                 if (!File.Exists(f) || IsOwnExe(f)) continue;
                 if (keptBak == null)
                 {
                     string b = f + ".bak";
+                    ClearReadOnly(f); ClearReadOnly(b);
                     try { if (File.Exists(b)) File.Delete(b); File.Move(f, b); keptBak = b; log("  上一版程序留作备份：" + Path.GetFileName(b)); continue; }
                     catch (Exception ex) { log("  [警告] 上一版程序改名备份失败：" + ex.Message); }
                 }
+                ClearReadOnly(f);
                 try { File.Delete(f); log("  已删除旧版本程序 " + Path.GetFileName(f)); }
                 catch (Exception ex) { log("  [警告] 删不掉旧版本程序 " + Path.GetFileName(f) + "：" + ex.Message); }
             }
             // 更早留下的检索器 .bak（只保留刚才那一份）
-            try
+            string dir = others.Count > 0 ? Path.GetDirectoryName(others[0]) : (existingBak != null ? Path.GetDirectoryName(existingBak) : null);
+            if (dir == null || keptBak == null) return;   // 这次没留成备份：更早的就先别删
+            foreach (string f in AppBaks(dir))
             {
-                string dir = others.Count > 0 ? Path.GetDirectoryName(others[0]) : (existingBak != null ? Path.GetDirectoryName(existingBak) : null);
-                if (dir == null) return;
-                foreach (string f in Directory.GetFiles(dir, "*.exe.bak"))
-                {
-                    if (keptBak != null && SamePath(f, keptBak)) continue;
-                    if (!IsAppExeName(Path.GetFileName(f).Substring(0, Path.GetFileName(f).Length - 4))) continue;
-                    try { File.Delete(f); log("  已删除更早的备份 " + Path.GetFileName(f)); } catch { }
-                }
+                if (SamePath(f, keptBak)) continue;
+                ClearReadOnly(f);
+                try { File.Delete(f); log("  已删除更早的备份 " + Path.GetFileName(f)); } catch { }
             }
-            catch { }
         }
 
         /// <summary>桌面 / 开始菜单 / 任务栏里指向这个目录里旧版本程序的快捷方式，改指向新文件（文件名每个版本都不同）。</summary>
@@ -979,7 +1086,7 @@ namespace KokomiSetup
                 {
                     string t = ReadShortcutTarget(lnk);
                     if (string.IsNullOrEmpty(t) || SamePath(t, exe) || !IsUnder(t, dir) || !IsAppExeName(Path.GetFileName(t))) continue;
-                    try { WriteShortcut(lnk, exe, dir); log("  快捷方式已改为指向新版本：" + lnk); }
+                    try { WriteShortcut(lnk, exe, dir); log("  快捷方式已改为指向 " + Path.GetFileName(exe) + "：" + lnk); }
                     catch (Exception ex) { log("  [警告] 更新快捷方式失败 " + lnk + "：" + ex.Message); }
                 }
             }
@@ -999,7 +1106,7 @@ namespace KokomiSetup
                     string t = v.StartsWith("\"") && v.IndexOf('"', 1) > 1 ? v.Substring(1, v.IndexOf('"', 1) - 1) : v;
                     if (SamePath(t, exe) || !IsUnder(t, dir) || !IsAppExeName(Path.GetFileName(t))) return;
                     k.SetValue(name, "\"" + exe + "\" --no-browser --autostart", Microsoft.Win32.RegistryValueKind.String);
-                    log("  开机自动启动已改为指向新版本");
+                    log("  开机自动启动已改为指向 " + Path.GetFileName(exe));
                 }
             }
             catch (Exception ex) { log("  [警告] 更新开机自动启动失败：" + ex.Message); }
@@ -1007,7 +1114,34 @@ namespace KokomiSetup
 
         private static void TryDelete(string path)
         {
-            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            try { if (File.Exists(path)) { ClearReadOnly(path); File.Delete(path); } } catch { }
+        }
+
+        /// <summary>去掉只读属性：只读的程序文件覆盖不了、删不掉。</summary>
+        private static void ClearReadOnly(string path)
+        {
+            try
+            {
+                var at = File.GetAttributes(path);
+                if ((at & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, at & ~FileAttributes.ReadOnly);
+            }
+            catch { }
+        }
+
+        /// <summary>程序文件和刚做的备份不一样 = 覆盖到一半失败，原来的已经被写坏（大小可能正好相同，要比内容）。</summary>
+        private static bool Differs(string exe, string bak)
+        {
+            try { return VerifyAgainstPayload(exe, File.ReadAllBytes(bak)) != null; } catch { return false; }
+        }
+
+        /// <summary>新版程序放不进去时该怎么办：按原因说，不要一律叫人去退出检索器。</summary>
+        private static string CopyFailHint(Exception ex, bool tmpGone)
+        {
+            int code = ex.HResult & 0xFFFF;
+            if (tmpGone) return "刚释放出来的新版程序不见了，多半是被杀毒软件删掉了。请把安装包加入杀毒软件的信任 / 白名单后点「重试」。";
+            if (ex is IOException && (code == 112 || code == 39)) return "硬盘空间不够，请清出一些空间后点「重试」。";
+            if (ex is IOException && (code == 32 || code == 33)) return "这个文件正被别的程序占用：多半是杀毒软件正在检查它，或者还有一个检索器没退出（可以在任务管理器里结束 " + ExeName + "）。等一会儿再点「重试」。";
+            return "请检查这个文件夹能不能写入，或者换一个位置后点「重试」。";
         }
 
         /// <summary>和内置的程序逐字节比较（比哈希更直接，也不受系统 FIPS 设置影响）。返回 null = 一致；否则返回问题描述（接在「新版程序…」后面）。</summary>
@@ -1045,7 +1179,11 @@ namespace KokomiSetup
             {
                 if (File.Exists(exe)) return "";
                 foreach (string other in FindAppExes(Path.GetDirectoryName(exe)))   // 旧版本（文件名不同）要等新版就位后才处理，这时还在
-                    if (!SamePath(other, exe)) return "\r\n原来的 " + Path.GetFileName(other) + " 还在，可以照常使用。";
+                {
+                    if (SamePath(other, exe)) continue;
+                    RetargetShortcuts(Path.GetDirectoryName(exe), other, log);   // 快捷方式可能已经改到新版上了（启动时才被杀毒软件删掉）：改回来，不然点了没反应
+                    return "\r\n原来的 " + Path.GetFileName(other) + " 还在，可以照常使用。";
+                }
                 return "\r\n（没有可用的旧版备份，无法自动换回；数据文件没有受影响，处理好杀毒软件后点「重试」即可。）";
             }
             try
@@ -1237,6 +1375,8 @@ namespace KokomiSetup
         private string _redirectNote;   // 用户在选择框里选了公共位置（如桌面），输入框已改成其下的子文件夹
         private bool _busy;
         private bool _done;
+        /// <summary>网页里点的更新（--auto）没装成：停在说明上，让用户看到原因、能重试。带了 --log 的是测试，照旧直接关。</summary>
+        private bool CloseOnError { get { return _opt.Auto && !string.IsNullOrEmpty(_opt.LogPath); } }
         private readonly StringBuilder _runLog = new StringBuilder();
 
         public SetupForm(Options opt)
@@ -1298,7 +1438,7 @@ namespace KokomiSetup
             dirRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             dirRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             _dirBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 1, fh / 3, 0) };
-            _btnPick = new Button { Text = "更改…", AutoSize = true, Margin = new Padding(0) };
+            _btnPick = new Button { Text = "更改", AutoSize = true, Margin = new Padding(0) };
             dirRow.Controls.Add(_dirBox, 0, 0);
             dirRow.Controls.Add(_btnPick, 1, 0);
             root.Controls.Add(dirRow, 0, 2);
@@ -1422,7 +1562,7 @@ namespace KokomiSetup
             if (_detectedDir != null && Setup.SameDir(_detectedDir, info.Dir) && !string.IsNullOrEmpty(_detectReason))
             {
                 if (_pickCanceled)
-                    sb.AppendLine("（没有选择文件夹，先填上了自动猜的位置：" + _detectReason + "。不对的话点「更改…」重新选，或直接改上面的路径）").AppendLine();
+                    sb.AppendLine("（没有选择文件夹，先填上了自动猜的位置：" + _detectReason + "。不对的话点「更改」重新选，或直接改上面的路径）").AppendLine();
                 else
                     sb.AppendLine("（已自动选择：" + _detectReason + "）").AppendLine();
             }
@@ -1516,12 +1656,12 @@ namespace KokomiSetup
             if (_info.Problem != null)
             {
                 _status.Text = BuildStatusText(_info);
-                if (_opt.Auto)   // 自动模式没人能改目录：记下原因，以非 0 退出码结束，不要一直挂着等
+                if (_opt.Auto)   // 记下原因；测试时以非 0 退出码结束，不要一直挂着等
                 {
                     lock (_runLog) _runLog.AppendLine("[失败] 目录不可用：" + (_info.Dir ?? "") + "\r\n" + _info.Problem);
                     ExitCode = 2;
                     WriteRunLog();
-                    Close();
+                    if (CloseOnError) Close(); else ComeForward();
                 }
                 return;
             }
@@ -1607,7 +1747,20 @@ namespace KokomiSetup
                 _btnGo.Enabled = true;
             }
             WriteRunLog();
-            if (_opt.Auto) Close();
+            if (error == null ? _opt.Auto : CloseOnError) Close();
+            else if (error != null) ComeForward();
+        }
+
+        /// <summary>从网页里启动的安装窗口可能在浏览器后面：出错时放到最前面来，不然没人看见。</summary>
+        private void ComeForward()
+        {
+            try
+            {
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                TopMost = true; TopMost = false;
+                Activate();
+            }
+            catch { }
         }
 
         private void WriteRunLog()
