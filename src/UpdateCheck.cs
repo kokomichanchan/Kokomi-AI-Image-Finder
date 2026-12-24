@@ -42,8 +42,11 @@ namespace TiefseeFilterApp
                     Thread.Sleep(30000);   // 等启动时载入图库那一阵忙完
                     while (_running)
                     {
-                        if (_config.auto_check_update) { try { CheckUpdateNow(); } catch (Exception ex) { LogError("检查更新", ex); } }
-                        for (int i = 0; i < 24 * 60 && _running; i++) Thread.Sleep(60000);
+                        bool failed = false;
+                        if (_config.auto_check_update)
+                            try { var r = CheckUpdateNow(); object ok; failed = !(r.TryGetValue("ok", out ok) && true.Equals(ok)) || r.ContainsKey("check_error"); }
+                            catch (Exception ex) { failed = true; LogError("检查更新", ex); }
+                        for (int i = 0; i < (failed ? 30 : 24 * 60) && _running; i++) Thread.Sleep(60000); // 没查成（刚开机还没连上网）：半小时后再查
                     }
                 }
                 catch (Exception ex) { LogError("检查更新线程", ex); }
@@ -110,7 +113,8 @@ namespace TiefseeFilterApp
                 err = ex.Message; return null;
             }
             catch (Exception ex) { err = ex.Message; return null; }
-            var d = NewJson().DeserializeObject(json) as IDictionary<string, object>;
+            IDictionary<string, object> d = null;
+            try { d = NewJson().DeserializeObject(json) as IDictionary<string, object>; } catch { }   // 代理、加速工具可能塞回来一个网页：当作看不懂，去查另一个来源
             if (d == null || JStr(d, "tag_name").Length == 0)
             {
                 if (!github && json.Trim() == "null") { res["ok"] = true; res["newer"] = false; res["none"] = true; res["msg"] = "还没有发布过版本"; return res; }
@@ -235,6 +239,9 @@ namespace TiefseeFilterApp
                     string dir = Path.Combine(Path.GetTempPath(), "KokomiUpdate");
                     Directory.CreateDirectory(dir);
                     string part = Path.Combine(dir, name + ".part"), file = Path.Combine(dir, name);
+                    // 上次没装成的安装窗口还开着时，这个文件删不掉：先说清楚，不要白下载一遍
+                    try { if (File.Exists(file)) File.Delete(file); }
+                    catch (Exception ex) { LogWarn("删不掉上次下载的安装包：" + ex.Message); throw new IOException("上次的安装窗口还开着，请在那个窗口里点「重试」，或者关掉它再更新"); }
                     long got = 0; string fails = "";
                     for (int ui = 0; ui < urls.Count; ui++)
                     {
@@ -243,7 +250,7 @@ namespace TiefseeFilterApp
                         _updProgress = (ui == 0 ? "" : "上一个地址失败，") + "正在从 " + where + " 下载新版" + verText + " 安装包…";
                         try
                         {
-                            got = DownloadUpdateFile(url, part, expectSize, where);
+                            got = DownloadUpdateFile(url, part, expectSize, where, ui + 1 < urls.Count);
                             if (expectSize > 0 && got != expectSize) throw new IOException("下载不完整（" + got + " / " + expectSize + " 字节）");
                             if (hasDigest)
                             {
@@ -263,10 +270,19 @@ namespace TiefseeFilterApp
                     if (fails.Length > 0) throw new IOException(fails);
                     if (File.Exists(file)) File.Delete(file);
                     File.Move(part, file);
-                    // 不在默认端口运行（隔离测试的副本、或默认端口被占换过端口）：安装完不自动启动，免得安装包为了腾端口去关别处的检索器
+                    // 用 --port 指定了端口（隔离测试的副本）：安装完不自动启动，免得安装包为了腾端口去关别处的检索器。默认端口被别的软件占着、自动换了端口的照常启动
+                    // 不要给安装包加 --log：带了它，没装成时窗口会直接关掉，用户看不到原因（Setup.cs 的 CloseOnError）
                     _updProgress = "下载完成，正在启动安装包（检索器会自动关闭并换成新版）…";
                     LogInfo("检查更新：已下载 " + name + "（" + got + " 字节），启动安装包升级");
-                    Process.Start(new ProcessStartInfo(file, "--dir=\"" + AppDir.TrimEnd('\\') + "\" --auto" + (Port != DefaultPort ? " --no-launch" : "")) { UseShellExecute = true, WorkingDirectory = dir });
+                    using (var p = Process.Start(new ProcessStartInfo(file, "--dir=\"" + AppDir.TrimEnd('\\') + "\" --auto" + (_portFromArgs ? " --no-launch" : "")) { UseShellExecute = true, WorkingDirectory = dir }))
+                    {
+                        // 装的时候会关掉本程序。安装窗口都关了本程序还开着 = 没装成：复位，让用户能再试
+                        if (p == null) { Interlocked.Exchange(ref _updBusy, 0); return; }
+                        p.WaitForExit();
+                        for (int i = 0; i < 10 && _running; i++) Thread.Sleep(200);
+                        if (!_running) return;
+                        throw new IOException(p.ExitCode == 0 ? "新版已经放好，但旧版没有自动退出。请从右下角托盘退出检索器，再重新打开" : "安装包没有装上，可以在「帮助」里再点一次「下载并安装」");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -280,8 +296,8 @@ namespace TiefseeFilterApp
             return new Dictionary<string, object> { { "ok", true }, { "progress", _updProgress } };
         }
 
-        /// <summary>把一个地址下载到 part 文件，返回字节数。</summary>
-        private static long DownloadUpdateFile(string url, string part, long expectSize, string where)
+        /// <summary>把一个地址下载到 part 文件，返回字节数。hasNext = 后面还有别的地址：太慢就放弃这个（最后一个不限，网速本来就慢的人也要能下完）。</summary>
+        private static long DownloadUpdateFile(string url, string part, long expectSize, string where, bool hasNext)
         {
             var req = NewGitHubRequest(url, 30000);
             req.Accept = "application/octet-stream";
@@ -295,9 +311,11 @@ namespace TiefseeFilterApp
                 long total = resp.ContentLength > 0 ? resp.ContentLength : expectSize;
                 var buf = new byte[65536];
                 int n;
+                var sw = Stopwatch.StartNew();
                 while ((n = rs.Read(buf, 0, buf.Length)) > 0)
                 {
                     fs.Write(buf, 0, n); got += n;
+                    if (hasNext && sw.ElapsedMilliseconds >= 20000 && got * 1000 / sw.ElapsedMilliseconds < 20 * 1024) throw new IOException("下载太慢");
                     if (got > 300L * 1024 * 1024) throw new IOException("文件大得不正常");
                     if (total > 0) _updProgress = "正在从 " + where + " 下载新版安装包… " + (got * 100 / total) + "%";
                 }

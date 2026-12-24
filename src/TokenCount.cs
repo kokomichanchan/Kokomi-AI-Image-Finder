@@ -99,7 +99,9 @@ namespace TiefseeFilterApp
                     byte[] bytes = Encoding.UTF8.GetBytes(m.Value);
                     var sb = new StringBuilder(bytes.Length);
                     foreach (byte b in bytes) sb.Append(_clipByteChars[b]);
-                    c = ClipBpeCount(sb.ToString());
+                    // 几万个字母连在一起（误贴进去的 base64）全数一遍要几分钟，别的图的右栏也跟着等：只数开头，按长度折算
+                    const int most = 1998; // 3 的倍数：一个汉字 3 个字节，不从中间切开
+                    c = sb.Length <= most ? ClipBpeCount(sb.ToString()) : (int)((long)ClipBpeCount(sb.ToString(0, most)) * sb.Length / most);
                     if (_clipCache.Count > 20000) _clipCache.Clear();
                     _clipCache[m.Value] = c;
                     total += c;

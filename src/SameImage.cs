@@ -13,14 +13,13 @@ namespace TiefseeFilterApp
     // ① 自己没有参数、但有一份带参数的同一张图：按那份的来源 / 模型 / 提示词参与筛选（「有元数据」、对应的模型里都能看到），卡片上特别标出来；
     // ② 列表里相同的图叠成一张，最新的在最上面（Query.cs 的 StackRecords）；③ 同一份提示词出的其它图（按正向提示词分组）。
     // · 怎么找：相似图指纹（SimIndex.cs）很近的先挑出来，再逐格比颜色（SameCompare.cs）；两张都带参数但种子不同的不算。
-    // · 范围是「已有图库」里的全部图片。指纹算完后在后台慢慢比（最低优先级，扫描一开始就停），比过的记在 image_same.tsv
-    //   （「键\t组」，组 = 这一组里第一张图的键，等于自己 = 比过、没有相同的），可随时删除，删了重新比。
+    // · 范围是「已有图库」里的全部图片。指纹算完后在后台慢慢比（最低优先级，扫描一开始就停），比过的记在数据库的 same 表
+    //   （键 → 组，组 = 这一组里第一张图的键，等于自己 = 比过、没有相同的）。
     // · 结果做成一份只读的快照 _sameView，记录第一次用到时按 MD5 / 路径去查（SameOf），所以新建、替换的记录都不用另外挂。
     internal static partial class Program
     {
         private const int SameMaxP = 6, SameMaxD = 10; // 指纹差多少位以内才拿去逐格比（只是初步筛选，一不一样由 SameCompare.cs 说了算）
-        private const string SameIndexHeader = "#same\t1"; // 判断标准改了就加 1：旧结果作废，重新比
-        private static string SameIndexPath { get { return Path.Combine(AppDir, "image_same.tsv"); } }
+        private const string SameIndexVer = "2"; // 判断标准改了就加 1：旧结果作废，重新比（2：动图多比两帧，组里每张的种子都要对得上）
 
         private sealed class SameGroup
         {
@@ -40,12 +39,29 @@ namespace TiefseeFilterApp
         }
         private static readonly object _sameLock = new object();       // _sameIndex / 写文件
         private static readonly object _sameBuildLock = new object();
-        private static Dictionary<string, string> _sameIndex;          // 键 → 组
-        private static readonly List<string> _samePendingLines = new List<string>();
+        private static Dictionary<long, string> _sameIndex;            // 键的指纹（SimKeyHash）→ 组
+        private static readonly List<KeyValuePair<string, string>> _samePending = new List<KeyValuePair<string, string>>();
         private static volatile SameView _sameView;
         private static int _sameViewSeq;
         private static volatile bool _sameRunning;
+        // 落单的图：记着和另一张相同，可那一张已经不在原来的地方了（移走、改名、删了）。它多半只是换了个位置，但两张各自都「比过了」，
+        // 不重新比就再也认不出是同一张（没有参数的那份也就借不到参数）。整理时找出来，后台重新比一次。键 → 组，都在 _sameLock 里用
+        private static Dictionary<long, string> _sameLonely = new Dictionary<long, string>();         // 等着重新比的
+        private static readonly Dictionary<long, string> _sameAlone = new Dictionary<long, string>(); // 这次运行里重新比过、没有别的和它一样
         private static int _sameDone, _sameTotal, _sameVersion;        // _sameVersion：分组有变化时加 1，网页据此刷新
+        // 整理一次要把几十万张图过一遍（图多时好几秒），所以没有会影响结果的变化就不做，连着来新图时攒成一次
+        private static readonly HashSet<string> _sameShared = new HashSet<string>(StringComparer.Ordinal); // 不止一张图的组（在 _sameLock 里用）
+        private static int _sameNeed = 1, _sameBuilt;                  // 会影响整理结果的变化有过几次 / 上次整理时做到第几次
+        private static long _sameBuiltAt, _sameCost;                   // 上次整理完的时间、用了多久（毫秒）
+        private static void SameViewChanged() { Interlocked.Increment(ref _sameNeed); }
+        private static long SameNow() { return Stopwatch.GetTimestamp() / (Stopwatch.Frequency / 1000); }
+
+        /// <summary>这张图变了会不会影响整理结果：有提示词的、比出过相同的图的才会。调用时持有 _sameLock。</summary>
+        private static bool SameMatters(SimEntry e)
+        {
+            if (e.Src != "none" && e.Pk > 1) return true;
+            string g; return _sameIndex == null || _sameIndex.TryGetValue(e.K, out g) && _sameShared.Contains(g);
+        }
 
         private static int SameViewVer() { var v = _sameView; return v != null ? v.Ver : 0; }
 
@@ -92,24 +108,11 @@ namespace TiefseeFilterApp
         private static void EnsureSameIndexLoadedLocked()
         {
             if (_sameIndex != null) return;
-            var d = new Dictionary<string, string>(StringComparer.Ordinal);
-            try
-            {
-                if (File.Exists(SameIndexPath))
-                {
-                    bool first = true, ok = false;
-                    foreach (string line in File.ReadLines(SameIndexPath, Encoding.UTF8))
-                    {
-                        if (first) { first = false; ok = line == SameIndexHeader; if (!ok) break; continue; }
-                        int t = line.IndexOf('\t');
-                        if (t < 3 || t >= line.Length - 3) continue;
-                        string k = line.Substring(0, t), g = line.Substring(t + 1), gk;
-                        d[k] = g == k ? k : (d.TryGetValue(g, out gk) && gk == g ? gk : g); // 同一组共用一个字符串
-                    }
-                    if (!ok) File.Delete(SameIndexPath);
-                }
-            }
-            catch (Exception ex) { LogWarn("读取「同一张图」索引失败（会重新比）：" + ex.Message); }
+            var d = new Dictionary<long, string>();
+            if (IxRead(SameIndexVer, "读取「同一张图」", db => GetDbMeta(db, "same_ver")) != SameIndexVer) // 判断标准改过：旧结果作废，重新比
+                IxWrite("清空「同一张图」", db => { db.Exec("DELETE FROM same"); SetDbMeta(db, "same_ver", SameIndexVer); });
+            var pool = new Dictionary<string, string>(StringComparer.Ordinal);
+            LoadKv("same", "grp", (k, g) => { string s; if (!pool.TryGetValue(g, out s)) pool[g] = s = g; d[SimKeyHash(k)] = s; if (k != s) _sameShared.Add(s); }); // 同一组共用一个字符串
             _sameIndex = d;
         }
 
@@ -118,27 +121,19 @@ namespace TiefseeFilterApp
             lock (_sameLock)
             {
                 EnsureSameIndexLoadedLocked();
-                string old;
-                if (_sameIndex.TryGetValue(key, out old) && old == group) return;
-                _sameIndex[key] = group;
-                _samePendingLines.Add(key + "\t" + group);
-                if (_samePendingLines.Count >= 400) FlushSameLinesLocked();
+                string old; long k = SimKeyHash(key);
+                if (_sameIndex.TryGetValue(k, out old) && old == group) return;
+                _sameIndex[k] = group;
+                if (key != group) _sameShared.Add(group);
+                if (key != group || old != null) SameViewChanged();
+                _samePending.Add(new KeyValuePair<string, string>(key, group));
+                if (_samePending.Count >= 400) FlushSameLocked();
             }
         }
 
-        private static void FlushSameLinesLocked()
-        {
-            if (_samePendingLines.Count == 0) return;
-            try
-            {
-                string head = File.Exists(SameIndexPath) ? "" : SameIndexHeader + "\r\n";
-                File.AppendAllText(SameIndexPath, head + string.Join("\r\n", _samePendingLines) + "\r\n", new UTF8Encoding(false));
-                _samePendingLines.Clear();
-            }
-            catch (Exception ex) { LogWarn("写入「同一张图」索引失败：" + ex.Message); if (_samePendingLines.Count > 20000) _samePendingLines.Clear(); }
-        }
+        private static void FlushSameLocked() { FlushBatch(_samePending, "写入「同一张图」", (db, x) => PutKvIn(db, "same", "grp", SimKeyHash(x.Key), x.Key, x.Value)); }
 
-        private static void FlushSameIndex() { lock (_sameLock) { FlushSameLinesLocked(); } }
+        private static void FlushSameIndex() { lock (_sameLock) { FlushSameLocked(); } }
 
         // ---------- 后台比较 ----------
         /// <summary>前面的段里已经有一段相同：这一对在那一段已经遇到过了。</summary>
@@ -153,15 +148,20 @@ namespace TiefseeFilterApp
         {
             var all = GetSimGlobal(false);
             var arr = new List<SimEntry>(all.Count);
-            foreach (var e in all) if (e.Has && !e.Removed && e.H != null) arr.Add(e);
+            foreach (var e in all) if (e.Has && !e.Removed) arr.Add(e);
             int n = arr.Count;
             var todo = new List<int>();
             lock (_sameLock)
             {
                 EnsureSameIndexLoadedLocked();
-                for (int i = 0; i < n; i++) if (arr[i].H[2] == 0 && !_sameIndex.ContainsKey(arr[i].Key)) todo.Add(i);
+                for (int i = 0; i < n; i++)
+                {
+                    string g, old;
+                    if (!_sameIndex.TryGetValue(arr[i].K, out g)) { if (!arr[i].Compared) todo.Add(i); }
+                    else if (_sameLonely.Count > 0 && _sameLonely.TryGetValue(arr[i].K, out old) && old == g) todo.Add(i);
+                }
             }
-            if (todo.Count == 0 || n < 2) { BuildSameView(); return; }
+            if (todo.Count == 0 || n < 2) { SameViewAfterCompare(); return; }
 
             // 指纹 64 位分成 4 段，只在某一段完全相同的图里找：差 3 位以内的一定能找到，差 4~6 位的（缩小得多、压得厉害）大多数也能找到
             var start = new int[4][]; var order = new int[4][];
@@ -197,16 +197,16 @@ namespace TiefseeFilterApp
                         if (list.Count >= 64) break; // 纯色图之类指纹都一样：最多挑 64 张比
                     }
                 }
-                if (list == null) { e.H[2] = 1; continue; }
+                if (list == null) { e.Compared = true; if (_sameLonely.Count > 0) lock (_sameLock) _sameLonely.Remove(e.K); continue; }
                 near[i] = list;
                 foreach (int j in list) { int a = find(i), c = find(j); if (a != c) parent[a] = c; }
             }
             start = null; order = null;
             var comps = new Dictionary<int, List<int>>();
             foreach (int i in new List<int>(parent.Keys)) { int r = find(i); List<int> l; if (!comps.TryGetValue(r, out l)) comps[r] = l = new List<int>(); l.Add(i); }
-            var jobs = comps.Values.OrderByDescending(l => l.Max(i => arr[i].Ce.t)).ToList(); // 最新的图先比
+            var jobs = comps.Values.OrderByDescending(l => l.Max(i => arr[i].T)).ToList(); // 最新的图先比
             _sameTotal = near.Count; _sameDone = 0;
-            if (jobs.Count == 0) { BuildSameView(); return; }
+            if (jobs.Count == 0) { SameViewAfterCompare(); return; }
 
             _sameRunning = true;
             var sw = Stopwatch.StartNew();
@@ -220,7 +220,7 @@ namespace TiefseeFilterApp
                 for (int w = 0; w < nThreads; w++)
                 {
                     bool builder = w == 0;
-                    var th = new Thread(delegate ()
+                    var th = NewDecodeThread(delegate ()
                     {
                         while (true)
                         {
@@ -234,13 +234,13 @@ namespace TiefseeFilterApp
                             if (builder && sw.ElapsedMilliseconds - lastBuild > 60000) { lastBuild = sw.ElapsedMilliseconds; BuildSameView(); } // 第一次要比好几分钟：先把已经比出来的用上
                             if ((c & 15) == 15) Thread.Sleep(2);
                         }
-                    }) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "SameIndex" + w };
+                    }, "SameIndex" + w);
                     threads.Add(th); th.Start();
                 }
                 foreach (var th in threads) th.Join();
             }
             finally { FlushSameIndex(); _sameRunning = false; }
-            BuildSameView();
+            SameViewAfterCompare();
             if (logIt)
             {
                 var v = _sameView;
@@ -254,14 +254,23 @@ namespace TiefseeFilterApp
             var thumbs = new Dictionary<int, SameThumb>();
             Func<int, SameThumb> thumb = i => { SameThumb t; if (!thumbs.TryGetValue(i, out t)) thumbs[i] = t = LoadSameThumb(arr[i]); return t; };
             var groupOf = new Dictionary<int, string>(); var rep = new Dictionary<string, int>(StringComparer.Ordinal);
+            var withMeta = new Dictionary<string, List<int>>(StringComparer.Ordinal); // 组 → 组里带参数的（种子要逐张对：组里的第一张可能没有参数）
+            Action<int, string> join = (i, g) =>
+            {
+                groupOf[i] = g; if (arr[i].Src == "none") return;
+                List<int> l; if (!withMeta.TryGetValue(g, out l)) withMeta[g] = l = new List<int>(1);
+                l.Add(i);
+            };
+            var seeds = new Dictionary<int, string>();
+            Func<int, string> seed = i => { string s; if (!seeds.TryGetValue(i, out s)) seeds[i] = s = SeedOfEntry(arr[i]); return s; };
             lock (_sameLock)
                 foreach (int i in comp)
                 {
                     if (near.ContainsKey(i)) continue; // 这次要比的
-                    string g; if (!_sameIndex.TryGetValue(arr[i].Key, out g)) g = arr[i].Key;
-                    groupOf[i] = g; if (!rep.ContainsKey(g) || arr[i].Key == g) rep[g] = i;
+                    string g; if (!_sameIndex.TryGetValue(arr[i].K, out g)) g = arr[i].Key;
+                    join(i, g); if (!rep.ContainsKey(g) || arr[i].Key == g) rep[g] = i;
                 }
-            foreach (int i in comp.Where(near.ContainsKey).OrderBy(x => arr[x].Ce.t))
+            foreach (int i in comp.Where(near.ContainsKey).OrderBy(x => arr[x].T))
             {
                 if (my != _simToken || !_running) return;
                 var e = arr[i];
@@ -273,15 +282,21 @@ namespace TiefseeFilterApp
                     if (!tested.Add(g)) continue;
                     if (tested.Count > 12) break;
                     int k = rep[g];
-                    if (thumb(k) == null) k = j;
-                    if (IsSameThumb(thumb(i), thumb(k)) && !SeedsDiffer(e, arr[k])) { found = g; with = k; break; }
+                    if (thumb(k) == null) { k = j; if (thumb(k) == null) { tested.Remove(g); continue; } } // 组里的第一张、代替它的这张都读不出来（刚移走 / 改名）：换组里的下一张来比
+                    if (IsSameThumb(thumb(i), thumb(k)) && !SeedClash(i, g, arr, withMeta, seed)) { found = g; with = k; break; }
                 }
-                e.H[2] = 1;
+                e.Compared = true; lock (_sameLock) _sameLonely.Remove(e.K);
                 Interlocked.Increment(ref _sameDone);
+                string own = null; if (found == null) lock (_sameLock) _sameIndex.TryGetValue(e.K, out own); // 有 = 落单的。没找到一样的：组照旧（另一张可能只是图库暂时去掉了）
+                if (own != null && tested.Count == 0) { rep[own] = i; join(i, own); continue; } // 很像的那几张文件都不在了：不用读它
                 if (thumb(i) == null) continue; // 读不出来（被占用 / 坏图）：这次运行不再试，也不写进文件
-                if (found == null) { found = e.Key; rep[found] = i; }
+                if (found == null)
+                {
+                    found = own ?? e.Key; rep[found] = i;
+                    if (own != null) lock (_sameLock) _sameAlone[e.K] = own; // 这次运行不再比
+                }
                 else SameRemember(arr[with].Key, found); // 组里的第一张以前没有相同的图，可能还没记过
-                groupOf[i] = found;
+                join(i, found);
                 SameRemember(e.Key, found);
             }
         }
@@ -291,34 +306,40 @@ namespace TiefseeFilterApp
             // 动图和静态图不算同一张，按显示的那份文件判断；像素用最小的那份读（通常是 QQ 的缩略图），太小时换成大的
             try
             {
-                bool anim = DetectAnimatedFile(e.Path) != '-';
+                string path = e.Path;
+                bool anim = DetectAnimatedFile(path) != '-';
                 SameThumb t = null;
-                if (!anim && e.HashPath != e.Path && File.Exists(e.HashPath)) { t = DecodeSameThumb(ReadAllBytesShared(e.HashPath), false); if (t != null && Math.Min(t.W, t.H) < 150) t = null; }
-                return t ?? DecodeSameThumb(ReadAllBytesShared(e.Path), anim);
+                string small = anim || e.HashK == e.PathK ? "" : e.HashPath;
+                if (small.Length > 0 && File.Exists(small)) { t = DecodeSameThumb(ReadAllBytesShared(small), false); if (t != null && Math.Min(t.W, t.H) < 150) t = null; }
+                return t ?? DecodeSameThumb(ReadAllBytesShared(path), anim);
             }
             catch (Exception) { return null; }
         }
 
         private static readonly Regex SameSeedRe = new Regex(@"(?:^|[\n, ])Seed: *(\d+)", RegexOptions.Compiled);
 
-        /// <summary>两张都带参数、而且种子不同：不是同一张（只改了几笔、换种子重出的图，缩小后几乎看不出差别）。</summary>
-        private static bool SeedsDiffer(SimEntry a, SimEntry b)
+        /// <summary>两张都带参数、而且种子不同：不是同一张（只改了几笔、换种子重出的图，缩小后几乎看不出差别）。和组里每一张带参数的都对一遍。</summary>
+        private static bool SeedClash(int i, string g, List<SimEntry> arr, Dictionary<string, List<int>> withMeta, Func<int, string> seed)
         {
-            if (a.Ce.src == "none" || b.Ce.src == "none") return false;
-            string x = SeedOfEntry(a), y = SeedOfEntry(b);
-            return x.Length > 0 && y.Length > 0 && x != y;
+            List<int> l;
+            if (arr[i].Src == "none" || !withMeta.TryGetValue(g, out l)) return false;
+            string x = seed(i);
+            if (x.Length == 0) return false;
+            foreach (int j in l) { string y = seed(j); if (y.Length > 0 && x != y) return true; }
+            return false;
         }
 
         private static string SeedOfEntry(SimEntry e)
         {
-            var m = SameSeedRe.Match(e.Ce.pr ?? "");
+            var ce = e.LoadCe(); string path = e.Path;
+            var m = SameSeedRe.Match(ce.pr ?? "");
             if (m.Success) return m.Groups[1].Value;
-            var p = PrmOfEntry(e.Path, e.Ce);
+            var p = PrmOfEntry(path, ce);
             if (p == null)
             {
                 try
                 {
-                    var rec = NewRecordFromCache(new FileInfo(e.Path), e.Ce, "");
+                    var rec = NewRecordFromCache(new FileInfo(path), ce, "");
                     var det = BuildPromptDetail(rec);
                     int aw, ah; if (!TryReadImageDims(rec.path, out aw, out ah)) { aw = -1; ah = -1; }
                     p = PhParamsFromDet(det, aw, ah);
@@ -334,20 +355,42 @@ namespace TiefseeFilterApp
         /// <summary>按「小写路径|修改时间|大小」查已经读出来的参数；没有返回 null。</summary>
         private static PhParams PrmLookup(string key)
         {
-            lock (_prmLock) { EnsurePrmIndexLoadedLocked(); PhParams p; return _prmIndex.TryGetValue(key, out p) ? p : null; }
+            lock (_prmLock) { EnsurePrmIndexLoadedLocked(); PhParams p; return _prmIndex.TryGetValue(TextKey(key), out p) ? p : null; }
         }
 
         // ---------- 快照 ----------
-        private static int _sameViewQueued;
-        /// <summary>过一会儿在后台重做快照（扫描完、放进回收站、改了过滤规则之后）。</summary>
+        private static readonly object _sameDueLock = new object();
+        private static Timer _sameTimer;
+        private static long _sameDue; // 排好的下一次整理的时间（0 = 没有排）
+        /// <summary>过一会儿在后台重做快照（扫描完、放进回收站、改了过滤规则之后）。已经排了更早的一次就不用再排；排着的那次更晚就提前。</summary>
         private static void ScheduleSameView(int delayMs)
         {
-            if (Interlocked.Exchange(ref _sameViewQueued, 1) == 1) return;
-            ThreadPool.QueueUserWorkItem(delegate
+            lock (_sameDueLock)
             {
-                try { Thread.Sleep(delayMs); Interlocked.Exchange(ref _sameViewQueued, 0); BuildSameView(); }
-                catch (Exception ex) { Interlocked.Exchange(ref _sameViewQueued, 0); LogError("整理相同的图", ex); }
-            });
+                long due = SameNow() + delayMs;
+                if (_sameDue != 0 && _sameDue <= due) return;
+                _sameDue = due;
+                if (_sameTimer == null) _sameTimer = new Timer(SameTimerTick);
+                _sameTimer.Change(delayMs, Timeout.Infinite);
+            }
+        }
+        private static void SameTimerTick(object state)
+        {
+            lock (_sameDueLock) _sameDue = 0;
+            try { BuildSameView(); } catch (Exception ex) { LogError("整理相同的图", ex); }
+        }
+
+        /// <summary>
+        /// 收了新图、比完以后：结果不会变就不整理（过了半小时还是做一次：别的图库的硬盘可能拔了又接上）；
+        /// 刚整理过就等一会儿，把这段时间来的攒成一次。上次用了多久就歇它的 20 倍，最多 5 分钟：小图库照样马上更新。
+        /// </summary>
+        private static void SameViewAfterCompare()
+        {
+            long ago = SameNow() - _sameBuiltAt, gap = Math.Min(300000, _sameCost * 20);
+            if (_sameView == null) BuildSameView();
+            else if (_sameBuilt == _sameNeed && ago < 1800000) return;
+            else if (ago >= gap) BuildSameView();
+            else ScheduleSameView((int)(gap - ago));
         }
 
         private static ulong SameHash(string s, ulong h) { foreach (char c in s) { h ^= c; h *= 1099511628211UL; } return h; }
@@ -357,9 +400,10 @@ namespace TiefseeFilterApp
             lock (_sameBuildLock)
             {
                 var sw = Stopwatch.StartNew();
+                GetSimGlobal(false); int need = Thread.VolatileRead(ref _sameNeed); // 先把列表补到最新再记次数、再取列表：中间又有变化的话下次还会做
                 var all = GetSimGlobal(false);
                 long tGlobal = sw.ElapsedMilliseconds;
-                var groups = new Dictionary<string, List<SimEntry>>(StringComparer.Ordinal);
+                var groups = new Dictionary<string, List<SimEntry>>(StringComparer.Ordinal); var single = new HashSet<string>(StringComparer.Ordinal);
                 lock (_sameLock)
                 {
                     EnsureSameIndexLoadedLocked();
@@ -367,28 +411,31 @@ namespace TiefseeFilterApp
                         foreach (var e in all)
                         {
                             string g;
-                            if (e.Removed || !_sameIndex.TryGetValue(e.Key, out g)) continue;
+                            if (e.Removed || !_sameIndex.TryGetValue(e.K, out g)) continue;
                             List<SimEntry> l; if (!groups.TryGetValue(g, out l)) groups[g] = l = new List<SimEntry>(1);
                             l.Add(e);
                         }
+                    foreach (string g in _sameShared) { List<SimEntry> l; if (groups.TryGetValue(g, out l) && l.Count == 1 && l[0].Key != g) single.Add(g); }
                 }
                 var v = new SameView { ByMd5 = new Dictionary<string, SameGroup>(StringComparer.Ordinal), ByPath = new Dictionary<string, SameGroup>(StringComparer.OrdinalIgnoreCase) };
                 ulong sig = 0;
                 // 文件在不在：当前图库的看文件清单就行（一直跟着文件夹更新），别的图库才去问硬盘（几万次要两秒）
-                var here = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var here = new HashSet<long>();
                 lock (_stateLock)
-                    foreach (var kv in groups) if (kv.Value.Count > 1) foreach (var e in kv.Value) if (_knownPaths.Contains(e.Path)) here.Add(e.Path);
+                    foreach (var kv in groups) if (kv.Value.Count > 1 || single.Contains(kv.Key)) foreach (var e in kv.Value) if (_knownPaths.Contains(e.PathK)) here.Add(e.PathK);
+                var lonely = new Dictionary<long, string>();
                 foreach (var kv in groups)
                 {
-                    if (kv.Value.Count < 2) continue;
-                    var mem = kv.Value.Where(e => here.Contains(e.Path) || File.Exists(e.Path) || (e.HashPath != e.Path && File.Exists(e.HashPath))).ToArray();
+                    if (kv.Value.Count < 2 && !single.Contains(kv.Key)) continue;
+                    var mem = kv.Value.Where(e => here.Contains(e.PathK) || File.Exists(e.Path) || (e.HashK != e.PathK && File.Exists(e.HashPath))).ToArray();
+                    if (mem.Length == 1 && mem[0].Key != kv.Key) lonely[mem[0].K] = kv.Key; // 组就是用它自己起的名的不算：另一张会来找它
                     if (mem.Length < 2) continue;
                     var g = new SameGroup { Key = kv.Key, Members = mem };
                     PickTwin(g);
                     ulong gh = 14695981039346656037UL;
                     foreach (var e in mem)
                     {
-                        if (e.Key.StartsWith("m:", StringComparison.Ordinal)) v.ByMd5[e.Key.Substring(2)] = g; else v.ByPath[e.Path] = g;
+                        if (e.IsMd5) v.ByMd5[e.Md5] = g; else v.ByPath[e.Path] = g;
                         sig += SameHash(e.Key, SameHash(kv.Key, gh));
                     }
                     if (g.Twin != null) sig += SameHash(g.Twin.path, gh);
@@ -399,37 +446,44 @@ namespace TiefseeFilterApp
                 var prompts = new Dictionary<ulong, List<SimEntry>>();
                 foreach (var e in all)
                 {
-                    if (e.Removed || e.Ce.src == "none") continue;
-                    ulong k = PromptKeyOf(e.Ce);
-                    if (k == 1) continue;
+                    if (e.Removed || e.Src == "none") continue;
+                    ulong k = e.Pk;
+                    if (k <= 1) continue;
                     List<SimEntry> l; if (!prompts.TryGetValue(k, out l)) prompts[k] = l = new List<SimEntry>(1);
                     l.Add(e);
                 }
                 v.Prompts = new Dictionary<ulong, SimEntry[]>();
                 v.PromptN = new Dictionary<ulong, int>();
-                var hereP = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var hereP = new HashSet<long>();
                 lock (_stateLock)
-                    foreach (var kv in prompts) if (kv.Value.Count > 1) foreach (var e in kv.Value) if (_knownPaths.Contains(e.Path)) hereP.Add(e.Path);
+                    foreach (var kv in prompts) if (kv.Value.Count > 1) foreach (var e in kv.Value) if (_knownPaths.Contains(e.PathK)) hereP.Add(e.PathK);
                 foreach (var kv in prompts)
                 {
                     if (kv.Value.Count < 2) continue;
-                    var l = kv.Value.Where(e => hereP.Contains(e.Path) || File.Exists(e.Path)).ToArray();
+                    var l = kv.Value.Where(e => hereP.Contains(e.PathK) || File.Exists(e.Path)).ToArray();
                     if (l.Length < 2) continue;
                     v.Prompts[kv.Key] = l;
                     var gs = new HashSet<SameGroup>(); int n = 0;
                     foreach (var e in l)
                     {
                         SameGroup g;
-                        if (e.Key.StartsWith("m:", StringComparison.Ordinal)) v.ByMd5.TryGetValue(e.Key.Substring(2), out g); else v.ByPath.TryGetValue(e.Path, out g);
+                        if (e.IsMd5) v.ByMd5.TryGetValue(e.Md5, out g); else v.ByPath.TryGetValue(e.Path, out g);
                         if (g == null || gs.Add(g)) n++;
                     }
                     if (n > 1) { v.PromptN[kv.Key] = n; sig += kv.Key * (ulong)n; } // 数量变了，网页上的「同提示词 N」也要跟着刷新
                 }
+                lock (_sameLock)
+                {
+                    foreach (var kv in _sameAlone) { string g; if (lonely.TryGetValue(kv.Key, out g) && g == kv.Value) lonely.Remove(kv.Key); }
+                    _sameLonely = lonely;
+                }
+                if (lonely.Count > 0) ScheduleSimIndexForNew(2000);
                 v.Sig = sig; v.Ver = Interlocked.Increment(ref _sameViewSeq);
                 var old = _sameView;
                 _sameView = v;
                 if (old == null ? v.Groups > 0 : old.Sig != sig) Interlocked.Increment(ref _sameVersion);
-                if (sw.ElapsedMilliseconds > 3000 || old == null)
+                _sameBuilt = need; _sameCost = sw.ElapsedMilliseconds; _sameBuiltAt = SameNow();
+                if (_sameCost > 3000 || old == null)
                     LogInfo("相同的图：" + v.Groups + " 组、多出来 " + v.Extra + " 张；同提示词 " + v.Prompts.Count + " 组；整理用时 " + sw.ElapsedMilliseconds + " ms（列表 " + tGlobal + "，分组 " + (tGroups - tGlobal) + "）");
             }
         }
@@ -437,15 +491,16 @@ namespace TiefseeFilterApp
         /// <summary>挑带参数的那份：文件还在、不是占位元数据；有提示词的优先，再看文件大小。组里都有参数时不用挑（没有图要借）。</summary>
         private static void PickTwin(SameGroup g)
         {
-            if (!g.Members.Any(e => e.Ce.src == "none")) return;
-            foreach (var e in g.Members.Where(x => x.Ce.src != "none").OrderByDescending(x => string.IsNullOrEmpty(x.Ce.pr) ? 0 : 1).ThenByDescending(x => x.Ce.s))
+            if (!g.Members.Any(e => e.Src == "none")) return;
+            foreach (var e in g.Members.Where(x => x.Src != "none").OrderByDescending(x => x.Pk == 0 ? 0 : 1).ThenByDescending(x => x.S))
             {
                 try
                 {
                     var fi = new FileInfo(e.Path);
                     if (!fi.Exists) continue;
-                    var rec = NewRecordFromCache(fi, e.Ce, "");
-                    rec.prm = PrmOfEntry(e.Path, e.Ce);
+                    var ce = e.LoadCe();
+                    var rec = NewRecordFromCache(fi, ce, "");
+                    rec.prm = PrmOfEntry(fi.FullName, ce);
                     if (PhRuleOf(rec) != null) continue;
                     g.Twin = rec;
                     g.TwinLib = e.Lib >= 0 && e.Lib < _simGlobalLibNames.Count ? _simGlobalLibNames[e.Lib] : "";
@@ -459,13 +514,9 @@ namespace TiefseeFilterApp
         /// <summary>正向提示词的指纹（不看空白和大小写；去掉隐写标记和「Steps: …」参数行）；没有像样的提示词时返回 1。</summary>
         private static ulong PromptKeyOf(CacheEntry ce)
         {
-            string pr = ce.pr ?? "";
-            if (ce.promptKey != 0 && ReferenceEquals(ce.promptKeyFor, pr)) return ce.promptKey;
-            string low; int neg;
-            if (ce.lower != null && ReferenceEquals(ce.lowerFor, pr)) { low = ce.lower; neg = ce.negStart; } else low = BuildSearchLower(pr, out neg);
-            ulong k = PromptKeyOf(low, neg);
-            ce.promptKey = k; ce.promptKeyFor = pr;
-            return k;
+            if (ce.promptKey != 0) return ce.promptKey;
+            int neg; string low = BuildSearchLower(ce.pr ?? "", out neg);
+            return ce.promptKey = PromptKeyOf(low, neg);
         }
 
         private static ulong PromptKeyOf(string low, int negStart)
@@ -521,11 +572,12 @@ namespace TiefseeFilterApp
             if (k == 1 || !v.Prompts.TryGetValue(k, out l)) return res;
             var mine = SameOf(r);
             var seen = new HashSet<SameGroup>(); if (mine != null) seen.Add(mine);
-            foreach (var e in l.OrderByDescending(x => x.Ce.t))
+            long rk = PathKey(r.path), mk = PathKey(m.path);
+            foreach (var e in l.OrderByDescending(x => x.T))
             {
-                if (e.Removed || string.Equals(e.Path, r.path, StringComparison.OrdinalIgnoreCase) || string.Equals(e.Path, m.path, StringComparison.OrdinalIgnoreCase)) continue;
+                if (e.Removed || e.PathK == rk || e.PathK == mk) continue;
                 SameGroup g = null;
-                if (e.Key.StartsWith("m:", StringComparison.Ordinal)) { string md = e.Key.Substring(2); if (md == r.md5 || md == m.md5) continue; v.ByMd5.TryGetValue(md, out g); }
+                if (e.IsMd5) { string md = e.Md5; if (md == r.md5 || md == m.md5) continue; v.ByMd5.TryGetValue(md, out g); }
                 else v.ByPath.TryGetValue(e.Path, out g);
                 if (g != null && !seen.Add(g)) continue;
                 if (!File.Exists(e.Path)) continue;
@@ -538,15 +590,15 @@ namespace TiefseeFilterApp
         /// <summary>全部图库列表里的一条 → 记录：当前图库里有的用当前的，别的图库的做成临时记录；文件不在了返回 null。</summary>
         private static ImageRecord RecordOfEntry(SimEntry e)
         {
-            ImageRecord rec = null;
+            ImageRecord rec = null; string path = e.Path;
             lock (_stateLock)
             {
-                if (e.Key.StartsWith("m:", StringComparison.Ordinal) && _recByMd5 != null) _recByMd5.TryGetValue(e.Key.Substring(2), out rec);
-                if (rec == null && _recByPath != null) _recByPath.TryGetValue(e.Path, out rec);
+                if (e.IsMd5 && _recByMd5 != null) _recByMd5.TryGetValue(e.Md5, out rec);
+                if (rec == null && _recByPath != null) _recByPath.TryGetValue(path, out rec);
             }
             if (rec != null) return rec;
-            if (IsTrashed(e.Path)) return null;
-            if (!File.Exists(e.Path)) { if (e.HashPath != e.Path && File.Exists(e.HashPath)) e.Path = e.HashPath; else return null; }
+            if (IsTrashed(path)) return null;
+            if (!File.Exists(path) && !UseHashFile(e)) return null;
             return GetOrCreateForeignRecord(e);
         }
 
@@ -559,7 +611,7 @@ namespace TiefseeFilterApp
             res.Add(target);
             IEnumerable<SimEntry> list;
             if (spec.same_prompt_to > 0) list = SamePromptEntries(target);
-            else { var g = SameOf(target); list = g != null ? g.Members.OrderByDescending(x => x.Ce.t) : Enumerable.Empty<SimEntry>(); }
+            else { var g = SameOf(target); list = g != null ? g.Members.OrderByDescending(x => x.T) : Enumerable.Empty<SimEntry>(); }
             var seen = new HashSet<ImageRecord> { target };
             foreach (var e in list)
             {

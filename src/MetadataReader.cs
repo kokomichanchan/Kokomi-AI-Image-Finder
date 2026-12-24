@@ -32,7 +32,7 @@ namespace TiefseeFilterApp
             Dictionary<string, string> exifChunks = null;
             try
             {
-                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, FileOptions.SequentialScan))
+                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan))
                 {
                     byte[] head = new byte[12];
                     int n = ReadExact(fs, head, 0, 12);
@@ -66,7 +66,8 @@ namespace TiefseeFilterApp
                 ClassifyPngChunks(res.Chunks, res);
                 if (res.Source == "none" && enableStealth && ShouldScanStealth(w, h, colorType, fastAlphaOnly))
                 {
-                    var stealth = ReadStealthPng(filePath, fastAlphaOnly);
+                    Dictionary<string, string> stealth;
+                    try { stealth = ReadStealthPng(filePath, fastAlphaOnly); } catch (IOException) { res.ReadFailed = true; return res; } // 同上：没读完，不能当成「无数据」记下来
                     if (stealth.Count > 0) { foreach (var kv in stealth) res.Chunks[kv.Key] = kv.Value; ClassifyPngChunks(res.Chunks, res); }
                 }
                 return res;
@@ -181,7 +182,7 @@ namespace TiefseeFilterApp
                 {
                     uint len = ((uint)hdr[0] << 24) | ((uint)hdr[1] << 16) | ((uint)hdr[2] << 8) | hdr[3];
                     string ctype = Encoding.ASCII.GetString(hdr, 4, 4);
-                    if (ctype == "IEND" || len > ps.Remaining) break;
+                    if (ctype == "IEND" || hdr[4] == 0 || len > ps.Remaining) break; // 块名是 0：后面是没下载完的空白，不再一格一格往下找
                     if (ctype == "IHDR" && len == 13)
                     {
                         byte[] ihdr = new byte[13];
@@ -192,7 +193,7 @@ namespace TiefseeFilterApp
                             colorType = ihdr[9];
                         }
                     }
-                    else if ((ctype == "tEXt" || ctype == "iTXt" || ctype == "zTXt") && len < 8 * 1024 * 1024)
+                    else if ((ctype == "tEXt" || ctype == "iTXt" || ctype == "zTXt") && len < MaxMetaSegmentBytes)
                     {
                         byte[] data = new byte[len];
                         if (ps.Read(data, (int)len) == (int)len) ParsePngChunk(ctype, data, chunks);
@@ -206,6 +207,7 @@ namespace TiefseeFilterApp
                     if (!ps.Skip(4)) break; // 每块末尾 4 字节校验
                 }
             }
+            catch (IOException) { throw; } // 读到一半读不下去（盘断线、被别的程序锁住）：交给上面记成「读取失败」，下次再读
             catch { }
             try { MergePngExifXmp(exifBlocks, chunks); } catch { }
             UnescapeChunkTexts(chunks);
@@ -218,7 +220,7 @@ namespace TiefseeFilterApp
         // 和 A1111 文本整理成与 PNG 文本块同名的字典（键名供识别与「导出带参数 PNG」使用；内部字段以 _ 开头）。
         // blob 同时收集旧式的「原始字节按 UTF-8 解码去 \0」文本，供整理不出来时兜底。
 
-        private const int MaxMetaSegmentBytes = 16 * 1024 * 1024;
+        private const int MaxMetaSegmentBytes = 16 * 1024 * 1024; // PNG 的文字块也用这个：有的 ComfyUI 工作流里嵌着整张图片
 
         private static Dictionary<string, string> ReadWebpMetadataChunks(FileStream fs, StringBuilder blob, out bool lossless)
         {
@@ -232,6 +234,7 @@ namespace TiefseeFilterApp
                 {
                     string fourcc = Encoding.ASCII.GetString(hdr, 0, 4);
                     uint sz = BitConverter.ToUInt32(hdr, 4);
+                    if (hdr[0] == 0) break; // 同上：后面是空白
                     if (fourcc == "VP8L") lossless = true;
                     if (sz > fs.Length - fs.Position) break;
                     if ((fourcc == "EXIF" || fourcc == "XMP ") && sz < MaxMetaSegmentBytes)
@@ -247,6 +250,7 @@ namespace TiefseeFilterApp
                     else { long skip = (long)sz + (sz & 1); if (fs.Position + skip > fs.Length) break; fs.Seek(skip, SeekOrigin.Current); }
                 }
             }
+            catch (IOException) { throw; }
             catch { }
             return BuildChunksFromImageMeta(exifBlocks, texts);
         }
@@ -287,6 +291,7 @@ namespace TiefseeFilterApp
                     else fs.Seek(payloadLen, SeekOrigin.Current);
                 }
             }
+            catch (IOException) { throw; }
             catch { }
             foreach (byte[] whole in extXmp.Values) texts.AddRange(ExtractXmpTexts(DecodeText(whole, 0, whole.Length)));
             return BuildChunksFromImageMeta(exifBlocks, texts);
@@ -507,8 +512,9 @@ namespace TiefseeFilterApp
             if (d[off] == 0xFE && d[off + 1] == 0xFF) return Encoding.BigEndianUnicode.GetString(d, off + 2, len - 2);
             int evenZero = 0, oddZero = 0, n = Math.Min(len, 8192);
             for (int i = 0; i < n; i++) if (d[off + i] == 0) { if ((i & 1) == 0) evenZero++; else oddZero++; }
-            if (evenZero > oddZero * 2) return Encoding.BigEndianUnicode.GetString(d, off, len);   // 「\0k\0a」：高字节在前
-            if (oddZero > evenZero * 2) return Encoding.Unicode.GetString(d, off, len);
+            // 零字节很少时不能这么判：全是中文的长提示词里，「一」这类字的低字节也是 0，会判反成乱码
+            if (evenZero > oddZero * 2 && evenZero * 8 > n) return Encoding.BigEndianUnicode.GetString(d, off, len);   // 「\0k\0a」：高字节在前
+            if (oddZero > evenZero * 2 && oddZero * 8 > n) return Encoding.Unicode.GetString(d, off, len);
             // 几乎没有 ASCII（全是中日文）：两种都解，取「常见字符」多的
             string be = Encoding.BigEndianUnicode.GetString(d, off, len), lit = Encoding.Unicode.GetString(d, off, len);
             int sb = CommonCharScore(be), sl = CommonCharScore(lit);
@@ -591,6 +597,77 @@ namespace TiefseeFilterApp
                 }
                 return outMs.ToArray();
             }
+        }
+
+        // ---------- 去掉生成参数（按字节，画质不变）：电脑版「复制图片（去掉参数）」和安卓版「去掉参数再分享」共用 ----------
+        /// <summary>WebP 的 VP8X 块里有没有动画标记。</summary>
+        private static bool WebpAnimated(Stream s)
+        {
+            var h = new byte[21];
+            if (s.Read(h, 0, 21) != 21) return false;
+            return h[0] == 'R' && h[1] == 'I' && h[2] == 'F' && h[3] == 'F' && h[8] == 'W' && h[9] == 'E' && h[12] == 'V' && h[13] == 'P' && h[14] == '8' && h[15] == 'X' && (h[20] & 0x02) != 0;
+        }
+
+        /// <summary>
+        /// JPEG：只留画面需要的段（量化表、哈夫曼表、帧头、JFIF、ICC 颜色、Adobe），EXIF / XMP / 注释 / 其它应用段全部去掉。
+        /// 结束标记（FF D9）后面接着的东西也不要（动态照片把视频接在那里，增强亮度的照片把另一张图接在那里）。
+        /// </summary>
+        private static byte[] StripJpegSegments(byte[] b)
+        {
+            var o = new MemoryStream(b.Length);
+            o.WriteByte(0xFF); o.WriteByte(0xD8);
+            int i = 2;
+            while (i + 1 < b.Length)
+            {
+                if (b[i] != 0xFF) { i++; continue; }
+                byte m = b[i + 1];
+                if (m == 0xFF) { i++; continue; }                       // 填充
+                if (m == 0xD9) { o.WriteByte(0xFF); o.WriteByte(0xD9); return o.ToArray(); }
+                if (i + 3 >= b.Length) break;
+                if ((m >= 0xD0 && m <= 0xD7) || m == 0x01) { o.WriteByte(0xFF); o.WriteByte(m); i += 2; continue; }
+                int len = (b[i + 2] << 8) | b[i + 3];
+                if (len < 2 || i + 2 + len > b.Length) break;
+                bool drop = m == 0xFE || (m >= 0xE1 && m <= 0xEF && m != 0xE2 && m != 0xEE)   // 注释、APP1（EXIF / XMP）、APP3~APP13、APP15
+                    || (m == 0xE2 && !(len >= 14 && b[i + 4] == 'I' && b[i + 5] == 'C' && b[i + 6] == 'C' && b[i + 7] == '_'));   // APP2 只留 ICC：别的是结束标记后面那些图的目录，那些图已经不要了
+                if (!drop) o.Write(b, i, 2 + len);
+                i += 2 + len;
+                if (m != 0xDA) continue;
+                // 扫描数据：照抄到下一个真正的标记，再回到上面接着看。FF 00 是数据里的 FF，FF D0~D7 是数据中间的重新同步点，都不算。
+                // 渐进式 JPEG 有好几段扫描数据，中间夹着别的段，所以不能直接找结束标记；一直没有标记（文件不完整）就抄到底
+                int e = i;
+                while (e + 1 < b.Length && !(b[e] == 0xFF && JpegMarkerAfterScan(b[e + 1]))) e++;
+                if (e + 1 >= b.Length) e = b.Length;
+                o.Write(b, i, e - i);
+                i = e;
+            }
+            o.Write(b, i, Math.Max(0, b.Length - i));
+            return o.ToArray();
+        }
+
+        // 扫描数据后面可能出现的标记：C0~CF 帧头 / 哈夫曼表、D9 结束、DA 下一段扫描、DB 量化表、DC、DD、E0~EF 应用段、FE 注释。别的（文件坏了）当成数据照抄
+        private static bool JpegMarkerAfterScan(byte m) { return (m >= 0xC0 && m <= 0xCF) || (m >= 0xD9 && m <= 0xDD) || (m >= 0xE0 && m <= 0xEF) || m == 0xFE; }
+
+        /// <summary>WebP 动图：只抄画面需要的块（VP8X 总说明、ICCP 颜色、ANIM / ANMF 动画），EXIF / XMP 和不认识的块不要；再去掉总说明里「有 EXIF / XMP」的标记、改对文件长度。</summary>
+        private static byte[] StripWebpChunks(byte[] b)
+        {
+            int end = b.Length;
+            long riff = BitConverter.ToUInt32(b, 4) + 8L;
+            if (riff >= 30 && riff < end) end = (int)riff;   // 文件末尾另外接着的东西也不要
+            var o = new MemoryStream(end);
+            o.Write(b, 0, 12);
+            for (int i = 12; i + 8 <= end;)
+            {
+                string t = System.Text.Encoding.ASCII.GetString(b, i, 4);
+                long n = 8L + BitConverter.ToUInt32(b, i + 4);
+                n += n & 1;   // 单数长度后面补一个字节
+                if (n > end - i) n = end - i;   // 文件不完整：有多少抄多少
+                if (t == "VP8X" || t == "ICCP" || t == "ANIM" || t == "ANMF" || t == "ALPH" || t == "VP8 " || t == "VP8L") o.Write(b, i, (int)n);
+                i += (int)n;
+            }
+            var r = o.ToArray();
+            r[20] = (byte)(r[20] & ~0x0C);   // VP8X 一定是第一块（WebpAnimated 查过），第 20 字节是标记
+            BitConverter.GetBytes((uint)(r.Length - 8)).CopyTo(r, 4);
+            return r;
         }
 
         private static string DetectImageMime(byte[] bytes, string filePath)

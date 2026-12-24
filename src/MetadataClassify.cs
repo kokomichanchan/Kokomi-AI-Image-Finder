@@ -166,7 +166,10 @@ namespace TiefseeFilterApp
             if (string.IsNullOrEmpty(text)) return "";
             try
             {
-                Match m = A1111ModelRe.Match(text);
+                // 先看参数那一行：提示词排在它前面，里面也可能写着「model: xxx」
+                int st = text.LastIndexOf("\nSteps: ", StringComparison.Ordinal);
+                Match m = st >= 0 ? A1111ModelRe.Match(text, st) : null;
+                if (m == null || !m.Success) m = A1111ModelRe.Match(text);
                 if (m.Success) return CleanMainModelName(m.Groups[1].Value);
                 Match jm = JsonModelNameRe.Match(text);
                 if (jm.Success) return CleanMainModelName(jm.Groups[1].Value);
@@ -731,6 +734,7 @@ namespace TiefseeFilterApp
                 for (int i = 0; i < wv.Count; i++) if (wv[i] is string || wv[i] is ValueType) inputs[names[i]] = wv[i];
                 return;
             }
+            if (LabelSeedWidgets(type, names, wv, inputs)) return;
             string lt = type.ToLowerInvariant();
             bool textNode = lt.Contains("text") || lt.Contains("prompt") || lt.Contains("string") || lt.Contains("wildcard") || lt.Contains("cliptextencode");
             int textIdx = 0;
@@ -745,6 +749,31 @@ namespace TiefseeFilterApp
                 }
                 else if (s != null || v is ValueType) inputs["widget_" + i] = v;
             }
+        }
+
+        /// <summary>种子后面界面会多塞一个「生成后怎么变」（randomize / fixed……），个数和控件名对不上；老的工作流连控件名都没有。对得上才认，对不上照旧。</summary>
+        private static bool LabelSeedWidgets(string type, List<string> names, IList wv, Dictionary<string, object> inputs)
+        {
+            if (LabelSeedWidgetsBy(type, names, wv, inputs)) return true;
+            string order = type == "KSampler" ? "seed steps cfg sampler_name scheduler denoise"
+                : type == "KSamplerAdvanced" ? "add_noise noise_seed steps cfg sampler_name scheduler start_at_step end_at_step return_with_leftover_noise" : null;
+            return order != null && LabelSeedWidgetsBy(type, order.Split(' ').ToList(), wv, inputs);
+        }
+        private static bool LabelSeedWidgetsBy(string type, List<string> names, IList wv, Dictionary<string, object> inputs)
+        {
+            if (names.Count == 0 || wv.Count <= names.Count) return false;
+            var got = new List<object>(); int j = 0, extra = wv.Count - names.Count;
+            foreach (string nm in names)
+            {
+                if (j >= wv.Count) return false;
+                object v = wv[j++]; got.Add(v); string s = v as string;
+                if (s != null && s.Length > 0 && !IsComfyTextKey(nm) && IsPromptishWidget(s) && LooksLikePromptText(s) && type.IndexOf("sampler", StringComparison.OrdinalIgnoreCase) < 0) return false; // 名字看不出是提示词：照旧按内容认
+                string next = extra > 0 && v is ValueType && j < wv.Count ? wv[j] as string : null;
+                if (next == "fixed" || next == "randomize" || next == "increment" || next == "decrement") { j++; extra--; }
+            }
+            if (j != wv.Count) return false;
+            for (int i = 0; i < got.Count; i++) if (got[i] is string || got[i] is ValueType) inputs[names[i]] = got[i];
+            return true;
         }
 
         private static bool IsPromptishWidget(string s)

@@ -12,7 +12,7 @@ namespace TiefseeFilterApp
     // · 规则存在配置里（ph_rules，null = 内置默认规则），总开关 ph_filter（默认关），例外 ph_exceptions。
     // · 判断结果按「规则版本」缓存在记录上（ImageRecord.phVer / phRule），改规则、加例外、读到新参数时版本 +1，用到时再重新判断。
     // · 尺寸 / 步数 / CFG / 种子 / 软件 / 采样器要从图片里读：后台一个最低优先级线程慢慢读（只读带元数据的图），
-    //   存 image_params.tsv（「小写路径|修改时间|大小 \t 宽 \t 高 \t 实际宽 \t 实际高 \t 步数 \t CFG \t 种子 \t 采样器 \t 软件 \t NAI 生成方式」，后写的为准，可随时删，删了重新读）。
+    //   存数据库的 prm 表（「小写路径|修改时间|大小」→「宽 \t 高 \t 实际宽 \t 实际高 \t 步数 \t CFG \t 种子 \t 采样器 \t 软件 \t NAI 生成方式」）。
     // · 总开关打开时：命中的图只在来源「过滤图」里出现，其它来源、全部来源、模型 / 群 / 文件夹计数里都去掉。
     internal static partial class Program
     {
@@ -55,15 +55,14 @@ namespace TiefseeFilterApp
             if (_sameView != null) ScheduleSameView(200); // 占位元数据不能当「带参数的版本」
         }
 
-        // ---------- 判断结果存下来（image_ph.tsv，可随时删）：每次载入直接用，只有新图、改过规则时才重新判断 ----------
-        // 第一行是规则的指纹，对不上就整份作废；之后每行「图片指纹 \t 提示词长度 \t 命中的规则名（- = 没命中）」，后写的为准。「不是占位图」的例外不存在这里，用的时候再看。
-        private static string PhSavedPath { get { return Path.Combine(AppDir, "image_ph.tsv"); } }
-        private const int PhJudgeVer = 1; // 判断方法（PlaceholderRules.cs）改了就加 1
+        // ---------- 判断结果存下来（ph 表）：每次载入直接用，只有新图、改过规则时才重新判断 ----------
+        // 规则的指纹记在 meta 的 ph_sig 里，对不上就整份作废；每条是「图片指纹 → 提示词长度、命中的规则名（- = 没命中）」。「不是占位图」的例外不存在这里，用的时候再看。
+        private const int PhJudgeVer = 2; // 判断方法（PlaceholderRules.cs）改了就加 1
         private static string _phSig;     // 现在这套规则的指纹（在 _phLock 里改）
         private static readonly object _phSavedLock = new object();
         private static string _phSavedSig;
         private static Dictionary<ulong, KeyValuePair<int, string>> _phSaved;
-        private static readonly List<string> _phSavedPending = new List<string>();
+        private static readonly List<ulong> _phSavedPending = new List<ulong>();
         private static bool _phSavedRewrite;
 
         private static string PhRulesSig()
@@ -85,20 +84,17 @@ namespace TiefseeFilterApp
             bool first = _phSaved == null;
             _phSaved = new Dictionary<ulong, KeyValuePair<int, string>>(); _phSavedSig = sig; _phSavedPending.Clear(); _phSavedRewrite = true;
             if (!first) return; // 规则刚改过：以前的结果全部作废
-            try
+            IxRead(false, "读取过滤规则的判断结果", db =>
             {
-                if (!File.Exists(PhSavedPath)) return;
-                bool head = true; var names = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (string line in File.ReadLines(PhSavedPath, Encoding.UTF8))
+                if (GetDbMeta(db, "ph_sig") != sig) return false;
+                var names = new Dictionary<string, string>(StringComparer.Ordinal); var q = db.Cached("SELECT k,len,hit FROM ph");
+                while (q.Step())
                 {
-                    if (head) { head = false; if (line != sig) return; _phSavedRewrite = false; continue; }
-                    var f = line.Split('\t'); ulong k; int len;
-                    if (f.Length != 3 || !ulong.TryParse(f[0], System.Globalization.NumberStyles.HexNumber, null, out k) || !int.TryParse(f[1], out len)) continue;
-                    string nm = null; if (f[2] != "-" && !names.TryGetValue(f[2], out nm)) names[f[2]] = nm = f[2];
-                    _phSaved[k] = new KeyValuePair<int, string>(len, nm);
+                    string h = q.Text(2), nm = null; if (h != "-" && !names.TryGetValue(h, out nm)) names[h] = nm = h;
+                    _phSaved[(ulong)q.Long(0)] = new KeyValuePair<int, string>(q.Int(1), nm);
                 }
-            }
-            catch (Exception ex) { LogWarn("读取过滤规则的判断结果失败（会重新判断）：" + ex.Message); _phSaved.Clear(); _phSavedRewrite = true; }
+                _phSavedRewrite = false; return true;
+            });
         }
 
         private static bool PhSavedHit(ImageRecord r, string sig, out string hit)
@@ -108,34 +104,36 @@ namespace TiefseeFilterApp
             {
                 EnsurePhSavedLocked(sig);
                 KeyValuePair<int, string> v;
-                if (!_phSaved.TryGetValue(k, out v) || v.Key != (r.prompt ?? "").Length) return false;
+                if (!_phSaved.TryGetValue(k, out v) || v.Key != r.promptLen) return false;
                 hit = v.Value; return true;
             }
         }
 
         private static void PhSaveHit(ImageRecord r, string sig, string hit)
         {
-            ulong k = PhSavedKey(r); int len = (r.prompt ?? "").Length;
+            ulong k = PhSavedKey(r); int len = r.promptLen;
             lock (_phSavedLock)
             {
                 if (_phSavedSig != sig) return; // 判断到一半规则又改了
                 _phSaved[k] = new KeyValuePair<int, string>(len, hit);
-                _phSavedPending.Add(PhSavedLine(k, len, hit));
+                _phSavedPending.Add(k);
                 if (_phSavedPending.Count >= 5000) FlushPhSavedLocked();
             }
         }
-        private static string PhSavedLine(ulong k, int len, string hit) { return k.ToString("x16") + "\t" + len + "\t" + (string.IsNullOrEmpty(hit) ? "-" : PrmField(hit)); }
+        private static void PutPhIn(SqlDb db, ulong k, int len, string hit)
+        {
+            var s = db.Cached("INSERT OR REPLACE INTO ph(k,len,hit) VALUES(?,?,?)"); s.Bind(1, (long)k).Bind(2, len).Bind(3, string.IsNullOrEmpty(hit) ? "-" : PrmField(hit)); s.Run();
+        }
 
         private static void FlushPhSavedLocked()
         {
-            if (_phSavedPending.Count == 0) return;
-            try
+            if (_phSavedPending.Count == 0 || IxWaiting && _running) return;
+            bool ok = IxWrite("保存过滤规则的判断结果", db =>
             {
-                if (_phSavedRewrite) { WriteTextAtomic(PhSavedPath, _phSavedSig + "\r\n" + string.Join("\r\n", _phSaved.Select(x => PhSavedLine(x.Key, x.Value.Key, x.Value.Value))) + "\r\n", false); _phSavedRewrite = false; }
-                else File.AppendAllText(PhSavedPath, string.Join("\r\n", _phSavedPending) + "\r\n", new UTF8Encoding(false));
-                _phSavedPending.Clear();
-            }
-            catch (Exception ex) { LogWarn("保存过滤规则的判断结果失败：" + ex.Message); }
+                if (_phSavedRewrite) { db.Exec("DELETE FROM ph"); SetDbMeta(db, "ph_sig", _phSavedSig); }
+                foreach (ulong k in _phSavedPending) { var v = _phSaved[k]; PutPhIn(db, k, v.Key, v.Value); }
+            });
+            if (ok) { _phSavedRewrite = false; _phSavedPending.Clear(); }
         }
         private static void FlushPhSaved() { lock (_phSavedLock) FlushPhSavedLocked(); }
 
@@ -265,7 +263,7 @@ namespace TiefseeFilterApp
         {
             return new Dictionary<string, object>
             {
-                { "id", r.id ?? "" }, { "name", r.name ?? "" }, { "enabled", r.enabled }, { "count", count }, { "needs_params", PhRuleNeedsParams(r) },
+                { "id", r.id ?? "" }, { "name", r.name ?? "" }, { "enabled", r.enabled }, { "count", count }, { "needs_params", PhRuleNeedsParams(r) }, { "slow", PhRuleTooSlow(r) },
                 { "conditions", (r.conditions ?? new List<PhCondition>()).Select(c => (object)new Dictionary<string, object> { { "field", c.field ?? "" }, { "op", c.op ?? "" }, { "value", c.value ?? "" } }).ToList() }
             };
         }
@@ -296,7 +294,7 @@ namespace TiefseeFilterApp
         private static bool PhMemoOk(ImageRecord r)
         {
             var m = r.phMemo;
-            return m != null && m.Gen == _phSlotGen && (object)m.Prm == r.prm && (object)m.Prompt == (object)r.prompt && m.Source == r.source && m.Model == r.model;
+            return m != null && m.Gen == _phSlotGen && (object)m.Prm == r.prm && (object)m.Prompt == (object)r.prompt_lower && m.Source == r.source && m.Model == r.model;
         }
 
         /// <summary>每条规则命中的图。最多 64 条一批；maxTodo >= 0 时，要判的图比这多就不判了，返回 null（网页先显示规则、张数随后再要）。</summary>
@@ -324,9 +322,9 @@ namespace TiefseeFilterApp
                             {
                                 var r = todo[i]; ulong bits = PhTodoBits(r, want);
                                 var old = PhMemoOk(r) ? r.phMemo : null; // 还有效的话，别的规则判过的结果留着（试写新规则时不要把它们丢了）
-                                var m = new PhHitMemo { Gen = _phSlotGen, Source = r.source, Model = r.model, Prompt = r.prompt, Prm = r.prm };
+                                var m = new PhHitMemo { Gen = _phSlotGen, Source = r.source, Model = r.model, Prompt = r.prompt_lower, Prm = r.prm };
                                 if (old != null) { m.Done = old.Done; m.Hit = old.Hit; }
-                                var inp = BuildPhInput(m.Source, m.Model, m.Prompt, m.Prm);
+                                var inp = BuildPhInput(m.Source, m.Model, r.prompt, m.Prm); // 要用原文：搜索用的小写文本里负向标记已经去掉、「Steps:」变成了小写，拆不开
                                 for (int k = 0; k < 64; k++)
                                     if ((bits & (1UL << k)) != 0) { m.Hit &= ~(1UL << k); if (compiled[k] != null && MatchPhRule(compiled[k], inp)) m.Hit |= 1UL << k; }
                                 m.Done |= bits; r.phMemo = m;
@@ -393,6 +391,7 @@ namespace TiefseeFilterApp
                     r.conditions.Add(pc);
                 }
             err = ValidatePhRule(r);
+            if (err == null && r.name == "-") err = "规则名字不能只写一个减号，请换个名字"; // 判断结果存下来时「-」表示没命中，重启后会分不清
             return err == null ? r : null;
         }
 
@@ -412,6 +411,7 @@ namespace TiefseeFilterApp
                     string err;
                     var r = PhRuleFromBody(o, out err);
                     if (r == null) return new Dictionary<string, object> { { "error", err } };
+                    if (r.enabled && PhRuleTooSlow(r) && !CurrentPhRules().Any(x => x != null && PhRuleSig(x) == PhRuleSig(r))) return new Dictionary<string, object> { { "error", "「" + r.name + "」里的" + PhSlowText } }; // 以前就存着的不拦，不然别的规则也改不了
                     if (!names.Add(r.name)) return new Dictionary<string, object> { { "error", "有两条规则都叫「" + r.name + "」，请改个名字" } };
                     list.Add(r);
                 }
@@ -433,6 +433,8 @@ namespace TiefseeFilterApp
             return GetPhRulesPayload();
         }
 
+        private const string PhSlowText = "正则太慢，图多了会卡很久，请改简单一点（比如去掉括号里外都有 + 或 * 的写法）";
+
         /// <summary>编辑规则时的实时预览：这条规则（不管开没开）在当前图库命中几张，附最新的 12 张。</summary>
         private static Dictionary<string, object> PreviewPhRule(Dictionary<string, object> body)
         {
@@ -441,6 +443,7 @@ namespace TiefseeFilterApp
             if (rule == null) return new Dictionary<string, object> { { "ok", false }, { "error", err } };
             rule.enabled = true;
             var hits = PhHitsOf(new List<PhRule> { rule })[0];
+            if (PhRuleTooSlow(rule)) return new Dictionary<string, object> { { "ok", false }, { "error", "这条" + PhSlowText } };
             var samples = new List<object>();
             var starSnap = GetStarKeysSnapshot();
             lock (_stateLock)
@@ -470,12 +473,24 @@ namespace TiefseeFilterApp
             return new Dictionary<string, object> { { "ok", true }, { "ph", rec.phRule ?? "" }, { "ph_exc", rec.phExcRule ?? "" } };
         }
 
-        // ---------- 后台读参数（image_params.tsv） ----------
-        private static string PhParamsPath { get { return Path.Combine(AppDir, "image_params.tsv"); } }
+        /// <summary>批量移动后：按路径记的「不是占位图」给新位置也记一份（按 MD5 记的不用）。旧位置那份留着，撤销移动后还用得上。</summary>
+        private static void CopyPhExceptions(List<KeyValuePair<string, string>> paths)
+        {
+            var old = _config.ph_exceptions;
+            if (old == null || old.Count == 0) return;
+            var have = new HashSet<string>(old, StringComparer.Ordinal);
+            var add = paths.Where(m => have.Contains("p:" + m.Key.ToLowerInvariant())).Select(m => "p:" + m.Value.ToLowerInvariant()).Where(have.Add).ToList();
+            if (add.Count == 0) return;
+            _config.ph_exceptions = old.Concat(add).ToList();
+            SaveConfig();
+            RebuildPhRules();
+        }
+
+        // ---------- 后台读参数（prm 表） ----------
         private static readonly object _prmLock = new object();
         private static readonly object _prmRunLock = new object();
-        private static Dictionary<string, PhParams> _prmIndex;
-        private static readonly List<string> _prmPendingLines = new List<string>();
+        private static Dictionary<long, PhParams> _prmIndex;           // 键的指纹 → 参数
+        private static readonly List<KeyValuePair<string, string>> _prmPending = new List<KeyValuePair<string, string>>();
         private static int _prmToken;
         private static volatile bool _prmRunning;
         private static int _prmDone, _prmTotal;
@@ -491,26 +506,21 @@ namespace TiefseeFilterApp
         private static void EnsurePrmIndexLoadedLocked()
         {
             if (_prmIndex != null) return;
-            var d = new Dictionary<string, PhParams>(StringComparer.Ordinal);
-            try
+            var d = new Dictionary<long, PhParams>();
+            LoadKv("prm", "val", (key, val) =>
             {
-                if (File.Exists(PhParamsPath))
-                    foreach (string line in File.ReadLines(PhParamsPath, Encoding.UTF8))
-                    {
-                        var f = line.Split('\t');
-                        if (f.Length < 10 || f[0].Length == 0) continue;
-                        var p = new PhParams { Seed = f[7], Sampler = f[8], Software = f[9], Gen = PrmGenFrom(f), GenOld = PrmGenIsOld(f) };
-                        int n; double x;
-                        if (int.TryParse(f[1], out n)) p.W = n;
-                        if (int.TryParse(f[2], out n)) p.H = n;
-                        if (int.TryParse(f[3], out n)) p.AW = n;
-                        if (int.TryParse(f[4], out n)) p.AH = n;
-                        if (double.TryParse(f[5], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out x)) p.Steps = x;
-                        if (double.TryParse(f[6], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out x)) p.Cfg = x;
-                        d[f[0]] = p;
-                    }
-            }
-            catch (Exception ex) { LogWarn("读取图片参数索引失败（会重新读）：" + ex.Message); }
+                var f = (key + "\t" + val).Split('\t');
+                if (f.Length < 10 || f[0].Length == 0) return;
+                var p = new PhParams { Seed = f[7], Sampler = f[8], Software = f[9], Gen = PrmGenFrom(f), GenOld = PrmGenIsOld(f) };
+                int n; double x;
+                if (int.TryParse(f[1], out n)) p.W = n;
+                if (int.TryParse(f[2], out n)) p.H = n;
+                if (int.TryParse(f[3], out n)) p.AW = n;
+                if (int.TryParse(f[4], out n)) p.AH = n;
+                if (double.TryParse(f[5], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out x)) p.Steps = x;
+                if (double.TryParse(f[6], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out x)) p.Cfg = x;
+                d[TextKey(key)] = p;
+            });
             _prmIndex = d;
         }
 
@@ -519,21 +529,16 @@ namespace TiefseeFilterApp
             lock (_prmLock)
             {
                 EnsurePrmIndexLoadedLocked();
-                _prmIndex[key] = p;
-                _prmPendingLines.Add(string.Join("\t", new[] { key, p.W >= 0 ? p.W.ToString() : "", p.H >= 0 ? p.H.ToString() : "", p.AW >= 0 ? p.AW.ToString() : "", p.AH >= 0 ? p.AH.ToString() : "",
-                    PrmNum(p.Steps), PrmNum(p.Cfg), PrmField(p.Seed), PrmField(p.Sampler), PrmField(p.Software), PrmGenText(p.Gen) }));
-                if (_prmPendingLines.Count >= 300) FlushPrmLinesLocked();
+                _prmIndex[TextKey(key)] = p;
+                _prmPending.Add(new KeyValuePair<string, string>(key, string.Join("\t", new[] { p.W >= 0 ? p.W.ToString() : "", p.H >= 0 ? p.H.ToString() : "", p.AW >= 0 ? p.AW.ToString() : "", p.AH >= 0 ? p.AH.ToString() : "",
+                    PrmNum(p.Steps), PrmNum(p.Cfg), PrmField(p.Seed), PrmField(p.Sampler), PrmField(p.Software), PrmGenText(p.Gen) })));
+                if (_prmPending.Count >= 300) FlushPrmLocked();
             }
         }
 
-        private static void FlushPrmLinesLocked()
-        {
-            if (_prmPendingLines.Count == 0) return;
-            try { File.AppendAllText(PhParamsPath, string.Join("\r\n", _prmPendingLines) + "\r\n", new UTF8Encoding(false)); _prmPendingLines.Clear(); }
-            catch (Exception ex) { LogWarn("写入图片参数索引失败：" + ex.Message); if (_prmPendingLines.Count > 20000) _prmPendingLines.Clear(); }
-        }
+        private static void FlushPrmLocked() { FlushBatch(_prmPending, "写入图片参数索引", (db, x) => PutKvIn(db, "prm", "val", TextKey(x.Key), x.Key, x.Value)); }
 
-        private static void FlushPrmIndex() { lock (_prmLock) { FlushPrmLinesLocked(); } FlushPhSaved(); }
+        private static void FlushPrmIndex() { lock (_prmLock) { FlushPrmLocked(); } FlushPhSaved(); }
         private static void CancelPrmIndex() { Interlocked.Increment(ref _prmToken); }
 
         /// <summary>扫描完 / 切回图库 / 收录新图后调用：等 delayMs 再在后台读还没读过参数的带元数据的图。</summary>
@@ -543,6 +548,19 @@ namespace TiefseeFilterApp
             var th = new Thread(delegate ()
             {
                 try { Thread.Sleep(delayMs); RunPrmIndex(my); }
+                catch (Exception ex) { LogError("读取图片参数", ex); _prmRunning = false; }
+            }) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "PhParams" };
+            th.Start();
+        }
+
+        private static int _prmNewWaiting; // 1 = 已经有一遍排着队
+        /// <summary>收到新图：和动图识别一样，排着队的那一遍不往后推（见 ScheduleAnimIndexForNew）。</summary>
+        private static void SchedulePrmIndexForNew(int delayMs)
+        {
+            if (Interlocked.Exchange(ref _prmNewWaiting, 1) == 1) return;
+            var th = new Thread(delegate ()
+            {
+                try { Thread.Sleep(delayMs); Interlocked.Exchange(ref _prmNewWaiting, 0); RunPrmIndex(Interlocked.Increment(ref _prmToken)); }
                 catch (Exception ex) { LogError("读取图片参数", ex); _prmRunning = false; }
             }) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "PhParams" };
             th.Start();
@@ -569,14 +587,14 @@ namespace TiefseeFilterApp
                     {
                         PhParams p; string key = AnimKey(r);
                         if (r.source == "novelai") known.Add(key);
-                        if (_prmIndex.TryGetValue(key, out p)) { if (r.prm != p) { r.prm = p; r.phVer = 0; attached = true; } if ((p.Gen == null || p.GenOld) && r.source == "novelai") todo.Add(r); } // 以前读的没有「生成方式」这一栏：再读一次
+                        if (_prmIndex.TryGetValue(TextKey(key), out p)) { if (r.prm != p) { r.prm = p; r.phVer = 0; attached = true; } if ((p.Gen == null || p.GenOld) && r.source == "novelai") todo.Add(r); } // 以前读的没有「生成方式」这一栏：再读一次
                         else { if (r.prm != null) { r.prm = null; r.phVer = 0; } todo.Add(r); }
                     }
                     // 自己没有参数、借别的图库里那份参数的图：那一份也要读出生成方式
                     foreach (var r in OutsideTwins(known))
                     {
                         PhParams p;
-                        if (!_prmIndex.TryGetValue(AnimKey(r), out p) || p.Gen == null || p.GenOld) { todo.Add(r); recs.Add(r); }
+                        if (!_prmIndex.TryGetValue(TextKey(AnimKey(r)), out p) || p.Gen == null || p.GenOld) { todo.Add(r); recs.Add(r); }
                     }
                 }
                 _prmTotal = recs.Count; _prmDone = recs.Count - todo.Count;
@@ -604,7 +622,11 @@ namespace TiefseeFilterApp
                             {
                                 var det = BuildPromptDetail(r);
                                 int aw, ah;
-                                if (!TryReadImageDims(r.path, out aw, out ah)) { aw = -1; ah = -1; }
+                                if (!TryReadImageDims(r.path, out aw, out ah))
+                                {
+                                    using (new FileStream(r.path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { } // 尺寸读不出来：先看是不是文件根本打不开（硬盘断开了、正被占用），是的话在这里出错跳过。上面读参数时打不开不会报错，会把「什么都没有」记下来，以后都不再读
+                                    aw = -1; ah = -1;
+                                }
                                 p = PhParamsFromDet(det, aw, ah);
                             }
                             catch (Exception) { continue; } // 被占用 / 没了：下次再读
@@ -639,6 +661,7 @@ namespace TiefseeFilterApp
                     FlushPrmIndex();
                     _prmRunning = false;
                     if (newParams > 0) Interlocked.Increment(ref _prmStatVer);
+                    if (readNow > 0) SameViewChanged(); // 借哪一份的参数要看它是不是占位元数据
                     Interlocked.Increment(ref _genVer);
                 }
             }

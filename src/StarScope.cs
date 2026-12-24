@@ -5,7 +5,7 @@ using System.IO;
 namespace TiefseeFilterApp
 {
     // === 只看星标的范围（v1.46）：默认看「已有图库」里全部图库的星标图，也能只看当前图库或某一个图库 ===
-    // · 内存里只有当前图库的记录；别的图库的图从元数据缓存里找（和「找相似图」共用 SimGlobal.cs 的全部图库列表），
+    // · 内存里只有当前图库的记录；别的图库的图从图片索引里找（和「找相似图」共用 SimGlobal.cs 的全部图库列表），
     //   做成临时记录（不进图库，id 照常递增，看大图 / 看提示词 / 打星都能用），卡片上注明在哪个图库。
     // · 当前图库里有的（同一 MD5 / 同一路径）一律用当前图库的记录。文件已经不在的不列出来。
     internal static partial class Program
@@ -23,7 +23,17 @@ namespace TiefseeFilterApp
 
         private static string StarKeyOfSimEntry(SimEntry e)
         {
-            return e.Key.StartsWith("m:", StringComparison.Ordinal) ? e.Key.Substring(2) : "path:" + e.Path.ToLowerInvariant();
+            if (e.IsMd5) return e.Md5;
+            string k = e.KeyText; int b = k.LastIndexOf('|'); b = b > 0 ? k.LastIndexOf('|', b - 1) : -1; // p:小写路径|修改时间|大小
+            return PathStarKey(b > 2 ? k.Substring(2, b - 2) : k.Substring(2));
+        }
+
+        /// <summary>打了星标的 MD5 的前一半：几十万条里先用它筛，对得上的才拼出完整的键去查。</summary>
+        private static HashSet<ulong> StarMd5Halves(IEnumerable<string> keys)
+        {
+            var s = new HashSet<ulong>(); ulong a, b;
+            foreach (string k in keys) if (k.Length == 32 && ParseMd5Key(k, out a, out b)) s.Add(a);
+            return s;
         }
 
         /// <summary>
@@ -40,23 +50,21 @@ namespace TiefseeFilterApp
                 if (starKeys.ContainsKey(StarKeyOf(r)) && (root == null || r.path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) && seen.Add(r)) res.Add(r);
             Dictionary<string, ImageRecord> byPath, byMd5;
             lock (_stateLock) { byPath = _recByPath; byMd5 = _recByMd5; }
+            var half = StarMd5Halves(starKeys.Keys);
             foreach (var e in SimGlobalForStars())
             {
-                if (e.Removed || !starKeys.ContainsKey(StarKeyOfSimEntry(e))) continue;
-                if (root != null && !e.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase) && !e.HashPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
+                if (e.Removed || e.IsMd5 && !half.Contains(e.M1) || !starKeys.ContainsKey(StarKeyOfSimEntry(e))) continue;
+                string path = e.Path;
+                if (root != null && !path.StartsWith(root, StringComparison.OrdinalIgnoreCase) && !e.HashPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
                 ImageRecord rec = null;
                 lock (_stateLock)
                 {
-                    if (e.Key.StartsWith("m:", StringComparison.Ordinal) && byMd5 != null) byMd5.TryGetValue(e.Key.Substring(2), out rec);
-                    if (rec == null && byPath != null) byPath.TryGetValue(e.Path, out rec);
+                    if (e.IsMd5 && byMd5 != null) byMd5.TryGetValue(e.Md5, out rec);
+                    if (rec == null && byPath != null) byPath.TryGetValue(path, out rec);
                 }
                 if (rec == null)
                 {
-                    if (!File.Exists(e.Path))
-                    {
-                        if (e.HashPath != e.Path && File.Exists(e.HashPath)) e.Path = e.HashPath;
-                        else continue; // 文件已经不在了
-                    }
+                    if (!File.Exists(path) && !UseHashFile(e)) continue; // 文件已经不在了
                     rec = GetOrCreateForeignRecord(e);
                 }
                 if (rec != null && seen.Add(rec)) res.Add(rec);
@@ -78,16 +86,18 @@ namespace TiefseeFilterApp
             var roots = new List<string>();
             foreach (var f in favs) roots.Add(f == null || string.IsNullOrEmpty(f.path) ? null : StarScopeRoot(f.path));
             var perLib = new int[roots.Count];
+            var half = StarMd5Halves(starKeys);
             if (starKeys.Count > 0)
                 foreach (var e in SimGlobalForStars())
                 {
-                    if (e.Removed) continue;
+                    if (e.Removed || e.IsMd5 && !half.Contains(e.M1)) continue;
                     string sk = StarKeyOfSimEntry(e);
                     if (!starKeys.Contains(sk)) continue;
-                    if (!File.Exists(e.Path) && !(e.HashPath != e.Path && File.Exists(e.HashPath))) continue;
+                    string path = e.Path, small = e.HashK == e.PathK ? path : e.HashPath;
+                    if (!File.Exists(path) && !(e.HashK != e.PathK && File.Exists(small))) continue;
                     allKeys.Add(sk);
                     for (int i = 0; i < roots.Count; i++)
-                        if (roots[i] != null && (e.Path.StartsWith(roots[i], StringComparison.OrdinalIgnoreCase) || e.HashPath.StartsWith(roots[i], StringComparison.OrdinalIgnoreCase))) perLib[i]++;
+                        if (roots[i] != null && (path.StartsWith(roots[i], StringComparison.OrdinalIgnoreCase) || small.StartsWith(roots[i], StringComparison.OrdinalIgnoreCase))) perLib[i]++;
                 }
             string curRoot = cur.Length > 0 ? StarScopeRoot(cur) : "";
             var libs = new List<object>();

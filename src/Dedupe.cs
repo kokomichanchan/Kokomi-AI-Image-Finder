@@ -108,8 +108,8 @@ namespace TiefseeFilterApp
             bool cAi = !string.IsNullOrEmpty(cand.source) && cand.source != "none";
             bool bAi = !string.IsNullOrEmpty(best.source) && best.source != "none";
             if (cAi != bAi) return cAi;
-            bool cPr = !string.IsNullOrEmpty(cand.prompt);
-            bool bPr = !string.IsNullOrEmpty(best.prompt);
+            bool cPr = cand.promptLen > 0;
+            bool bPr = best.promptLen > 0;
             if (cPr != bPr) return cPr;
             int t1 = GetPathOriginTier(cand.path), t2 = GetPathOriginTier(best.path);
             if (t1 != t2) return t1 > t2;

@@ -29,7 +29,7 @@ namespace TiefseeFilterApp
             FileInfo fi;
             try { fi = new FileInfo(file); if (!fi.Exists) return new Dictionary<string, object> { { "error", "文件不在了" } }; }
             catch { return new Dictionary<string, object> { { "error", "读不了这个文件" } }; }
-            string key = file.ToLowerInvariant() + "|" + fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
+            string key = file.ToLowerInvariant() + "|" + TicksOf(fi) + "|" + fi.Length;
             int[] d;
             lock (_dimsCache) { _dimsCache.TryGetValue(key, out d); }
             if (d == null)
@@ -62,6 +62,7 @@ namespace TiefseeFilterApp
                 }
             }
             catch { }
+            finally { WpfDone(); }
             try // AVIF：系统没装 AV1 解码器时自己从文件里读
             {
                 using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))

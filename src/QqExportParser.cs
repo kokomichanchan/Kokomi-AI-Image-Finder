@@ -38,9 +38,15 @@ namespace TiefseeFilterApp
         /// <summary>逐行解析「一行一个 JSON 对象」的导出文件（行尾逗号会被忽略）。返回是否至少解析出一行。</summary>
         private static bool ParseQqJsonByLines(string filePath, Dictionary<string, string> extracted)
         {
+            var src = BeginSourceImport(filePath);
+            try { return ReadQqJsonLines(filePath, extracted, src); }
+            catch { if (src.NewRows.Count > 0) CommitSourceImport(src, filePath); throw; } // 读到一半出错：去重键已经进内存了，读到的要先写进库，不然下次重读会被当成已经有了
+        }
+
+        private static bool ReadQqJsonLines(string filePath, Dictionary<string, string> extracted, SourceImport src)
+        {
             var jss = NewJson();
             int parsed = 0, failed = 0;
-            var src = BeginSourceImport(filePath);
             using (var sr = OpenReaderAutoEncoding(filePath))
             {
                 string line;
@@ -141,21 +147,34 @@ namespace TiefseeFilterApp
             return "";
         }
 
+        private const string QceAvatarUrl = "q.qlogo.cn/g?b=qq&nk=";
+
         private static void ParseQqTextOrHtmlExport(string filePath, Dictionary<string, string> extracted)
         {
             string currentQq = "";
-            bool inScriptOrStyle = false;
+            bool inScriptOrStyle = false, byAvatar = false; int lineNo = 0;
             using (var sr = OpenReaderAutoEncoding(filePath))
             {
                 string line;
                 while ((line = sr.ReadLine()) != null)
                 {
                     string low = line.ToLowerInvariant();
+                    if (++lineNo <= 5 && low.StartsWith("[qqchatexporter", StringComparison.Ordinal)) return; // QCE 的文本导出里没有 QQ 号，猜出来的都是聊天里打的号码
                     if (low.Contains("<style") || low.Contains("<script")) inScriptOrStyle = true;
                     if (inScriptOrStyle) { if (low.Contains("</style>") || low.Contains("</script>")) inScriptOrStyle = false; continue; }
 
-                    Match mTxt = TxtHeaderQqRe.Match(line);
-                    if (mTxt.Success && !IsLikelyDate(mTxt.Groups[1].Value)) currentQq = mTxt.Groups[1].Value;
+                    // QCE 的网页：每条消息开头的头像网址里带着发送者的 QQ 号；认准它，不再从正文里猜（聊天里常有人打号码）
+                    if (low.Contains("class=\"message-block")) { byAvatar = true; currentQq = ""; } // 新的一条；没有头像网址的（系统消息、查不到号码的人）不能算到上一个人头上
+                    int nk = low.IndexOf(QceAvatarUrl, StringComparison.Ordinal);
+                    if (nk >= 0)
+                    {
+                        byAvatar = true; int a = nk + QceAvatarUrl.Length, b = a;
+                        while (b < line.Length && line[b] >= '0' && line[b] <= '9') b++;
+                        currentQq = PureQqRe.IsMatch(line.Substring(a, b - a)) ? line.Substring(a, b - a) : "";
+                    }
+                    Match mTxt = byAvatar ? Match.Empty : TxtHeaderQqRe.Match(line);
+                    if (byAvatar) { }
+                    else if (mTxt.Success && !IsLikelyDate(mTxt.Groups[1].Value)) currentQq = mTxt.Groups[1].Value;
                     else
                     {
                         Match mKey = KeyQqRe.Match(line);
@@ -166,7 +185,7 @@ namespace TiefseeFilterApp
                             if (mPar.Success && !IsLikelyDate(mPar.Groups[1].Value)) currentQq = mPar.Groups[1].Value;
                         }
                     }
-                    if (!string.IsNullOrEmpty(currentQq)) ExtractImageKeysFromString(line, currentQq, extracted);
+                    if (!string.IsNullOrEmpty(currentQq) && LineMayContainImageKey(line)) ExtractImageKeysFromString(line, currentQq, extracted);
                 }
             }
         }
@@ -184,6 +203,7 @@ namespace TiefseeFilterApp
         {
             if (string.IsNullOrWhiteSpace(rawToken)) return;
             string s = rawToken.Trim();
+            if (s.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return; // 图片直接写在网页里，不是文件名
             int qIdx = s.IndexOf('?');
             if (qIdx > 0) s = s.Substring(0, qIdx);
             try { s = Uri.UnescapeDataString(s); } catch { }

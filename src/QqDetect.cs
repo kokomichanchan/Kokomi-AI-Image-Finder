@@ -188,16 +188,14 @@ namespace TiefseeFilterApp
             if (string.IsNullOrEmpty(pic) || !Directory.Exists(pic)) return new Dictionary<string, object> { { "error", "找不到这个 QQ 号的图片文件夹：" + pic } };
             var indexed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             string prefix = pic.TrimEnd('\\') + "\\";
-            lock (_cacheFileLock)
+            foreach (var kv in FileCountByDir())
             {
-                foreach (var key in EnsureCacheLoadedLocked().Keys)
-                {
-                    if (!key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                    int slash = key.IndexOf('\\', prefix.Length);
-                    if (slash <= prefix.Length) continue;
-                    string seg = key.Substring(prefix.Length, slash - prefix.Length);
-                    int c; indexed.TryGetValue(seg, out c); indexed[seg] = c + 1;
-                }
+                string key = kv.Key + "\\";
+                if (!key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                int slash = key.IndexOf('\\', prefix.Length);
+                if (slash <= prefix.Length) continue;
+                string seg = key.Substring(prefix.Length, slash - prefix.Length);
+                int c; indexed.TryGetValue(seg, out c); indexed[seg] = c + kv.Value;
             }
             long total = 0;
             try
@@ -283,9 +281,9 @@ namespace TiefseeFilterApp
         /// <summary>新增一个收藏（同一路径已存在时不重复加）；返回新的列表。</summary>
         private static Dictionary<string, object> AddFolderFav(string path)
         {
-            string p = (path ?? "").Trim();
-            if (p.Length == 0 || !Path.IsPathRooted(p) || p.StartsWith("\\\\") || !Directory.Exists(p))
-                return new Dictionary<string, object> { { "error", "这个文件夹不存在：" + p } };
+            string p = CleanFolderPath(path);
+            if (p.Length == 0 || p.StartsWith("\\\\") || !Directory.Exists(p))
+                return new Dictionary<string, object> { { "error", "这个文件夹不存在：" + (path ?? "").Trim() } };
             var fav = BuildFolderFav(p);
             List<FolderFav> list;
             lock (_stateLock)
@@ -297,7 +295,7 @@ namespace TiefseeFilterApp
                 if (list.Count >= 100) return new Dictionary<string, object> { { "error", "已有图库最多 100 个，请先删掉一些。" } };
                 list.Add(fav);
             }
-            SaveConfig();
+            SaveConfig(); System.Threading.Interlocked.Increment(ref _libsVersion);
             return new Dictionary<string, object> { { "ok", true }, { "added", fav }, { "folder_favs", FolderFavsSnapshot() } };
         }
 
@@ -328,9 +326,10 @@ namespace TiefseeFilterApp
                     if (name.Length > 60) name = name.Substring(0, 60);
                     next.Add(new FolderFav { path = src.path, kind = src.kind, qq = src.qq, name = name });
                 }
+                next.AddRange(old.Where(f => seen.Add(f.path))); // 网页没发来的是它打开以后别处刚加的：留着（删除图库走 library_delete，不靠这里去掉）
                 _config.folder_favs = next;
             }
-            SaveConfig();
+            SaveConfig(); System.Threading.Interlocked.Increment(ref _libsVersion); // 别的标签页据此重新取一份列表
             return new Dictionary<string, object> { { "ok", true }, { "folder_favs", FolderFavsSnapshot() } };
         }
 

@@ -142,7 +142,8 @@ namespace TiefseeFilterApp
             public HashSet<string> EqSet;          // eq_any / not_any（已归一化）
             public List<string> ContainsList;      // contains_any（小写）
             public double Num = double.NaN;
-            public Regex Re;
+            public Regex Re;                       // null = 太慢，已经不试了
+            public int Ran, Slow;                  // 正则试了几张图、其中几张超时
             public string Raw;
         }
 
@@ -152,6 +153,11 @@ namespace TiefseeFilterApp
             public List<PhCompiledCondition> Conds = new List<PhCompiledCondition>();
             public bool NeedsParams;
         }
+
+        // 太慢的正则（嵌套重复之类，一张图要试到 0.1 秒超时）：几万张图会卡好几分钟，超时多了就不再试，规则窗口里提示改简单一点。只记在这次运行里
+        private static readonly HashSet<string> _phSlowRe = new HashSet<string>(StringComparer.Ordinal);
+        private static bool PhSlowRe(string re) { lock (_phSlowRe) return _phSlowRe.Contains(re ?? ""); }
+        internal static bool PhRuleTooSlow(PhRule r) { return r != null && r.conditions != null && r.conditions.Any(c => c != null && c.op == "regex" && PhSlowRe(c.value)); }
 
         internal static PhCompiledRule CompilePhRule(PhRule r)
         {
@@ -164,7 +170,7 @@ namespace TiefseeFilterApp
                 if (c.op == "eq_any" || c.op == "not_any")
                     cc.EqSet = new HashSet<string>(lines.Select(x => c.field == "seed" ? x : NormPh(x)), StringComparer.Ordinal);
                 else if (c.op == "contains_any") cc.ContainsList = lines.Select(x => NormQuotes(x.ToLowerInvariant())).ToList();
-                else if (c.op == "regex") cc.Re = new Regex(c.value ?? "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                else if (c.op == "regex") cc.Re = PhSlowRe(c.value) ? null : new Regex(c.value ?? "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
                 else if (!PhNoValueOps.Contains(c.op) && c.field != "source") double.TryParse((c.value ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out cc.Num);
                 cr.Conds.Add(cc);
             }
@@ -199,7 +205,8 @@ namespace TiefseeFilterApp
                 space = false; sb.Append(char.ToLowerInvariant(c));
             }
             string t = sb.ToString().Trim();
-            return t.TrimEnd(' ', '.', '。', '…', '!', '！', '?', '？', ',', '，', '、', '~', '～', ';', '；').Trim();
+            string u = t.TrimEnd(' ', '.', '。', '…', '!', '！', '?', '？', ',', '，', '、', '~', '～', ';', '；').Trim();
+            return u.Length > 0 ? u : t; // 整句都是标点（...）：照原样比，不然会和空的对上
         }
 
         /// <summary>判断要用的一张图的信息（提示词按缓存里的写法拆成正向 / 负向 / 角色词）。</summary>
@@ -311,7 +318,15 @@ namespace TiefseeFilterApp
                 case "not_any": return c.EqSet != null && !c.EqSet.Contains(NormPh(text));
                 case "contains_any": { string low = NormQuotes(text.ToLowerInvariant()); return c.ContainsList != null && c.ContainsList.Any(x => low.IndexOf(x, StringComparison.Ordinal) >= 0); }
                 case "empty": return text.Trim().Length == 0;
-                case "regex": try { return c.Re != null && c.Re.IsMatch(text); } catch (RegexMatchTimeoutException) { return false; }
+                case "regex":
+                    var re = c.Re; if (re == null) return false;
+                    try { System.Threading.Interlocked.Increment(ref c.Ran); return re.IsMatch(text); }
+                    catch (RegexMatchTimeoutException)
+                    {
+                        // 满 20 次、并且占了试过的五分之一以上才算太慢：几万张图里偶尔几条特别长的提示词超时是正常的
+                        if (System.Threading.Interlocked.Increment(ref c.Slow) >= 20 && c.Slow * 5 > c.Ran) { c.Re = null; lock (_phSlowRe) _phSlowRe.Add(c.Raw); }
+                        return false;
+                    }
             }
             return false;
         }

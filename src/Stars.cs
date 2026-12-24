@@ -20,7 +20,20 @@ namespace TiefseeFilterApp
         private static string StarKeyOf(string path)
         {
             string md5 = ExtractNtqqMd5Key(path);
-            return !string.IsNullOrEmpty(md5) ? md5 : "path:" + (path ?? "").ToLowerInvariant();
+            return !string.IsNullOrEmpty(md5) ? md5 : PathStarKey((path ?? "").ToLowerInvariant());
+        }
+        /// <summary>按路径记的星标键。文件名里有半个表情（改名、解压时切坏的）时，存进文件会变成「�」，重启后就对不上：键里一开始就换成它。</summary>
+        private static string PathStarKey(string lowerPath)
+        {
+            char[] a = null;
+            for (int i = 0; i < lowerPath.Length; i++)
+            {
+                if (!char.IsSurrogate(lowerPath[i])) continue;
+                if (i + 1 < lowerPath.Length && char.IsSurrogatePair(lowerPath[i], lowerPath[i + 1])) { i++; continue; }
+                if (a == null) a = lowerPath.ToCharArray();
+                a[i] = '\uFFFD';
+            }
+            return "path:" + (a == null ? lowerPath : new string(a));
         }
 
         /// <summary>记录上已有 md5（载入时算好）就直接用，避免每次查询对几十万条记录跑正则（审查 P5）。</summary>
@@ -37,21 +50,7 @@ namespace TiefseeFilterApp
             if (_stars != null) return _stars;
             if (DateTime.UtcNow < _starsRetryAt) return null;
             var dict = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-            int rc = LoadDataFile(StarsPath, "星标文件", delegate(string text)
-            {
-                var obj = NewJson().DeserializeObject(text) as IDictionary<string, object>;
-                if (obj == null) return false;
-                dict.Clear();
-                object starsObj;
-                var map = obj.TryGetValue("stars", out starsObj) ? starsObj as IDictionary<string, object> : null;
-                if (map != null)
-                    foreach (var kv in map)
-                    {
-                        long t; long.TryParse(Convert.ToString(kv.Value, System.Globalization.CultureInfo.InvariantCulture), out t);
-                        dict[kv.Key] = t;
-                    }
-                return true;
-            });
+            int rc = LoadDataFile(StarsPath, "星标文件", text => ParseStars(text, dict));
             if (rc == LoadIoError)
             {
                 _starsRetryAt = DateTime.UtcNow.AddSeconds(15);
@@ -61,6 +60,22 @@ namespace TiefseeFilterApp
             ClearDataWarning("stars");
             _stars = dict;
             return dict;
+        }
+
+        private static bool ParseStars(string text, Dictionary<string, long> dict)
+        {
+            var obj = NewJson().DeserializeObject(text) as IDictionary<string, object>;
+            if (obj == null) return false;
+            dict.Clear();
+            object starsObj;
+            var map = obj.TryGetValue("stars", out starsObj) ? starsObj as IDictionary<string, object> : null;
+            if (map != null)
+                foreach (var kv in map)
+                {
+                    long t; long.TryParse(Convert.ToString(kv.Value, System.Globalization.CultureInfo.InvariantCulture), out t);
+                    dict[kv.Key] = t;
+                }
+            return true;
         }
 
         /// <summary>星标键集合的副本，可在锁外随意读取（文件读不了时为空集合）。</summary>

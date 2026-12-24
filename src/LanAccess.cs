@@ -99,10 +99,12 @@ namespace TiefseeFilterApp
                 _lanListener = null;
                 LogInfo("手机访问：已关闭");
             }
+            LanWaitClear();
         }
 
         private static void LanAcceptLoop(TcpListener l)
         {
+            _firstLoadStarted.WaitOne(3000); // 同 AcceptLoop
             while (_running)
             {
                 TcpClient c;
@@ -114,8 +116,114 @@ namespace TiefseeFilterApp
                     Thread.Sleep(200); continue;
                 }
                 NativeMethods.DisableHandleInheritance(c.Client);
-                ThreadPool.QueueUserWorkItem(delegate { HandleClient(c, true); });
+                LanReceiveStart(c);
             }
+        }
+
+        // === 还没把请求发完的连接（2026-12-23） ===
+        // 以前一连上就占一个线程池线程等它发请求，局域网里谁连上来不说话，电脑版自己的网页也跟着变慢。
+        // 现在收请求这一段用异步接收，不占线程，收完整了才交给线程池处理；一直不发完的按时间断开，同一个地址占得太多时断开它最早的那些
+        // （不是拒绝新来的：正常的请求一连上就发完，不会排在这里）。
+        private sealed class LanConn { public TcpClient client; public string ip; public DateTime at; public byte[] buf = new byte[4096]; public int len, need; }
+        private static readonly LinkedList<LanConn> _lanWaiting = new LinkedList<LanConn>();
+        private static Timer _lanWaitTimer;
+        private static DateTime _lanWaitLogAt = DateTime.MinValue;
+        private const int LanWaitPerIp = 100, LanWaitTotal = 400, LanWaitMaxBody = 65536;
+        private const double LanWaitFirstSeconds = 10, LanWaitAllSeconds = 20;   // 一个字节都不发 / 没发完，最多等多久
+
+        private static void LanReceiveStart(TcpClient c)
+        {
+            string ip = "";
+            try { var ep = c.Client.RemoteEndPoint as IPEndPoint; if (ep != null) ip = ep.Address.ToString(); } catch { }
+            var w = new LanConn { client = c, ip = ip, at = DateTime.UtcNow };
+            LanConn kick = null;
+            lock (_lanWaiting)
+            {
+                if (_lanWaiting.Count >= LanWaitPerIp)
+                {
+                    var by = _lanWaiting.GroupBy(x => x.ip).OrderByDescending(g => g.Count()).First();
+                    int same = _lanWaiting.Count(x => x.ip == ip);
+                    if (same >= LanWaitPerIp) kick = _lanWaiting.First(x => x.ip == ip);
+                    else if (_lanWaiting.Count >= LanWaitTotal) kick = by.First();
+                    if (kick != null) _lanWaiting.Remove(kick);
+                }
+                _lanWaiting.AddLast(w);
+                if (_lanWaitTimer == null) _lanWaitTimer = new Timer(delegate { LanWaitSweep(); }, null, 1000, 1000);
+            }
+            if (kick != null)
+            {
+                if ((DateTime.UtcNow - _lanWaitLogAt).TotalMinutes > 10) { _lanWaitLogAt = DateTime.UtcNow; LogWarn("手机访问：" + kick.ip + " 连上来很多次却不发请求，已经断开最早的那些"); }
+                try { kick.client.Close(); } catch { }
+            }
+            LanReceiveNext(w);
+        }
+
+        private static bool LanWaitRemove(LanConn w) { lock (_lanWaiting) return _lanWaiting.Remove(w); }
+        private static void LanWaitDrop(LanConn w) { LanWaitRemove(w); try { w.client.Close(); } catch { } }
+
+        private static void LanReceiveNext(LanConn w)
+        {
+            try { w.client.Client.BeginReceive(w.buf, w.len, w.buf.Length - w.len, SocketFlags.None, LanReceived, w); }
+            catch { LanWaitDrop(w); }   // 已经被断开了
+        }
+
+        private static void LanReceived(IAsyncResult ar)
+        {
+            var w = (LanConn)ar.AsyncState;
+            try
+            {
+                int n = w.client.Client.EndReceive(ar);
+                if (n <= 0) { LanWaitDrop(w); return; }
+                int from = w.len - 3;
+                w.len += n;
+                if (w.need == 0)
+                {
+                    int he = FindHeaderEnd(w.buf, w.len, from);
+                    if (he >= 0)
+                    {
+                        int body = 0;
+                        foreach (string line in Encoding.ASCII.GetString(w.buf, 0, he).Split('\n'))
+                            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)) int.TryParse(line.Substring(15).Trim(), out body);
+                        w.need = he + 4 + (body > 0 && body < LanWaitMaxBody ? body : 0);   // 特别大的请求体不在这里收：先交过去检查有没有配对，再决定收不收
+                    }
+                    else if (w.len >= 65536) { LanWaitDrop(w); return; }
+                }
+                if (w.need > 0 && w.len >= w.need)
+                {
+                    if (!LanWaitRemove(w)) return;   // 刚好被断开了
+                    var pre = new byte[w.len];
+                    Buffer.BlockCopy(w.buf, 0, pre, 0, w.len);
+                    ThreadPool.QueueUserWorkItem(delegate { HandleClient(w.client, true, pre); });
+                    return;
+                }
+                if (w.len == w.buf.Length) Array.Resize(ref w.buf, Math.Max(w.buf.Length * 2, Math.Min(w.need, 200000)));
+                LanReceiveNext(w);
+            }
+            catch { LanWaitDrop(w); }   // 对方断开 / 被我们断开
+        }
+
+        private static void LanWaitSweep()
+        {
+            try
+            {
+                var old = new List<LanConn>();
+                lock (_lanWaiting)
+                {
+                    DateTime now = DateTime.UtcNow;
+                    foreach (var w in _lanWaiting) { double s = (now - w.at).TotalSeconds; if (s > LanWaitAllSeconds || (w.len == 0 && s > LanWaitFirstSeconds)) old.Add(w); }
+                    foreach (var w in old) _lanWaiting.Remove(w);
+                    if (_lanWaiting.Count == 0 && _lanWaitTimer != null) { _lanWaitTimer.Dispose(); _lanWaitTimer = null; }   // 没有在等的就不用一直查
+                }
+                foreach (var w in old) try { w.client.Close(); } catch { }
+            }
+            catch { }
+        }
+
+        private static void LanWaitClear()
+        {
+            List<LanConn> all;
+            lock (_lanWaiting) { all = _lanWaiting.ToList(); _lanWaiting.Clear(); }
+            foreach (var w in all) try { w.client.Close(); } catch { }
         }
 
         // === 请求检查（手机访问端口上的每个请求都走这里，代替 CheckRequestAllowed） ===
@@ -277,7 +385,7 @@ namespace TiefseeFilterApp
             lock (_lanLock)
             {
                 if (_lanKey.Length == 0 || DateTime.UtcNow > _lanCodeUntil || LanIpLockedLocked(ip)) return false;
-                if (FixedTimeEquals(k, _lanKey)) return true;
+                if (FixedTimeEquals(k, _lanKey)) { NewLanPairingLocked(_lanCodeUntil); return true; }   // 用过的当场作废、换一组新的，见 LanTryCode
                 LanNoteFailLocked(ip);
                 return false;
             }
@@ -298,11 +406,12 @@ namespace TiefseeFilterApp
                     return null;
                 }
                 _lanIpFails.Remove(ip ?? "");
+                NewLanPairingLocked(_lanCodeUntil);   // 在同一个锁里就换新码：以前等存完配置才作废，同一瞬间用同一个码发来的几个请求都能配上
             }
             return LanIssueDevice(ua);
         }
 
-        /// <summary>发一个新凭据给刚配对的手机；同时换一组配对码 / 二维码（用过的不能再用）。</summary>
+        /// <summary>发一个新凭据给刚配对的手机。用过的配对码 / 二维码在核对时就已经作废并换了新的（LanKeyOk / LanTryCode）。</summary>
         private static string LanIssueDevice(string ua)
         {
             string token = RandomToken(32);
@@ -319,8 +428,6 @@ namespace TiefseeFilterApp
             SaveConfig();
             lock (_lanLock)
             {
-                bool active = _lanCode.Length > 0 && DateTime.UtcNow < _lanCodeUntil;
-                if (active) NewLanPairingLocked(_lanCodeUntil); else { _lanCode = ""; _lanKey = ""; }
                 _lanPairSeq++; _lanLastPairName = dev.name;
             }
             LogInfo("手机访问：新配对了一台设备（" + dev.name + "）");
@@ -547,7 +654,7 @@ namespace TiefseeFilterApp
 <title>配对 · 扣扣米原图检索器</title><link rel='icon' href='/favicon.ico'>
 <style>
 body{margin:0;background:#13152c;color:#fff;font-family:'Noto Sans SC','MiSans',sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
-.box{background:#191b31;border:1px solid #22253f;border-radius:14px;padding:24px 20px;max-width:360px;width:100%;display:flex;flex-direction:column;gap:14px}
+.box{background:#191b31;border:1px solid #22253f;border-radius:14px;padding:24px 20px;max-width:360px;width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:14px}
 h1{margin:0;font-size:19px}p{margin:0;color:rgba(255,255,255,.7);font-size:14px;line-height:1.65}
 input{font:inherit;font-size:26px;letter-spacing:8px;text-align:center;background:#0e0f21;color:#fff;border:1px solid #22253f;border-radius:10px;padding:12px}
 input:focus{outline:none;border-color:#f5f3c2}
@@ -556,7 +663,7 @@ button{font:inherit;font-weight:700;font-size:16px;background:#f5f3c2;color:#0e0
 </style></head><body><div class='box'>
 <h1>和电脑配对</h1>
 " + (badKey ? "<p class='warn'>这个二维码已经用过或过期了。</p>" : "") + @"
-<p>在电脑上打开扣扣米原图检索器，点顶栏的「手机」→「手机访问…」，把上面显示的 <b>6 位配对码</b> 输在这里（也可以直接用手机相机扫那里的二维码）。</p>
+<p>在电脑上打开扣扣米原图检索器，点顶栏的「手机」→「手机访问」，把上面显示的 <b>6 位配对码</b> 输在这里（也可以直接用手机相机扫那里的二维码）。</p>
 <input id='c' inputmode='numeric' maxlength='6' autocomplete='one-time-code' placeholder='000000'>
 <button id='b'>配对</button><div class='err' id='e'></div>
 </div><script>

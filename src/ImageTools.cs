@@ -79,6 +79,7 @@ namespace TiefseeFilterApp
 
             string err = null;
             string dropFile = ClipboardFileFor(rec); // 粘贴出去的文件名按真实格式（GIF 动图不再是 .jpg）
+            if (_quietForTest) { if (bmp != null) bmp.Dispose(); LogInfo("（测试）不动剪贴板，要复制的是 " + dropFile); return new Dictionary<string, object> { { "ok", true }, { "with_bitmap", png != null } }; }
             try
             {
                 _uiForm.Invoke((MethodInvoker)delegate

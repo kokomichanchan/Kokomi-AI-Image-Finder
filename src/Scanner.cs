@@ -23,7 +23,8 @@ namespace TiefseeFilterApp
     internal static partial class Program
     {
         // === 扫描、无损去重与筛选 ===
-        private static void StartScan(string folder, bool recursive, bool enableStealth, bool fastAlphaOnly, bool dedupeOriThumb)
+        // onlyToken 不为 0 = 只在这期间没换过图库时才扫（后台自己重新扫描用）
+        private static void StartScan(string folder, bool recursive, bool enableStealth, bool fastAlphaOnly, bool dedupeOriThumb, int onlyToken = 0)
         {
             int token;
             WarmLibrary restore = null, stashed = null;
@@ -31,7 +32,9 @@ namespace TiefseeFilterApp
             _animCount = 0; _animDone = 0; _animTotal = 0; Interlocked.Increment(ref _animVersion); // 换图库：动图张数等识别完再显示
             lock (_stateLock)
             {
+                if (onlyToken != 0 && onlyToken != _scanToken) return;
                 _scanToken++; token = _scanToken;
+                _libOffline = false; _scanCutShort = false; _scanUnread = null; _unreadDirs = null; _unreadNoted = false;
                 // v3.4：切换图库时把刚才那个图库整理好的结果留在内存里 10 分钟；切回来直接显示，再在后台和文件夹对账
                 bool sameAsCurrent = SameLibrarySettings(_currentFolder, _currentRecursive, _currentStealth, _currentFastAlpha, _currentDedupe, folder, recursive, enableStealth, fastAlphaOnly, dedupeOriThumb);
                 var w = _warm;
@@ -43,7 +46,7 @@ namespace TiefseeFilterApp
                         stashed = new WarmLibrary
                         {
                             Folder = _currentFolder, Recursive = _currentRecursive, Stealth = _currentStealth, FastAlpha = _currentFastAlpha, Dedupe = _currentDedupe,
-                            Records = _records, ById = _recordsById, Known = _knownPaths, ByPath = _recByPath, ByMd5 = _recByMd5, Deduped = _dedupedCount, SavedAt = DateTime.UtcNow
+                            Records = _records, ById = _recordsById, Known = _knownPaths, ByPath = _recByPath, ByMd5 = _recByMd5, Deduped = _dedupedCount, ScanGen = _scanGen, SavedAt = DateTime.UtcNow
                         };
                         _warm = stashed;
                     }
@@ -55,7 +58,7 @@ namespace TiefseeFilterApp
                 ResetRecordIndexLocked();
                 if (restore != null)
                 {
-                    _records = restore.Records; _recordsById = restore.ById; _dedupedCount = restore.Deduped;
+                    _records = restore.Records; _recordsById = restore.ById; _dedupedCount = restore.Deduped; _scanGen = restore.ScanGen;
                     _knownPaths = restore.Known; _recByPath = restore.ByPath; _recByMd5 = restore.ByMd5;
                     _total = _done = _knownPaths.Count; // 和正常扫描一样：文件数
                     RecountStatsLocked();
@@ -72,6 +75,7 @@ namespace TiefseeFilterApp
             DateTime dummy;
             foreach (var k in _pendingImages.Keys.ToList()) _pendingImages.TryRemove(k, out dummy); // 切目录时丢弃旧目录的待收录新图（审查 S6）
             foreach (var k in _pendingDeletes.Keys.ToList()) _pendingDeletes.TryRemove(k, out dummy);
+            _newDirs.Clear(); _goneDirs.Clear();
             UpdateImageWatcher(folder, recursive, _config.auto_watch_images);
             if (stashed != null) ScheduleWarmRelease(stashed);
             if (restore != null)
@@ -90,8 +94,8 @@ namespace TiefseeFilterApp
         private sealed class WarmLibrary
         {
             public string Folder; public bool Recursive, Stealth, FastAlpha, Dedupe;
-            public List<ImageRecord> Records; public Dictionary<int, ImageRecord> ById; public HashSet<string> Known;
-            public Dictionary<string, ImageRecord> ByPath, ByMd5; public int Deduped; public DateTime SavedAt;
+            public List<ImageRecord> Records; public Dictionary<int, ImageRecord> ById; public PathSet Known;
+            public Dictionary<string, ImageRecord> ByPath, ByMd5; public int Deduped, ScanGen; public DateTime SavedAt;
         }
         private static WarmLibrary _warm;              // 在 _stateLock 内访问
         private static System.Threading.Timer _warmTimer;
@@ -143,22 +147,23 @@ namespace TiefseeFilterApp
                 ApplySourceArchive(snapshot);
                 lock (_stateLock) { if (token != _scanToken) return; RecountStatsLocked(); _dataVersion++; }
 
-                var files = EnumerateImagesSafe(folder, recursive);
-                HashSet<string> known;
+                var unread = new UnreadDirs(); var links = new DirLinks { Token = token };
+                var files = EnumerateImagesSafe(folder, recursive, unread, links);
+                if (unread.Root) { SetLibraryOffline(token, folder); return; } // 盘又不见了：先照原来的显示
+                PathSet known;
                 var recInfo = new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase); // 记录自己的修改时间和大小（别的图库这期间可能重读过同一个文件，比缓存更准）
                 lock (_stateLock)
                 {
                     if (token != _scanToken) return;
-                    known = new HashSet<string>(_knownPaths, StringComparer.OrdinalIgnoreCase);
+                    known = new PathSet(_knownPaths);
                     foreach (var r in _records) recInfo[r.path] = new long[] { r.mtime, r.size };
                 }
-                var onDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var onDisk = new PathSet();
                 DateTime ready = DateTime.UtcNow.AddSeconds(-10);
                 int added = 0, changed = 0, removed = 0;
                 var mine = new List<string>(); var mineDel = new List<string>();
-                lock (_cacheFileLock)
                 {
-                    var mem = EnsureCacheLoadedLocked();
+                    var table = LoadFileTable(false);
                     foreach (var fi in files)
                     {
                         onDisk.Add(fi.FullName);
@@ -166,14 +171,15 @@ namespace TiefseeFilterApp
                         long[] ri;
                         if (recInfo.TryGetValue(fi.FullName, out ri))
                         {
-                            if (ri[0] != fi.LastWriteTimeUtc.Ticks || ri[1] != fi.Length) { _pendingImages[fi.FullName] = ready; mine.Add(fi.FullName); changed++; }
+                            if (ri[0] != TicksOf(fi) || ri[1] != fi.Length) { _pendingImages[fi.FullName] = ready; mine.Add(fi.FullName); changed++; }
                             continue;
                         }
-                        CacheEntry ce; // 去重时被合并掉的副本没有记录：和缓存比
-                        if (!mem.TryGetValue(fi.FullName, out ce) || ce.t != fi.LastWriteTimeUtc.Ticks || ce.s != fi.Length) { _pendingImages[fi.FullName] = ready; mine.Add(fi.FullName); changed++; }
+                        FileRow row; // 去重时被合并掉的副本没有记录：和索引比
+                        if (!table.TryGet(PathKey(fi.FullName), out row) || row.T != TicksOf(fi) || row.S != fi.Length) { _pendingImages[fi.FullName] = ready; mine.Add(fi.FullName); changed++; }
                     }
                 }
-                foreach (string p in known) if (!onDisk.Contains(p)) { _pendingDeletes[p] = ready; mineDel.Add(p); removed++; }
+                int kept;
+                foreach (string p in MissingPaths(known, onDisk, unread, out kept)) { _pendingDeletes[p] = ready; mineDel.Add(p); removed++; }
                 bool switched;
                 lock (_stateLock) { switched = token != _scanToken; }
                 if (switched)
@@ -184,52 +190,131 @@ namespace TiefseeFilterApp
                     foreach (string k in mineDel) _pendingDeletes.TryRemove(k, out d);
                     return;
                 }
+                RememberUnread(unread); MergeSkippedDirs(folder, links);
+                NoteUnreadKept(kept, unread);
                 if (added + changed + removed > 0) FlushPendingImagesNow();
-                LogInfo("切回的图库后台核对完成：补收 " + added + "、重新读 " + changed + "、移除 " + removed + "，耗时 " + sw.ElapsedMilliseconds + " ms");
+                LogInfo("切回的图库后台核对完成：补收 " + added + "、重新读 " + changed + "、移除 " + removed + (kept > 0 ? "、暂时读不到先留着 " + kept : "") + "，耗时 " + sw.ElapsedMilliseconds + " ms");
             }
             catch (Exception ex) { LogError("切回图库后台核对", ex); }
         }
 
         private static string _scanError = ""; // 最近一次扫描失败的原因（/api/scan_status 返回，审查 S8）
 
+        /// <summary>列不出来的文件夹（盘没接上、网络断了、没有权限）：里面的图只是暂时看不到，不能当成已经删掉。</summary>
+        private sealed class UnreadDirs
+        {
+            internal bool Root;   // 整个图库都读不到
+            internal readonly List<string> Dirs = new List<string>();
+            internal int Skipped; // 读不了、没有列出来的单张图（路径太长）
+            internal int BadNames; // 名字以点或空格结尾的文件夹
+            private int _logged;
+            internal void Skip(string path, string why) { if (Interlocked.Increment(ref Skipped) <= 20) LogWarn("这张图没有列出来（" + why + "）：" + path); }
+            internal bool Covers(string path)
+            {
+                if (Root) return true;
+                foreach (string d in Dirs) if (path.Length > d.Length && path[d.Length] == '\\' && path.StartsWith(d, StringComparison.OrdinalIgnoreCase)) return true;
+                return false;
+            }
+            internal void Note(string root, string dir, Exception ex)
+            {
+                lock (Dirs)
+                {
+                    if (Root || Dirs.Contains(dir, StringComparer.OrdinalIgnoreCase)) return;
+                    if (dir.Length > root.Length && ex is DirectoryNotFoundException && Directory.Exists(root) && !Directory.Exists(dir)) return; // 图库还在、它不在了：正好这时被删掉了
+                    if (++_logged <= 20) LogWarn("枚举目录失败 " + dir + "：" + ex.Message);
+                    if (dir.Length <= root.Length) { Root = true; return; }
+                    if (ex is PathTooLongException) return;   // 路径太长，从来就没列出来过
+                    Dirs.Add(dir);
+                }
+            }
+        }
+
         /// <summary>
         /// 用 DirectoryInfo.EnumerateFiles 枚举：大小与修改时间直接来自目录列表，不再对每个文件单独查询属性
-        /// （实测 14.5 万个文件：4.5 秒 → 0.16 秒）。返回大小 > 0 的图片文件。
+        /// （实测 14.5 万个文件：4.5 秒 → 0.16 秒）。返回大小 > 0 的图片文件。列不出来的文件夹记在 unread 里，遇到的文件夹链接记在 links 里。
+        /// 扫描途中用户换了图库就停下来，返回的不完整：调用方要先核对 _scanToken 再用。
         /// </summary>
-        private static List<FileInfo> EnumerateImagesSafe(string folder, bool recursive)
+        private static List<FileInfo> EnumerateImagesSafe(string folder, bool recursive, UnreadDirs unread, DirLinks links)
         {
             // 先找出所有子文件夹（数量少），再多个文件夹同时列文件（v3.4：固态硬盘上快很多，QQ 图库按月份 / Ori / Thumb 正好分成几十个文件夹）
             var dirs = new List<DirectoryInfo>();
             var stack = new Stack<DirectoryInfo>();
-            stack.Push(new DirectoryInfo(folder));
-            while (stack.Count > 0)
+            var rootDir = new DirectoryInfo(folder);
+            stack.Push(rootDir);
+            // 文件夹链接（mklink /J、/D）放到最后看：真正的文件夹都走完了，才知道它指到的地方是不是已经列过。没有链接的图库不多花时间
+            var linked = new Queue<KeyValuePair<DirectoryInfo, string>>();                  // 链接 → 它自己所在的真正位置
+            string text = rootDir.FullName.TrimEnd('\\'), real = null, rootReal = null;     // 正在走的这一块（图库本身，或者一个链接）：图库里的写法 → 真正的位置
+            Dictionary<string, string> seen = null; int followed = 0;                       // 走过的：真正的位置 → 图库里的写法
+            while (true)
             {
-                var dir = stack.Pop();
-                dirs.Add(dir);
-                if (!recursive) continue;
-                try
+                while (stack.Count > 0)
                 {
-                    foreach (var sub in dir.EnumerateDirectories())
-                        if (!sub.Name.Equals(ViewDirName, StringComparison.OrdinalIgnoreCase) && !sub.Name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)) stack.Push(sub); // 图库是整个盘时不收回收站里的图
+                    if (links.Cancelled) return new List<FileInfo>();
+                    var dir = stack.Pop();
+                    if (seen != null)
+                    {
+                        string t = dir.FullName.TrimEnd('\\'), r = real + t.Substring(text.Length), shown;
+                        if (seen.TryGetValue(r, out shown)) { links.Skipped.Add(new KeyValuePair<string, string>(t, shown)); continue; }
+                        seen[r] = t;
+                    }
+                    dirs.Add(dir);
+                    if (!recursive) continue;
+                    try
+                    {
+                        foreach (var sub in dir.EnumerateDirectories())
+                        {
+                            if (sub.Name.Equals(ViewDirName, StringComparison.OrdinalIgnoreCase) || sub.Name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)) continue; // 图库是整个盘时不收回收站里的图
+                            if (HasBadDirName(sub.ToString() + "\\")) { if (Interlocked.Increment(ref unread.BadNames) <= 20) LogWarn("文件夹的名字以点或空格结尾，里面的图读不了：" + dir.FullName.TrimEnd('\\') + "\\" + sub); continue; }
+                            if (IsOwnThumbDir(sub.FullName)) { links.OwnThumbs = sub.FullName; continue; }
+                            if ((sub.Attributes & FileAttributes.ReparsePoint) == 0) { stack.Push(sub); continue; }
+                            if (real == null) { var rl = RealOf(rootDir.FullName); real = rootReal = rl != null && rl.Path.Length > 0 ? rl.Path : text; }
+                            linked.Enqueue(new KeyValuePair<DirectoryInfo, string>(sub, real + sub.FullName.TrimEnd('\\').Substring(text.Length)));
+                        }
+                    }
+                    catch (Exception ex) { unread.Note(rootDir.FullName, dir.FullName, ex); }
                 }
-                catch (Exception ex) { LogWarn("枚举目录失败 " + dir.FullName + "：" + ex.Message); }
+                if (linked.Count == 0) break;
+                links.Any = true;
+                if (seen == null)
+                {
+                    seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var d in dirs) { string t = d.FullName.TrimEnd('\\'); seen[real + t.Substring(text.Length)] = t; }
+                }
+                var next = linked.Dequeue(); string link = next.Key.FullName.TrimEnd('\\'), at; var loc = RealOf(link);
+                if (loc == null) { NoteUnreadLink(rootDir.FullName, next.Key, unread); continue; } // 指到的盘没接上、没有权限：里面的图先留着
+                string to = loc.Path.Length > 0 ? loc.Path : "id:" + loc.Id; // 没有盘符的盘问不出路径，按编号认
+                if (!seen.TryGetValue(to, out at) && loc.Path.Length == 0) at = dirs.Where(d => { var x = RealOf(d.FullName); return x != null && x.Id == loc.Id; }).Select(d => d.FullName.TrimEnd('\\')).FirstOrDefault();
+                if (at != null) { links.Skipped.Add(new KeyValuePair<string, string>(link, at)); continue; }
+                if (!to.Equals(next.Value, StringComparison.OrdinalIgnoreCase)) // 相等 = 不是链接，是云盘之类带同样标记的普通文件夹
+                {
+                    if (PathUnder(next.Value + "\\", to + "\\") || PathUnder(rootReal + "\\", to + "\\")) { LogInfo("文件夹链接绕回了上级，不往里走：" + link); continue; }
+                    if (++followed > 2000) { LogWarn("图库里的文件夹链接太多，后面的不再看"); break; }
+                    links.In.Add(new KeyValuePair<string, string>(link, to));
+                }
+                text = link; real = to; stack.Push(next.Key);
             }
+            if (links.Token != 0) RememberLinks(links); // 先开始监控链接里的变化，再列文件：中间来的新图不会漏
             var parts = new List<FileInfo>[dirs.Count];
             var po = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(8, Math.Max(2, Environment.ProcessorCount)) };
             Parallel.For(0, dirs.Count, po, i =>
             {
                 var local = new List<FileInfo>();
+                parts[i] = local;
+                if (links.Cancelled) return;
                 try
                 {
                     foreach (var fi in dirs[i].EnumerateFiles())
                     {
                         string ext = fi.Extension;
-                        if (!string.IsNullOrEmpty(ext) && ImageExts.Contains(ext) && fi.Length > 0 && !IsTrashed(fi.FullName)) local.Add(fi); // 在回收站里的不收
+                        if (string.IsNullOrEmpty(ext) || !ImageExts.Contains(ext) || fi.Length <= 0 || IsTrashed(fi.FullName)) continue; // 在回收站里的不收
+                        // 有问题的单张在这里就跳过，不能连累整个图库
+                        if (fi.FullName.Length >= 260) { unread.Skip(fi.FullName, "完整路径到了 260 个字，读不了"); continue; }
+                        local.Add(fi);
                     }
                 }
-                catch (Exception ex) { LogWarn("枚举目录失败 " + dirs[i].FullName + "：" + ex.Message); }
-                parts[i] = local;
+                catch (Exception ex) { unread.Note(rootDir.FullName, dirs[i].FullName, ex); }
             });
+            if (unread.Dirs.Count > 0 && !Directory.Exists(folder)) unread.Root = true; // 列到一半盘不见了
             int total = 0;
             foreach (var p in parts) total += p.Count;
             var list = new List<FileInfo>(total);
@@ -237,157 +322,27 @@ namespace TiefseeFilterApp
             return list;
         }
 
-        // ---------- 元数据缓存 ----------
-        // 常驻内存：首次用到时从 jsonl 读入一次，之后追加 / 压缩都同步更新内存，重扫不再重新解析整个文件。
-        // 所有读写都在 _cacheFileLock 内进行；扫描线程拿到的是副本，可无锁并发读取。
-        // 2026-12-02（审查 D1 / D3 / P2 / P4）：
-        //  · 读到一半出错 → 本次运行禁止压缩（只追加），绝不用不完整的内存覆盖整份缓存；
-        //  · 压缩改为写临时文件 + 原子替换，且只在重复行明显多时才做（以前只要 1 个新文件就重写 257MB）；
-        //  · 手写解析器载入（原 9~10 秒）。
-        private static Dictionary<string, CacheEntry> _cacheMem;
-        private static bool _cacheLoadIncomplete = false; // 载入不完整：禁止压缩
-        private static int _cacheLoadedCount = 0;         // 载入时的条目数（压缩前的安全检查）
-        private static long _cacheFileLines = 0;          // 文件里的行数（含被覆盖的旧行），用于判断是否值得压缩
-
-        private static Dictionary<string, CacheEntry> EnsureCacheLoadedLocked()
+        /// <summary>
+        /// 路径里有名字以点或空格结尾的文件夹（别的系统打的压缩包里会有，如「画集.」）。系统会把结尾的点和空格去掉再找，
+        /// 读到、删到的是旁边那个「画集」里的同名图，所以这种文件夹整个不收。
+        /// </summary>
+        private static bool HasBadDirName(string path)
         {
-            if (_cacheMem != null) return _cacheMem;
-            var sw = Stopwatch.StartNew();
-            var dict = new Dictionary<string, CacheEntry>(400000, StringComparer.OrdinalIgnoreCase);
-            int bad = 0, fallback = 0; long lines = 0;
-            string loadPath = CachePath;
-            // 正式缓存不存在但上次压缩留下了完整的 .tmp（替换前被结束）：用它
-            if (!File.Exists(loadPath) && File.Exists(CachePath + ".tmp"))
-            {
-                try { File.Move(CachePath + ".tmp", CachePath); LogWarn("缓存文件缺失，已用上次压缩留下的临时文件恢复"); } catch (Exception ex) { LogError("用临时文件恢复缓存失败", ex); loadPath = CachePath + ".tmp"; }
-            }
-            if (File.Exists(loadPath))
-            {
-                JavaScriptSerializer jss = null;
-                var sb = new StringBuilder(256);
-                try
-                {
-                    using (var fs = new FileStream(loadPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20))
-                    using (var reader = new StreamReader(fs, Encoding.UTF8, true, 1 << 20))
-                    {
-                        string line;
-                        while ((line = reader.ReadLine()) != null)
-                        {
-                            if (line.Length == 0) continue;
-                            lines++;
-                            CacheEntry ce = null;
-                            try { ce = ParseCacheLineFast(line, sb); } catch { ce = null; }
-                            if (ce == null && !string.IsNullOrWhiteSpace(line))
-                            {
-                                try
-                                {
-                                    if (jss == null) jss = NewJson();
-                                    ce = jss.Deserialize<CacheEntry>(line);
-                                    if (ce != null) { fallback++; if (ce.src == null) ce.src = "none"; if (ce.mdl == null) ce.mdl = ""; if (ce.pr == null) ce.pr = ""; if (ce.qq == null) ce.qq = ""; ce.src = string.Intern(ce.src); }
-                                }
-                                catch { bad++; }
-                            }
-                            if (ce != null && !string.IsNullOrEmpty(ce.p)) dict[ce.p] = ce;
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _cacheLoadIncomplete = true;
-                    LogError("读取缓存文件中途出错（已读 " + dict.Count + " 条），本次运行只追加、不压缩，以免覆盖完整缓存", ex);
-                    AddDataWarning("cache", "缓存文件没能完整读取（可能被其它程序占用），本次运行部分图片会重新解析；缓存文件本身不会被覆盖。");
-                }
-            }
-            _cacheMem = dict;
-            _cacheLoadedCount = dict.Count;
-            _cacheFileLines = lines;
-            LogInfo("缓存已载入内存：" + dict.Count + " 条（文件 " + lines + " 行" + (fallback > 0 ? "，兜底解析 " + fallback : "") + (bad > 0 ? "，跳过损坏行 " + bad : "") + "），耗时 " + sw.ElapsedMilliseconds + " ms，托管内存 " + (GC.GetTotalMemory(false) >> 20) + " MB");
-            return dict;
+            return path.IndexOf(".\\", StringComparison.Ordinal) >= 0 || path.IndexOf(" \\", StringComparison.Ordinal) >= 0;
         }
 
-        /// <summary>返回缓存副本（首次调用时才读文件）。</summary>
-        private static Dictionary<string, CacheEntry> LoadCache()
+        private static void NoteUnreadLink(string root, DirectoryInfo link, UnreadDirs unread)
         {
-            lock (_cacheFileLock) { return new Dictionary<string, CacheEntry>(EnsureCacheLoadedLocked(), StringComparer.OrdinalIgnoreCase); }
+            Exception why = new IOException("查不到这个文件夹链接指到哪里");
+            try { using (var en = link.EnumerateFileSystemInfos().GetEnumerator()) en.MoveNext(); } catch (Exception ex) { why = ex; }
+            unread.Note(root, link.FullName, why);
         }
 
-        private static void AppendCacheEntries(IEnumerable<CacheEntry> entries)
+        /// <summary>文件的修改时间。写坏了的（公元 9999 年以后，解压或拷贝出错会这样）系统函数会报错：当成 1601 年，图照样能看，不连累整个图库。</summary>
+        private static long TicksOf(FileInfo fi)
         {
-            var list = entries.Where(ce => ce != null && !string.IsNullOrEmpty(ce.p)).ToList();
-            if (list.Count == 0) return;
-            lock (_cacheFileLock)
-            {
-                var mem = EnsureCacheLoadedLocked();
-                var sb = new StringBuilder(512);
-                try
-                {
-                    // 上次被强制结束时最后一行可能没写完（没有换行）：先补一个换行，避免新行接在半截行后面一起损坏
-                    bool needNewline = !EndsWithNewline(CachePath);
-                    using (var fs = new FileStream(CachePath, FileMode.Append, FileAccess.Write, FileShare.Read, 65536))
-                    using (var sw = new StreamWriter(fs, new UTF8Encoding(false)))
-                    {
-                        if (needNewline) sw.WriteLine();
-                        foreach (var ce in list) sw.WriteLine(SerializeCacheEntry(ce, sb));
-                    }
-                    _cacheFileLines += list.Count;
-                }
-                catch (Exception ex) { LogError("追加缓存失败", ex); }
-                foreach (var ce in list) mem[ce.p] = ce;
-            }
-        }
-
-        private static bool EndsWithNewline(string path)
-        {
-            try
-            {
-                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                {
-                    if (fs.Length == 0) return true;
-                    fs.Seek(-1, SeekOrigin.End);
-                    return fs.ReadByte() == '\n';
-                }
-            }
-            catch { return true; }
-        }
-
-        /// <summary>重复行（被新结果覆盖的旧行）超过 30% 或 5 万行时才压缩。</summary>
-        private static void MaybeCompactCacheFile()
-        {
-            long lines; int count;
-            lock (_cacheFileLock) { EnsureCacheLoadedLocked(); lines = _cacheFileLines; count = _cacheMem.Count; }
-            long waste = lines - count;
-            if (waste > 50000 || waste > count * 0.3) CompactCacheFile();
-        }
-
-        /// <summary>把内存中的最新缓存整体重写为 jsonl（去掉被覆盖的旧行）：写临时文件、刷盘、原子替换。返回是否写成功。</summary>
-        private static bool CompactCacheFile()
-        {
-            lock (_cacheFileLock)
-            {
-                var mem = EnsureCacheLoadedLocked();
-                if (_cacheLoadIncomplete) { LogWarn("缓存载入不完整，跳过压缩"); return false; }
-                if (mem.Count < _cacheLoadedCount) { LogWarn("内存缓存条数（" + mem.Count + "）少于载入时（" + _cacheLoadedCount + "），拒绝压缩"); return false; }
-                string tmp = CachePath + ".tmp";
-                var sw0 = Stopwatch.StartNew();
-                var sb = new StringBuilder(512);
-                try
-                {
-                    using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
-                    {
-                        using (var sw = new StreamWriter(fs, new UTF8Encoding(false), 1 << 20))
-                        {
-                            foreach (var ce in mem.Values) sw.WriteLine(SerializeCacheEntry(ce, sb));
-                            sw.Flush();
-                            fs.Flush(true);
-                        }
-                    }
-                    ReplaceFileAtomic(tmp, CachePath, false);
-                    _cacheFileLines = mem.Count;
-                    LogInfo("缓存文件已压缩：" + mem.Count + " 条，耗时 " + sw0.ElapsedMilliseconds + " ms");
-                    return true;
-                }
-                catch (Exception ex) { LogError("压缩缓存文件失败（原缓存文件未改动）", ex); return false; }
-            }
+            try { return fi.LastWriteTimeUtc.Ticks; }
+            catch (ArgumentOutOfRangeException) { return DateTime.FromFileTimeUtc(0).Ticks; }
         }
 
         // ---------- 记录构建 ----------
@@ -456,28 +411,34 @@ namespace TiefseeFilterApp
         private static ImageRecord NewRecordFromCache(FileInfo fi, CacheEntry ce, string qq)
         {
             ce = TomatoCe(fi.FullName, ce); // 混淆图：原文件里读不出参数、还原后读得出的，按还原后的算
+            var r = NewRecordBase(fi, qq);
+            r.tomatoMeta = ce.tomato;
+            SetRecordText(r, ce.src, ce.mdl, ce.pr ?? "");
+            if (!ce.tomato && ce.promptKey != 0) r.KeepPromptInDb(PathKey(r.path)); // 就是从库里读出来的
+            return r;
+        }
+
+        private static ImageRecord NewRecordBase(FileInfo fi, string qq)
+        {
             var r = new ImageRecord
             {
-                path = string.Equals(ce.p, fi.FullName, StringComparison.Ordinal) ? ce.p : fi.FullName, // 与缓存共用同一个路径字符串
-                name = fi.Name, sender_qq = string.IsNullOrEmpty(qq) ? "" : string.Intern(qq),
-                origin_tag = string.Intern(GetOriginTag(fi.FullName)), mtime = fi.LastWriteTimeUtc.Ticks, size = fi.Length
+                path = fi.FullName, name = fi.Name, sender_qq = string.IsNullOrEmpty(qq) ? "" : string.Intern(qq),
+                origin_tag = string.Intern(GetOriginTag(fi.FullName)), mtime = TicksOf(fi), size = fi.Length
             };
-            r.md5 = ExtractNtqqMd5Key(r.path); r.tomatoMeta = ce.tomato;
-            string pr = ce.pr ?? "";
-            if (ce.lower != null && ReferenceEquals(ce.lowerFor, pr))
-            {
-                // 这条缓存上次已经整理过搜索文本：直接用（v3.4，33 万张图省约 1 秒）
-                r.source = string.Intern(string.IsNullOrEmpty(ce.src) ? "none" : ce.src);
-                string model = ce.mdl ?? "";
-                r.model = model.Length == 0 ? "" : string.Intern(model);
-                r.model_lower = model.Length == 0 ? "" : string.Intern(LowerShared(model));
-                r.prompt = pr; r.prompt_lower = ce.lower; r.neg_start = ce.negStart;
-            }
-            else
-            {
-                SetRecordText(r, ce.src, ce.mdl, pr);
-                ce.lower = r.prompt_lower; ce.negStart = r.neg_start; ce.lowerFor = pr;
-            }
+            r.md5 = ExtractNtqqMd5Key(r.path);
+            return r;
+        }
+
+        /// <summary>扫描时命中索引的图：提示词先不读，wantPrompt = true 的回头由 FillPrompts 一起补。</summary>
+        private static ImageRecord NewRecordFromRow(FileInfo fi, FileRow row, string qq, out bool wantPrompt)
+        {
+            wantPrompt = false;
+            var tm = row.Src == 0 ? TomatoMetaFor(fi.FullName, row.T, row.S) : null;
+            if (tm != null) return NewRecordFromCache(fi, tm, qq);
+            var r = NewRecordBase(fi, qq);
+            r.source = SrcOf(row.Src); r.model = StrOf(row.Mdl); // 都是共用的字符串
+            if (r.model.Length > 0) r.model_lower = string.Intern(LowerShared(r.model));
+            wantPrompt = row.Pk != 0;
             return r;
         }
 
@@ -486,7 +447,7 @@ namespace TiefseeFilterApp
             var r = new ImageRecord
             {
                 path = fi.FullName, name = fi.Name, sender_qq = string.IsNullOrEmpty(qq) ? "" : string.Intern(qq),
-                origin_tag = string.Intern(GetOriginTag(fi.FullName)), mtime = fi.LastWriteTimeUtc.Ticks, size = fi.Length
+                origin_tag = string.Intern(GetOriginTag(fi.FullName)), mtime = TicksOf(fi), size = fi.Length
             };
             r.md5 = ExtractNtqqMd5Key(r.path);
             SetRecordText(r, meta.Source, meta.Model, meta.Prompt);
@@ -498,13 +459,16 @@ namespace TiefseeFilterApp
             return r;
         }
 
-        /// <summary>缓存是否可直接使用（文件未变且解析版本够新）。</summary>
+        /// <summary>索引里的结果是否可直接使用（文件未变且解析版本够新）。</summary>
         private static bool IsCacheHit(CacheEntry ce, long ticks, long size, int targetCacheVer)
         {
-            if (ce == null || ce.t != ticks || ce.s != size) return false;
-            if (ce.src == "none") return NoneMode(ce.v) >= targetCacheVer; // 用旧识别方法判的「无数据」照用，图库能用了以后在后台重查（MetaRecheck.cs）
+            return ce != null && ce.t == ticks && ce.s == size && IsParsedEnough(ce.src, ce.v, ce.mv, targetCacheVer);
+        }
+        private static bool IsParsedEnough(string src, int v, int mv, int targetCacheVer)
+        {
+            if (src == "none") return NoneMode(v) >= targetCacheVer; // 用旧识别方法判的「无数据」照用，图库能用了以后在后台重查（MetaRecheck.cs）
             // 解析版本 5 只改了 NovelAI、6 只改了「其它AI」的写法：没改到的来源旧记录照用，不必重新读
-            return ce.mv >= (ce.src == "comfyui" ? 3 : ce.src == "novelai" ? 5 : CurrentModelVer);
+            return mv >= (src == "comfyui" ? 3 : src == "novelai" ? 5 : CurrentModelVer);
         }
 
         private static void RunScan(int token, string folder, bool recursive, bool enableStealth, bool fastAlphaOnly, bool dedupeOriThumb)
@@ -514,9 +478,19 @@ namespace TiefseeFilterApp
             {
                 // 映射表、缓存、来源档案与目录枚举互不依赖：并行做（重启后可用时间主要花在这几步，审查 P2）
                 var qqMapTask = Task.Factory.StartNew(() => LoadQqMap(folder));
-                var cacheTask = Task.Factory.StartNew(() => LoadCache());
+                var cacheTask = Task.Factory.StartNew(() => LoadFileTable(false));
                 var srcTask = Task.Factory.StartNew(() => { lock (_srcLock) { EnsureSourcesLoadedLocked(); } });
-                var fileInfos = EnumerateImagesSafe(folder, recursive);
+                var unread = new UnreadDirs(); var links = new DirLinks { Token = token };
+                var fileInfos = EnumerateImagesSafe(folder, recursive, unread, links);
+                if (token != _scanToken) return; // 列到一半用户换了图库
+                if (unread.Root)
+                {
+                    // 刚要扫描图库就读不到了（盘掉线、文件夹打不开）：说明原因，恢复后自动重新扫描
+                    lock (_stateLock) { if (token != _scanToken) return; _scanning = false; _scanCutShort = true; _scanError = "图库文件夹现在读不到，恢复后再点「扫描 / 刷新」"; _dataVersion++; }
+                    SetLibraryOffline(token, folder);
+                    return;
+                }
+                RememberUnread(unread);
                 long enumMs = scanWatch.ElapsedMilliseconds;
                 var lap = new StringBuilder();   // 各步骤耗时，写进「扫描完成」日志，方便找慢在哪
                 long lapAt = enumMs;
@@ -525,7 +499,7 @@ namespace TiefseeFilterApp
                     // 按修改时间新→旧：先把时间取成数组再排序（以前在比较函数里反复读 FileInfo.LastWriteTimeUtc，65 万个文件要 2 秒）
                     var arr = fileInfos.ToArray();
                     var keys = new long[arr.Length];
-                    for (int i = 0; i < arr.Length; i++) keys[i] = -arr[i].LastWriteTimeUtc.Ticks;   // 取负数 = 升序排出来就是新→旧
+                    for (int i = 0; i < arr.Length; i++) keys[i] = -TicksOf(arr[i]);   // 取负数 = 升序排出来就是新→旧
                     Array.Sort(keys, arr);
                     fileInfos = new List<FileInfo>(arr);
                 }
@@ -540,55 +514,61 @@ namespace TiefseeFilterApp
                 int targetCacheVer = GetTargetCacheVer(enableStealth, fastAlphaOnly);
                 var results = new ImageRecord[fileInfos.Count];
                 var needParse = new bool[fileInfos.Count];
+                var keyOf = new long[fileInfos.Count]; // 每个文件路径的 64 位指纹
+                var want = new Dictionary<long, ImageRecord>(); // 有提示词的
                 var emptyChunks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
                 // 缓存命中的记录构建是纯 CPU 计算、彼此独立：分块并行（65 万个文件单线程要 9 秒多）
                 if (fileInfos.Count > 0) // 空文件夹：Partitioner 不接受 0 个，会报错中断，张数停在上一个图库
                 Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, fileInfos.Count, 4096), delegate(Tuple<int, int> range)
                 {
-                    int hits = 0;
+                    int hits = 0; var wantHere = new List<KeyValuePair<long, ImageRecord>>();
                     for (int i = range.Item1; i < range.Item2; i++)
                     {
                         var fi = fileInfos[i];
-                        CacheEntry ce;
-                        cache.TryGetValue(fi.FullName, out ce);
-                        if (IsCacheHit(ce, fi.LastWriteTimeUtc.Ticks, fi.Length, targetCacheVer))
+                        long k = keyOf[i] = PathKey(fi.FullName); FileRow row;
+                        if (cache.TryGet(k, out row) && row.T == TicksOf(fi) && row.S == fi.Length && IsParsedEnough(SrcOf(row.Src), row.V, row.Mv, targetCacheVer))
                         {
-                            string qq = ce.qq ?? "";
+                            string qq = StrOf(row.Qq); bool wantPrompt;
                             if (qqMap.Count > 0) { string mapped = ResolveSenderQq(fi.FullName, emptyChunks, qqMap); if (!string.IsNullOrEmpty(mapped)) qq = mapped; }
-                            results[i] = NewRecordFromCache(fi, ce, qq);
+                            results[i] = NewRecordFromRow(fi, row, qq, out wantPrompt);
+                            if (wantPrompt) wantHere.Add(new KeyValuePair<long, ImageRecord>(k, results[i]));
                             hits++;
                         }
                         else needParse[i] = true;
                     }
+                    if (wantHere.Count > 0) lock (want) foreach (var kv in wantHere) want[kv.Key] = kv.Value;
                     Interlocked.Add(ref _done, hits);
                 });
                 var toParse = new List<int>();
                 for (int i = 0; i < needParse.Length; i++) if (needParse[i]) toParse.Add(i);
                 mark("建记录");
+                FillPrompts(want, cache.WithPrompt); want = null;
+                mark("读提示词");
                 srcTask.Wait();
                 mark("等来源档案");
 
-                var allNewEntries = new ConcurrentBag<CacheEntry>();
                 var pendingCheckpoint = new List<CacheEntry>();
                 object ckLock = new object();
-                int readFailed = 0;
+                int readFailed = 0, notSaved = 0, broken = 0;
+                var failed = new List<string>(); // 这次没读出来的
 
                 if (toParse.Count > 0)
                 {
                     var po = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(8, Math.Max(2, Environment.ProcessorCount)) };
-                    Parallel.ForEach(toParse, po, delegate(int idx)
+                    Action<int> parse = delegate(int idx)
                     {
-                        if (token != _scanToken) return;
                         var fi = fileInfos[idx];
                         var meta = ClassifyMetadata(fi.FullName, enableStealth, fastAlphaOnly);
 
-                        CacheEntry oldCe;
-                        bool hasOld = cache.TryGetValue(fi.FullName, out oldCe) && oldCe.t == fi.LastWriteTimeUtc.Ticks && oldCe.s == fi.Length;
+                        FileRow oldRow; CacheEntry oldCe = null;
+                        bool hasOld = (meta.ReadFailed || meta.Source == "none") && cache.TryGet(keyOf[idx], out oldRow) && oldRow.T == TicksOf(fi) && oldRow.S == fi.Length;
+                        if (hasOld) hasOld = (oldCe = CacheGet(fi.FullName)) != null;
                         if (meta.ReadFailed)
                         {
                             // 读不了（被占用等）：有旧缓存就先用旧结果显示，都不写缓存，下次扫描 / 监控再读（审查 D9）
                             Interlocked.Increment(ref readFailed);
+                            lock (failed) failed.Add(fi.FullName);
                             if (hasOld) { results[idx] = NewRecordFromCache(fi, oldCe, oldCe.qq); }
                             else results[idx] = NewRecordFromMeta(fi, meta, ResolveSenderQq(fi.FullName, meta.Chunks, qqMap));
                             Interlocked.Increment(ref _done);
@@ -605,10 +585,9 @@ namespace TiefseeFilterApp
                         results[idx] = NewRecordFromMeta(fi, meta, qq);
                         var ce = new CacheEntry
                         {
-                            p = fi.FullName, t = fi.LastWriteTimeUtc.Ticks, s = fi.Length,
+                            p = fi.FullName, t = TicksOf(fi), s = fi.Length,
                             v = targetCacheVer + MetaAlgoStep, mv = CurrentModelVer, src = meta.Source, mdl = meta.Model, pr = meta.Prompt, qq = qq
                         };
-                        allNewEntries.Add(ce);
 
                         List<CacheEntry> toFlush = null;
                         lock (ckLock)
@@ -616,22 +595,31 @@ namespace TiefseeFilterApp
                             pendingCheckpoint.Add(ce);
                             if (pendingCheckpoint.Count >= CheckpointInterval) { toFlush = new List<CacheEntry>(pendingCheckpoint); pendingCheckpoint.Clear(); }
                         }
-                        if (toFlush != null) AppendCacheEntries(toFlush);
+                        if (toFlush != null && !AppendCacheEntries(toFlush)) Interlocked.Exchange(ref notSaved, 1);
                         Interlocked.Increment(ref _done);
+                    };
+                    Parallel.ForEach(toParse, po, delegate(int idx)
+                    {
+                        if (token != _scanToken) return;
+                        try { parse(idx); }
+                        catch (Exception ex) // 一张出错只跳过这一张
+                        {
+                            results[idx] = null; Interlocked.Increment(ref _done);
+                            if (Interlocked.Increment(ref broken) <= 5) LogError("处理这张图时出错，先跳过 " + fileInfos[idx].FullName, ex);
+                        }
                     });
                 }
 
                 List<CacheEntry> leftover = null;
                 lock (ckLock) { if (pendingCheckpoint.Count > 0) { leftover = new List<CacheEntry>(pendingCheckpoint); pendingCheckpoint.Clear(); } }
-                if (leftover != null) AppendCacheEntries(leftover);
+                if (leftover != null && !AppendCacheEntries(leftover)) notSaved = 1;
                 if (token != _scanToken) return;
 
-                // 新条目已随检查点追加进文件与内存；只有重复行多到一定程度才整体压缩（审查 P4）
-                if (allNewEntries.Count > 0) MaybeCompactCacheFile();
+                // 新读出来的已经记进库里：提示词原文不再留在内存（没写成功的话照旧留着）
+                if (notSaved == 0) foreach (int i in toParse) if (results[i] != null && !results[i].tomatoMeta) results[i].KeepPromptInDb(keyOf[i]);
                 mark("解析新图");
 
-                var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < results.Length; i++) if (results[i] != null) known.Add(results[i].path);
+                var known = new PathSet(keyOf.Where((k, i) => results[i] != null));
 
                 int deduped = 0;
                 List<ImageRecord> finalList;
@@ -645,6 +633,7 @@ namespace TiefseeFilterApp
                 mark("去重");
                 ApplySourceArchive(finalList); // 首发者 / 昵称 / 群（档案优先于旧映射）
                 mark("来源档案");
+                MergeSkippedDirs(folder, links);
                 PhPrewarm(finalList); // 过滤规则先判完再给网页用，免得第一次翻页时等
                 mark("过滤规则");
                 var byId = new Dictionary<int, ImageRecord>(finalList.Count);
@@ -653,17 +642,30 @@ namespace TiefseeFilterApp
                 lock (_stateLock)
                 {
                     if (token != _scanToken) return;
-                    _records = finalList; _recordsById = byId; _dedupedCount = deduped;
+                    _records = finalList; _recordsById = byId; _dedupedCount = deduped; _scanGen = ++_scanGenSeq;
                     _knownPaths = known;
                     RebuildRecordIndexLocked();
                     RecountStatsLocked();
                     _scanning = false; _dataVersion++;
                 }
                 mark("建索引");
+                if (unread.Dirs.Take(200).Any(d => AnyFilesUnder(d + "\\"))) // 以前在里面读到过图的才说（系统自己的文件夹一直打不开，不用说）
+                {
+                    _unreadNoted = true;
+                    _lastSyncNotice = "有 " + unread.Dirs.Count + " 个文件夹暂时打不开，里面的图没列出来，能打开后" + (_config.auto_watch_images ? "会自动补上" : "再点一次「扫描 / 刷新」");
+                }
+                else if (unread.Skipped + broken > 0) _lastSyncNotice = "有 " + (unread.Skipped + broken) + " 张图读不了，没有列出来（多半是文件夹套得太深、完整路径太长）";
+                else if (unread.BadNames > 0) _lastSyncNotice = "有 " + unread.BadNames + " 个文件夹的名字以点或空格结尾，Windows 打不开，里面的图没有列出来";
+                if (failed.Count > 0 && _config.auto_watch_images && (Volatile.Read(ref _watchLost) == 1 || !Directory.Exists(folder)))
+                {
+                    // 扫描到一半盘掉线了：回来后把没读出来的再读一遍
+                    lock (_stateLock) { if (token == _scanToken) _scanUnread = failed; }
+                    if (Volatile.Read(ref _watchLost) == 0 && token == _scanToken) WatchLost(0);
+                }
                 if (readFailed > 0) LogWarn("扫描时有 " + readFailed + " 个文件暂时读不了（可能正被 QQ 写入），未写入缓存，下次再读");
                 double secs = scanWatch.Elapsed.TotalSeconds;
                 // 扫描时的 65 万个 FileInfo 等临时对象此刻全部成了垃圾：回收一次并压缩大对象堆，把内存还给系统（审查 P1）
-                fileInfos = null; results = null; cache = null; known = null;
+                fileInfos = null; results = null; cache = null; cacheTask = null; known = null; keyOf = null;
                 long liveMb = GC.GetTotalMemory(false) >> 20;
                 ScheduleCompactingGc(totalFiles);
                 mark("回收内存");
@@ -678,7 +680,8 @@ namespace TiefseeFilterApp
             catch (Exception ex)
             {
                 LogError("扫描失败 " + folder, ex);
-                lock (_stateLock) { if (token == _scanToken) { _scanning = false; _scanError = "扫描失败：" + ex.Message; _dataVersion++; } }
+                var inner = ex is AggregateException ? ((AggregateException)ex).Flatten().InnerExceptions.FirstOrDefault() ?? ex : ex; // 几个线程一起做的，外层只有一句「发生一个或多个错误」
+                lock (_stateLock) { if (token == _scanToken) { _scanning = false; _scanError = "扫描失败：" + inner.GetBaseException().Message; _dataVersion++; } }
             }
         }
 
@@ -716,13 +719,13 @@ namespace TiefseeFilterApp
         }
 
         // ---------- 当前列表的索引（新图监控增量更新用，审查 P3）----------
-        private static HashSet<string> _knownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 本目录扫描到的全部文件（含去重时被合并掉的副本）
+        private static PathSet _knownPaths = new PathSet(); // 本目录扫描到的全部文件（含去重时被合并掉的副本）
         private static Dictionary<string, ImageRecord> _recByPath = new Dictionary<string, ImageRecord>(StringComparer.OrdinalIgnoreCase);
         private static Dictionary<string, ImageRecord> _recByMd5 = new Dictionary<string, ImageRecord>(StringComparer.OrdinalIgnoreCase);
 
         private static void ResetRecordIndexLocked()
         {
-            _knownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            _knownPaths = new PathSet();
             _recByPath = new Dictionary<string, ImageRecord>(StringComparer.OrdinalIgnoreCase);
             _recByMd5 = new Dictionary<string, ImageRecord>(StringComparer.OrdinalIgnoreCase);
             _reuseIdByMd5.Clear(); _reuseIdByPath.Clear();

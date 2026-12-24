@@ -56,12 +56,12 @@ namespace TiefseeFilterApp
         {
             lock (_rcRunLock)
             {
-                string folder; bool recursive, stealth, fast; List<string> paths;
+                string folder; bool recursive, stealth, fast; PathSet paths;
                 lock (_stateLock)
                 {
                     if (my != _rcToken || _scanning || string.IsNullOrEmpty(_currentFolder)) return;
                     folder = _currentFolder.TrimEnd('\\'); recursive = _currentRecursive; stealth = _currentStealth; fast = _currentFastAlpha;
-                    paths = _knownPaths.ToList();
+                    paths = new PathSet(_knownPaths);
                 }
                 if (!stealth) return; // 关掉了隐写识别：等打开后再说
                 var st = LoadRecheckState();
@@ -72,17 +72,21 @@ namespace TiefseeFilterApp
 
                 int ver = GetTargetCacheVer(stealth, fast) + MetaAlgoStep;
                 var todo = new List<CacheEntry>();
-                lock (_cacheFileLock)
+                bool read = IxReadParallel("找要重查的图", 8, (db, lo, hi, i) =>
                 {
-                    var mem = EnsureCacheLoadedLocked();
-                    foreach (string p in paths)
+                    var mine = new List<CacheEntry>();
+                    var q = db.Cached("SELECT " + FileCols + ",f FROM files WHERE k BETWEEN ? AND ? AND t<? AND (src=0 AND v<? OR src<>0 AND mv<?)");
+                    q.Bind(1, lo).Bind(2, hi).Bind(3, lib.upto).Bind(4, CacheVerNoStealth + MetaAlgoStep).Bind(5, CurrentModelVer);
+                    while (q.Step())
                     {
-                        CacheEntry ce;
-                        if (!mem.TryGetValue(p, out ce) || ce.t >= lib.upto || p.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) continue;
-                        if (ce.src == "none") { if (ce.v < CacheVerNoStealth + MetaAlgoStep) todo.Add(ce); }
-                        else if (ce.mv < CurrentModelVer && (ce.pr ?? "").IndexOf("\\u", StringComparison.Ordinal) >= 0) todo.Add(ce); // 中文写成 最 这种的也重读
+                        var r = ReadFileRow(q); string f = q.Text(11);
+                        if (!paths.Contains(r.K) || f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (r.Src != 0 && (PromptOf(db, r.K) ?? "").IndexOf("\\u", StringComparison.Ordinal) < 0) continue; // 中文写成 最 这种的也重读
+                        mine.Add(new CacheEntry { p = JoinDir(DirOf(r.D), f), t = r.T, s = r.S, v = r.V, mv = r.Mv, src = SrcOf(r.Src), mdl = StrOf(r.Mdl), qq = StrOf(r.Qq) });
                     }
-                }
+                    lock (todo) todo.AddRange(mine);
+                });
+                if (!read) return; // 没读全：下次再查，不能记成「都查过了」
                 if (todo.Count == 0) { lib.done = true; SaveRecheckState(st); return; }
                 todo.Sort((a, b) => b.t.CompareTo(a.t));
                 _rcTotal = todo.Count; _rcDone = 0; _rcFound = 0; _rcRunning = true;
@@ -104,14 +108,16 @@ namespace TiefseeFilterApp
                             try
                             {
                                 var fi = new FileInfo(ce.p);
-                                if (!fi.Exists || fi.LastWriteTimeUtc.Ticks != ce.t || fi.Length != ce.s) return; // 变了 / 没了：扫描和新图监控会处理
+                                if (!fi.Exists || TicksOf(fi) != ce.t || fi.Length != ce.s) return; // 变了 / 没了：扫描和新图监控会处理
                                 var meta = ClassifyMetadata(ce.p, true, fast);
-                                if (meta.ReadFailed || meta.Source == "none" || (meta.Source == ce.src && meta.Prompt == (ce.pr ?? "") && meta.Model == (ce.mdl ?? ""))) return;
+                                if (meta.ReadFailed || meta.Source == "none") return;
+                                if (meta.Source == ce.src && meta.Model == (ce.mdl ?? "")) { var old = CacheGet(ce.p); if (old != null && meta.Prompt == (old.pr ?? "")) return; }
                                 var ne = new CacheEntry { p = ce.p, t = ce.t, s = ce.s, v = ver, mv = CurrentModelVer, src = meta.Source, mdl = meta.Model, pr = meta.Prompt, qq = ce.qq };
                                 lock (found) found.Add(ne);
                             }
                             catch (Exception) { } // 单张读不了：跳过
                         });
+                        if (!CanListDir(folder + "\\")) { stopped = true; break; } // 查的时候硬盘断开了：这一批不算查过，下次再查
                         Interlocked.Add(ref _rcDone, end - i);
                         if (found.Count > 0)
                         {
@@ -120,7 +126,6 @@ namespace TiefseeFilterApp
                             foreach (var ne in found) _pendingImages[ne.p] = ready;
                             _rcFound += found.Count;
                             FlushPendingImagesNow();
-                            _simGlobalDirty = _simGlobalMust = true;
                         }
                         // 同一时间戳的文件可能跨两批：记到下一批第一张的时间之后，宁可多查几张
                         lib.upto = end < todo.Count ? todo[end].t + 1 : 0;

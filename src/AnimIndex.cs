@@ -10,14 +10,12 @@ namespace TiefseeFilterApp
     // · 只按文件内容判断，不看扩展名（QQ 会把动图改成 .jpg）：GIF（GIF87a / GIF89a）至少 2 帧才算动图；
     //   WebP（RIFF….WEBP + VP8X）带「动画」标记才算动图。静态 GIF / 静态 WebP 不算。
     // · 33 万张要逐个打开文件头看，所以和相似图一样在后台慢慢识别（最低优先级、一个线程、扫描时停下），
-    //   结果存在 image_anim.tsv（「小写路径|修改时间|大小 \t g / w / -」，后写的行为准，可随时删，删了重新识别）。
+    //   结果存在数据库的 anim 表（键是「小写路径|修改时间|大小」的指纹 → g / w / -）。
     internal static partial class Program
     {
-        private static string AnimIndexPath { get { return Path.Combine(AppDir, "image_anim.tsv"); } }
-        private static readonly object _animLock = new object();     // 索引字典 + 待写入的行
+        private static readonly object _animLock = new object();     // 待写入的结果
         private static readonly object _animRunLock = new object();  // 同一时间只跑一轮
-        private static Dictionary<string, char> _animIndex;
-        private static readonly List<string> _animPendingLines = new List<string>();
+        private static readonly List<KeyValuePair<long, char>> _animPending = new List<KeyValuePair<long, char>>();
         private static int _animToken;
         private static volatile bool _animRunning;
         private static int _animDone, _animTotal, _animCount, _animVersion;
@@ -25,44 +23,19 @@ namespace TiefseeFilterApp
         private static string AnimKey(ImageRecord r) { return r.path.ToLowerInvariant() + "|" + r.mtime + "|" + r.size; }
         private static bool IsAnimRecord(ImageRecord r) { return r.anim == 'g' || r.anim == 'w'; }
 
-        private static void EnsureAnimIndexLoadedLocked()
-        {
-            if (_animIndex != null) return;
-            var d = new Dictionary<string, char>(StringComparer.Ordinal);
-            try
-            {
-                if (File.Exists(AnimIndexPath))
-                    foreach (string line in File.ReadLines(AnimIndexPath, Encoding.UTF8))
-                    {
-                        int t = line.LastIndexOf('\t');
-                        if (t <= 0 || t != line.Length - 2) continue;
-                        char c = line[t + 1];
-                        if (c == 'g' || c == 'w' || c == '-') d[line.Substring(0, t)] = c;
-                    }
-            }
-            catch (Exception ex) { LogWarn("读取动图索引失败（会重新识别）：" + ex.Message); }
-            _animIndex = d;
-        }
 
         private static void AnimRemember(string key, char v)
         {
             lock (_animLock)
             {
-                EnsureAnimIndexLoadedLocked();
-                _animIndex[key] = v;
-                _animPendingLines.Add(key + "\t" + v);
-                if (_animPendingLines.Count >= 500) FlushAnimLinesLocked();
+                _animPending.Add(new KeyValuePair<long, char>(TextKey(key), v));
+                if (_animPending.Count >= 500) FlushAnimLocked();
             }
         }
 
-        private static void FlushAnimLinesLocked()
-        {
-            if (_animPendingLines.Count == 0) return;
-            try { File.AppendAllText(AnimIndexPath, string.Join("\r\n", _animPendingLines) + "\r\n", new UTF8Encoding(false)); _animPendingLines.Clear(); }
-            catch (Exception ex) { LogWarn("写入动图索引失败：" + ex.Message); if (_animPendingLines.Count > 20000) _animPendingLines.Clear(); }
-        }
+        private static void FlushAnimLocked() { FlushBatch(_animPending, "写入动图识别结果", (db, x) => PutAnimIn(db, x.Key, x.Value)); }
 
-        private static void FlushAnimIndex() { lock (_animLock) { FlushAnimLinesLocked(); } }
+        private static void FlushAnimIndex() { lock (_animLock) { FlushAnimLocked(); } }
 
         private static void CancelAnimIndex() { Interlocked.Increment(ref _animToken); }
 
@@ -73,6 +46,19 @@ namespace TiefseeFilterApp
             var th = new Thread(delegate ()
             {
                 try { Thread.Sleep(delayMs); RunAnimIndex(my); }
+                catch (Exception ex) { LogError("动图识别", ex); _animRunning = false; }
+            }) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "AnimIndex" };
+            th.Start();
+        }
+
+        private static int _animNewWaiting; // 1 = 已经有一遍排着队
+        /// <summary>收到新图：排着队的那一遍不往后推（每隔两三秒来一张时，一推就一直轮不到）；轮到了才打断正在识别的，从最新的开始接着做。</summary>
+        private static void ScheduleAnimIndexForNew(int delayMs)
+        {
+            if (Interlocked.Exchange(ref _animNewWaiting, 1) == 1) return;
+            var th = new Thread(delegate ()
+            {
+                try { Thread.Sleep(delayMs); Interlocked.Exchange(ref _animNewWaiting, 0); RunAnimIndex(Interlocked.Increment(ref _animToken)); }
                 catch (Exception ex) { LogError("动图识别", ex); _animRunning = false; }
             }) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "AnimIndex" };
             th.Start();
@@ -89,18 +75,10 @@ namespace TiefseeFilterApp
                     if (_scanning || string.IsNullOrEmpty(_currentFolder)) return;
                     recs = new List<ImageRecord>(_records);
                 }
-                var todo = new List<ImageRecord>();
+                FlushAnimIndex(); // 上一轮攒着没写的先写进去
+                var todo = AttachAnim(recs);
                 int count = 0;
-                lock (_animLock)
-                {
-                    EnsureAnimIndexLoadedLocked();
-                    foreach (var r in recs)
-                    {
-                        char v;
-                        if (_animIndex.TryGetValue(AnimKey(r), out v)) { r.anim = v; if (v != '-') count++; }
-                        else { r.anim = '\0'; todo.Add(r); }
-                    }
-                }
+                foreach (var r in recs) if (IsAnimRecord(r)) count++;
                 _animTotal = recs.Count; _animDone = recs.Count - todo.Count; _animCount = count;
                 Interlocked.Increment(ref _animVersion);
                 if (todo.Count == 0) return;

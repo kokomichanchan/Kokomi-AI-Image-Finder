@@ -33,6 +33,7 @@ namespace TiefseeFilterApp
                     if (_openBrowserOnStart) OpenBrowser(url);
                     return false;
                 }
+                if (WakeUpgradingInstance()) return false; // 两份几乎同时打开：启动时查的那一次，另一份还没来得及说自己在升级数据（DbUpgrade.cs）
 
                 // 旧实例可能正在退出、端口尚未释放：短暂重试约 2 秒
                 if (TryStartListener(8)) return true;
@@ -119,7 +120,10 @@ namespace TiefseeFilterApp
             return false;
         }
 
-        private static bool ProbeHealthyInstance(int port, int timeoutMs)
+        private static bool ProbeHealthyInstance(int port, int timeoutMs) { return ReadInstanceConfig(port, timeoutMs) != null; }
+
+        /// <summary>这个端口上如果是本程序，返回它的 /api/config；不是、没回应返回 null。</summary>
+        private static string ReadInstanceConfig(int port, int timeoutMs)
         {
             try
             {
@@ -131,12 +135,31 @@ namespace TiefseeFilterApp
                 req.KeepAlive = false;
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 {
-                    if (resp.StatusCode != HttpStatusCode.OK) return false;
-                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                        return sr.ReadToEnd().IndexOf("\"run_id\"", StringComparison.Ordinal) >= 0;
+                    if (resp.StatusCode != HttpStatusCode.OK) return null;
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) { string s = sr.ReadToEnd(); return s.IndexOf("\"run_id\"", StringComparison.Ordinal) >= 0 ? s : null; }
                 }
             }
-            catch { return false; }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// 同一个文件夹里已经开着的那一份在哪个端口；没找到返回 0。默认端口被别的程序占用过时，它会在后面的端口上，占用的程序关掉以后再双击图标，就碰不到它了。
+        /// 只问正在监听的端口：没人用的本机端口，试一次也要等半秒多，全试一遍要半分钟。
+        /// </summary>
+        private static int FindSameFolderInstance()
+        {
+            try
+            {
+                foreach (int p in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Select(e => e.Port).Distinct().OrderBy(x => x))
+                {
+                    if (p < DefaultPort || p >= DefaultPort + 58 || p == Port) continue;
+                    string s = ReadInstanceConfig(p, 600); if (s == null) continue;
+                    var cfg = NewJson().DeserializeObject(s) as IDictionary<string, object>;
+                    if (cfg != null && string.Equals(NormDir(JStr(cfg, "app_dir")), NormDir(AppDir), StringComparison.OrdinalIgnoreCase)) return p;
+                }
+            }
+            catch (Exception ex) { LogWarn("找已经开着的检索器失败：" + ex.Message); }
+            return 0;
         }
 
         /// <summary>弹窗说明端口被谁占用。返回 true 表示已尝试清理、应重试绑定；false 表示退出。</summary>

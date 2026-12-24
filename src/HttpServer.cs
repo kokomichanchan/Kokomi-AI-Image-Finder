@@ -25,11 +25,13 @@ namespace TiefseeFilterApp
         // === 本地 HTTP 服务 ===
         private static void AcceptLoop()
         {
+            _firstLoadStarted.WaitOne(3000); // 平时只等几十毫秒；图库在断开的网络盘上时最多等 3 秒
             while (_running) { try { var c = _listener.AcceptTcpClient(); NativeMethods.DisableHandleInheritance(c.Client); ThreadPool.QueueUserWorkItem(delegate { HandleClient(c, false); }); } catch { if (!_running) break; } }
         }
 
         /// <param name="lan">true = 手机访问端口（LanAccess.cs）上的连接：要配对凭据、只能用白名单里的接口</param>
-        private static void HandleClient(TcpClient client, bool lan)
+        /// <param name="pre">已经收下来的开头部分（手机访问端口先不占线程地收完请求再交过来，见 LanAccess.cs 的 LanReceiveStart）</param>
+        private static void HandleClient(TcpClient client, bool lan, byte[] pre = null)
         {
             using (client)
             {
@@ -41,6 +43,7 @@ namespace TiefseeFilterApp
                         byte[] buf = new byte[8192];
                         var ms = new MemoryStream();
                         int headerEnd = -1;
+                        if (pre != null) { ms.Write(pre, 0, pre.Length); headerEnd = FindHeaderEnd(ms.GetBuffer(), (int)ms.Length); }
                         while (headerEnd < 0 && ms.Length < 65536)
                         {
                             int n = ns.Read(buf, 0, buf.Length); if (n <= 0) break;
@@ -78,7 +81,7 @@ namespace TiefseeFilterApp
 
                         string bodyStr = "";
                         bool isDropUpload = !lan && method == "POST" && path == "/api/inspect_drop"; // 拖进网页的图片：请求体是图片本身（DropInspect.cs）
-                        if (contentLength >= (isDropUpload ? MaxDropBytes : lan ? 1024 * 1024 : 10 * 1024 * 1024)) { SendStatus(ns, 413, isDropUpload ? "图片太大（最大 200MB）" : "请求体过大"); return; }
+                        if (contentLength >= (isDropUpload ? MaxDropBytes : lan ? (lanAuthed ? 1024 * 1024 : LanWaitMaxBody) : 10 * 1024 * 1024)) { SendStatus(ns, 413, isDropUpload ? "图片太大（最大 200MB）" : "请求体过大"); return; }
                         if (contentLength > 0)
                         {
                             byte[] bodyBytes = new byte[contentLength];
@@ -160,9 +163,9 @@ namespace TiefseeFilterApp
             return null;
         }
 
-        private static int FindHeaderEnd(byte[] b, int len)
+        private static int FindHeaderEnd(byte[] b, int len, int from = 0)
         {
-            for (int i = 0; i <= len - 4; i++) if (b[i] == 13 && b[i + 1] == 10 && b[i + 2] == 13 && b[i + 3] == 10) return i;
+            for (int i = Math.Max(0, from); i <= len - 4; i++) if (b[i] == 13 && b[i + 1] == 10 && b[i + 2] == 13 && b[i + 3] == 10) return i;
             return -1;
         }
 
@@ -176,6 +179,7 @@ namespace TiefseeFilterApp
                 if (path == "/api/m/info") { SendJson(ns, GetMobileInfo()); return; }
                 if (path == "/api/lan/status") { SendJson(ns, GetLanStatus()); return; }
                 if (path == "/api/lan/ask_wait") { SendJson(ns, LanAskWait(ParseQueryInt(query, "seq", -1))); return; } // 网页等手机来请求配对（长轮询，LanPairAsk.cs） // 手机访问（LanAccess.cs）：只有本机端口能用
+                if (path == "/api/old_files") { SendJson(ns, OldFilesInfo()); return; } // 旧版留下的数据文件（DbUpgrade.cs）
                 if (path == "/api/autostart") { SendJson(ns, AutoStartStatus(null)); return; } // 开机自动启动（AutoStart.cs）
                 if (path == "/api/move_undo_info") { SendJson(ns, GetMoveUndoInfo()); return; }
                 if (path == "/api/sync_health") { SendJson(ns, GetSyncHealth()); return; }
@@ -244,6 +248,7 @@ namespace TiefseeFilterApp
                     }
                     byte[] th = GetOrCreateThumb(rec, true);
                     if (th != null) { SendBytes(ns, 200, "image/jpeg", th, "Cache-Control: private, max-age=86400\r\n"); return; }
+                    if (TooBigToDecode(rec.path)) { SendStatus(ns, 404, "Too Large"); return; } // 没有缩略图，点开仍能看原图
                     byte[] orig = ReadAllBytesShared(rec.path); // 小图 / 无法解码时直接回退原图
                     SendBytes(ns, 200, DetectImageMime(orig, rec.path), orig, "Cache-Control: private, max-age=600\r\n");
                     return;
@@ -282,7 +287,7 @@ namespace TiefseeFilterApp
                         payload = new Dictionary<string, object>
                         {
                             { "scanning", _scanning }, { "total", _total }, { "done", _done },
-                            { "deduped", _dedupedCount }, { "version", _dataVersion }, { "sync_notice", _lastSyncNotice }, { "notice_seq", _syncNoticeSeq },
+                            { "deduped", _dedupedCount }, { "version", _dataVersion }, { "scan_gen", _scanGen }, { "sync_notice", _lastSyncNotice }, { "notice_seq", _syncNoticeSeq }, { "libs_version", _libsVersion }, { "upgrade_note", _upgradeNote },
                             // 前端据此判断后台是否已有该目录的数据（有则打开网页时不重扫），并同步复选框
                             { "folder", _currentFolder ?? "" }, { "recursive", _currentRecursive }, { "stealth", _currentStealth },
                             { "fast_alpha", _currentFastAlpha }, { "dedupe", _currentDedupe },
@@ -340,6 +345,23 @@ namespace TiefseeFilterApp
             if (method == "POST")
             {
                 var body = ParseJsonBody(bodyStr);
+                // 按图片编号改东西的接口：请求里带了 run_id、又不是这次运行的，说明编号已经失效（重启后编号会变），不改，免得改到别的图上。
+                // 没带的（旧版手机 App）照旧处理
+                if (path == "/api/star" || path == "/api/tomato_mark" || path == "/api/ph_exception")
+                {
+                    string rid = GetBodyStr(body, "run_id", "");
+                    if (rid.Length > 0 && rid != RunId) { SendJson(ns, new Dictionary<string, object> { { "error", "电脑上的检索器重新启动过，图片编号变了，这次没有改动。刷新列表后再试。" }, { "run_changed", true } }); return; }
+                }
+                // 只有电脑网页在用的几个也要查：勾选的图、列表里的图都是按编号说的，重启后同一个编号是另一张图，不查就会移走别的图。
+                // 批量复制 / 移动、数张数、翻看连没带 run_id 的也不做：那是升级前就开着、一直没刷新的旧网页
+                bool batch = path == "/api/batch_export" || path == "/api/count" || path == "/api/open_filtered_tiefsee";
+                if (batch || path == "/api/open_tiefsee" || path == "/api/reveal" || path == "/api/copy_image" || path == "/api/copy_tomato" || path == "/api/takoma_import" || path == "/api/drop_untomato")
+                {
+                    string rid = GetBodyStr(body, "run_id", "");
+                    if (rid != RunId && (batch || rid.Length > 0)) { SendJson(ns, new Dictionary<string, object> { { "error", "检索器重新启动过，这个网页里的图片编号已经失效，这次什么都没有做。请刷新网页后重新选择。" }, { "run_changed", true } }); return; }
+                    // 写了 ids 却没有一个能用的编号：不能当成「没写 = 全部筛选结果」，不然会把整个图库移走
+                    if (batch && JGet(body, "ids") != null && GetBodyIntList(body, "ids").Count == 0) { SendJson(ns, new Dictionary<string, object> { { "error", "没有收到要处理的图片，这次什么都没有做。" } }); return; }
+                }
                 if (path == "/api/pick_folder")
                 {
                     // no_save：首次引导里选的文件夹先只填进路径框，点了「扫描 / 刷新」才记为上次的图库
@@ -394,12 +416,14 @@ namespace TiefseeFilterApp
                     SendJson(ns, DescribeQqMonths(pic));
                     return;
                 }
+                if (path == "/api/merge_other") { SendJson(ns, OpenMergeFromPage()); return; } // 「选项」→「从另一份检索器合并」（DbMerge.cs）
+                if (path == "/api/old_files/clean") { SendJson(ns, CleanOldFiles()); return; } // 「选项」→「清理旧数据文件」（DbUpgrade.cs）
                 if (path == "/api/folder_favs/add") { SendJson(ns, AddFolderFav(GetBodyStr(body, "path", ""))); return; }
                 if (path == "/api/folder_favs") { SendJson(ns, SaveFolderFavs(JGet(body, "folder_favs"))); return; }
                 if (path == "/api/library_delete_preview") { SendJson(ns, PreviewLibraryDelete(GetBodyStr(body, "path", ""))); return; }
                 if (path == "/api/library_delete") { SendJson(ns, DeleteLibrary(GetBodyStr(body, "path", ""))); return; }
                 if (path == "/api/pick_tiefsee") { string p = PickPathOnUiThread("exe", "", ""); if (!string.IsNullOrEmpty(p)) { _config.tiefsee_exe = p; SaveConfig(); } SendJson(ns, new Dictionary<string, object> { { "path", p } }); return; }
-                if (path == "/api/pick_qqmap") { string p = PickPathOnUiThread("json", "", ""); if (!string.IsNullOrEmpty(p)) { _config.qq_map_path = p; SaveConfig(); } SendJson(ns, new Dictionary<string, object> { { "path", p } }); return; }
+                if (path == "/api/pick_qqmap") { string p = PickPathOnUiThread("json", "", ""); if (!string.IsNullOrEmpty(p)) { string bad = CheckPickedQqMap(p); if (bad != null) { SendJson(ns, new Dictionary<string, object> { { "error", bad } }); return; } _config.qq_map_path = p; SaveConfig(); } SendJson(ns, new Dictionary<string, object> { { "path", p } }); return; }
                 if (path == "/api/pick_qce_dir") { string p = PickPathOnUiThread("qce_dir", _config.qce_export_dir, ""); if (!string.IsNullOrEmpty(p)) { _config.qce_export_dir = p; SaveConfig(); } SendJson(ns, new Dictionary<string, object> { { "path", p } }); return; }
                 if (path == "/api/pick_qce_launcher") { string p = PickPathOnUiThread("qce_launcher", "", ""); if (!string.IsNullOrEmpty(p)) { _config.qce_launcher_path = p; SaveConfig(); } SendJson(ns, new Dictionary<string, object> { { "path", p } }); return; }
                 if (path == "/api/open_qce") { SendJson(ns, OpenQceWebOrLauncher(true)); return; }
@@ -446,6 +470,8 @@ namespace TiefseeFilterApp
                 if (path == "/api/sync_qce_now") { SendJson(ns, SyncQceExportDir(true)); return; }
                 if (path == "/api/save_favs")
                 {
+                    // 内容坏了不能当成「一个都不收藏」，不然收藏会被清空；用户自己删光时发的是空列表
+                    if (!(JGet(body, "fav_qqs") is System.Collections.IList)) { SendJson(ns, new Dictionary<string, object> { { "error", "没有收到收藏列表" } }); return; }
                     var nextFavs = new List<QqFavorite>();
                     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     object rawListObj;
@@ -490,6 +516,7 @@ namespace TiefseeFilterApp
                 if (path == "/api/copy_image" || path == "/api/copy_tomato")
                 {
                     var crec = GetRecordById(GetBodyInt(body, "id", -1));
+                    bool strip = path == "/api/copy_image" && GetBodyBool(body, "strip", false); // 复制图片（去掉参数）（CopyStrip.cs）
                     if (path == "/api/copy_image") crec = TakeOutOf(crec); // 有带参数的同一张图：复制那一份
                     if (crec != null && IsTomatoRecord(crec))
                     {
@@ -499,11 +526,11 @@ namespace TiefseeFilterApp
                         if (rf != null)
                         {
                             var rrec = new ImageRecord { id = crec.id, path = rf, name = path == "/api/copy_tomato" ? crec.name : Path.GetFileName(rf) };
-                            SendJson(ns, path == "/api/copy_tomato" ? CopyTomatoToClipboard(rrec) : CopyImageToClipboard(rrec));
+                            SendJson(ns, path == "/api/copy_tomato" ? CopyTomatoToClipboard(rrec) : strip ? CopyStrippedToClipboard(rrec) : CopyImageToClipboard(rrec));
                             return;
                         }
                     }
-                    SendJson(ns, path == "/api/copy_image" ? CopyImageToClipboard(crec) : CopyTomatoToClipboard(crec));
+                    SendJson(ns, path == "/api/copy_tomato" ? CopyTomatoToClipboard(crec) : strip ? CopyStrippedToClipboard(crec) : CopyImageToClipboard(crec));
                     return;
                 }
                 if (path == "/api/takoma_focus") { SendJson(ns, FocusTakoma()); return; } // 左上角 Takoma 图标：已开着就切过去，没开再新开
@@ -513,8 +540,9 @@ namespace TiefseeFilterApp
                 if (path == "/api/drop_untomato") { SendJson(ns, ForceUntomatoDrop(GetRecordById(GetBodyInt(body, "id", -1)))); return; } // 拖入的图手动解混淆
                 if (path == "/api/scan")
                 {
-                    string folder = GetBodyStr(body, "folder", "").Trim();
-                    if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) { SendJson(ns, new Dictionary<string, object> { { "error", "目录不存在" } }); return; }
+                    string folder = CleanFolderPath(GetBodyStr(body, "folder", ""));
+                    if (folder.Length == 0) { SendJson(ns, new Dictionary<string, object> { { "error", "请填写完整的路径，例如 D:\\图片" } }); return; }
+                    if (!Directory.Exists(folder)) { SendJson(ns, new Dictionary<string, object> { { "error", "目录不存在" } }); return; }
                     if (IsLibraryBeingDeleted(folder)) { SendJson(ns, new Dictionary<string, object> { { "error", "这个图库正在删除，等删除完成再打开。" } }); return; }
                     bool fastAlpha = GetBodyBool(body, "fast_alpha", _config.fast_alpha_only), dedupe = GetBodyBool(body, "dedupe", _config.dedupe_ori_thumb);
                     bool recursive = GetBodyBool(body, "recursive", true), stealth = GetBodyBool(body, "stealth", true);
@@ -523,7 +551,7 @@ namespace TiefseeFilterApp
                     SaveConfig();
                     StartScan(folder, recursive, stealth, fastAlpha, dedupe);
                     AutoAddLibrary(folder, GetBodyStr(body, "kind", "")); // 扫描过的图库自动加入「已有图库」（v2.4）；kind = 引导里选的「QQ 聊天图片 / 图片文件夹」
-                    SendJson(ns, new Dictionary<string, object> { { "ok", true }, { "folder_favs", FolderFavsSnapshot() } });
+                    SendJson(ns, new Dictionary<string, object> { { "ok", true }, { "folder", folder }, { "folder_favs", FolderFavsSnapshot() } });   // folder = 整理后的写法，网页记这个
                     return;
                 }
                 if (path == "/api/query") { SendJson(ns, QueryRecords(ParseFilterSpec(body), GetBodyInt(body, "page", 1), GetBodyInt(body, "page_size", _config.page_size), GetBodyStr(body, "jump_date", "").Trim(), GetBodyInt(body, "jump_id", -1))); return; }
@@ -553,7 +581,7 @@ namespace TiefseeFilterApp
                     var ids = GetBodyIntList(body, "ids");
                     var xl = ResolveTargetRecords(ParseFilterSpec(body), ids);
                     if (GetBodyBool(body, "same_one", false) && GetBodyStr(body, "mode", "copy") != "move") xl = OnePerSame(xl); // 相同的图只复制一份
-                    SendJson(ns, BatchExportMatched(GetBodyStr(body, "mode", "copy"), xl, ids.Count > 0, GetBodyStr(body, "target_dir", "").Trim(), GetBodyInt(body, "expected_count", -1)));
+                    SendJson(ns, BatchExportMatched(GetBodyStr(body, "mode", "copy"), xl, ids.Count > 0, GetBodyStr(body, "target_dir", "").Trim(), GetBodyInt(body, "expected_count", -1), GetBodyStr(body, "expected_sig", "")));
                     return;
                 }
                 // 批量复制 / 移动先选目标文件夹，前端再弹确认框（写清张数、条件、目标），确认后带着 target_dir 与 expected_count 执行
@@ -572,8 +600,8 @@ namespace TiefseeFilterApp
                 if (path == "/api/count")
                 {
                     var ids = GetBodyIntList(body, "ids");
-                    var cl = ResolveTargetRecords(ParseFilterSpec(body), ids);
-                    SendJson(ns, new Dictionary<string, object> { { "count", cl.Count }, { "count_one", OnePerSame(cl).Count } }); // count_one：相同的图只算一份
+                    var cl = ResolveTargetRecords(ParseFilterSpec(body), ids); var co = OnePerSame(cl);
+                    SendJson(ns, new Dictionary<string, object> { { "count", cl.Count }, { "count_one", co.Count }, { "sig", RecordsSig(cl) }, { "sig_one", RecordsSig(co) } }); // count_one：相同的图只算一份；sig：是哪几张的校验值
                     return;
                 }
                 if (path == "/api/open_folder") { string dir = GetBodyStr(body, "dir", ""); SendJson(ns, OpenFolderInExplorer(dir)); return; }

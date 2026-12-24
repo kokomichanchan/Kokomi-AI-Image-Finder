@@ -16,16 +16,12 @@ namespace TiefseeFilterApp
     // · 不让用户等：导入 / 切换图库时照常先建好普通索引；扫描结束 15 秒后才在后台低优先级线程里给还没算过的图算指纹，
     //   最新的先算；扫描一开始就停下，扫完再接着来。可以在「选项」里关掉（配置 sim_index）。
     // · NTQQ 同一张图有 Ori / Thumb / _720 多份：指纹一样，挑文件最小的那份算（通常是 _720 缩略图），省很多时间。
-    // · 结果追加到 image_hashes.tsv（键\tpHash\tdHash，键 = m:MD5 或 p:小写路径|修改时间|大小；读不出来的记 x，不再反复试），
-    //   可随时删除，删了就重新算。不改动缓存等任何已有数据文件。
+    // · 结果存在数据库的 sim 表（键 = m:MD5 或 p:小写路径|修改时间|大小；读不出来的也记着，不再反复试）。
     // · 搜索：对当前图库里已算好指纹的图逐个比汉明距离（33 万张几毫秒），还没算到的目标图当场算。
     internal static partial class Program
     {
-        private static string SimIndexPath { get { return Path.Combine(AppDir, "image_hashes.tsv"); } }
-        private static readonly object _simLock = new object();        // _simIndex / 写文件
+        private static readonly object _simLock = new object();        // 指纹（待写入的 + 全部图库列表里的）
         private static readonly object _simRunLock = new object();     // 同一时间只跑一个索引任务
-        private static Dictionary<string, ulong[]> _simIndex;          // 键 → {pHash, dHash}；null 值 = 读不出来
-        private static readonly List<string> _simPendingLines = new List<string>();
         private static int _simToken;
         private static volatile bool _simRunning;
         private static int _simTotal, _simDone;
@@ -79,6 +75,7 @@ namespace TiefseeFilterApp
                 }
                 catch { return null; }
             }
+            finally { WpfDone(); }
         }
 
         private static bool ComputeSimHash(byte[] bytes, out ulong phash, out ulong dhash)
@@ -102,53 +99,36 @@ namespace TiefseeFilterApp
             byte[] g = DecodeGray32(bytes);
             if (g == null) return null;
             var q = BuildSimQueryFromGray(g, thresholdPct, rot, flip);
+            ulong p0 = q.Variants[0][0], d0 = q.Variants[0][1];
+            if (!target.simHashed && target.origin_tag != "drop")
+            {
+                SimVal v;
+                lock (_simLock) if (SimLookupLocked(SimK(target), out v) && v.Ok) { target.simP = v.P; target.simD = v.D; target.simHashed = true; }
+            }
             if (!target.simHashed)
             {
-                target.simP = q.Variants[0][0]; target.simD = q.Variants[0][1]; target.simHashed = true;
-                if (target.origin_tag != "drop") SimRemember(SimKey(target), true, target.simP, target.simD);
+                target.simP = p0; target.simD = d0; target.simHashed = true;
+                if (target.origin_tag != "drop") SimRemember(SimKey(target), true, p0, d0);
             }
+            // 存着的指纹是按最小的那份文件算的：长图、部分动图的 QQ 缩略图裁过，和原图差很多。别的副本存的也是裁过的，所以两种都拿去比
+            else if (target.simP != p0 || target.simD != d0) q.Variants.Add(new[] { target.simP, target.simD });
             return q;
         }
 
-        /// <summary>文件已经不在了的索引：从内存和索引文件里去掉（追加一行「键\t-」，载入时以最后一行为准），稍后整理文件。</summary>
+        /// <summary>文件已经不在了的指纹：从库里去掉。条目本身留着（只是没有指纹）：文件回来后还会再算，星标、相同的图也跟着回来。</summary>
         private static void SimRemoveInvalid(string key)
         {
             lock (_simLock)
             {
-                EnsureSimIndexLoadedLocked();
-                bool had = _simIndex.Remove(key);
-                if (had) _simPendingLines.Add(key + "\t-");
+                long k = SimKeyHash(key);
+                _simPending[k] = new SimPending { Key = key, Remove = true };
+                if (!_simUnread.ContainsKey(k)) _simUnread[k] = 0;
+                SameViewChanged();
                 var map = _simGlobalByKey; SimEntry e;
-                if (map != null && map.TryGetValue(key, out e)) { if (e.Has || e.Failed) Interlocked.Decrement(ref _simAllDone); e.Has = false; e.Failed = false; e.Removed = true; }
+                if (map != null && map.TryGetValue(k, out e)) { if (e.Has || e.Failed) Interlocked.Decrement(ref _simAllDone); e.Has = false; e.Failed = false; }
             }
-            ScheduleSimCompact();
         }
 
-        private static int _simCompactQueued;
-        /// <summary>移除过无效索引后，过一分钟把索引文件重写一遍（去掉被覆盖 / 删除的行）。</summary>
-        private static void ScheduleSimCompact()
-        {
-            if (Interlocked.Exchange(ref _simCompactQueued, 1) == 1) return;
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                try
-                {
-                    Thread.Sleep(60000);
-                    Interlocked.Exchange(ref _simCompactQueued, 0);
-                    var sb = new StringBuilder(1 << 20);
-                    int n = 0;
-                    lock (_simLock)
-                    {
-                        EnsureSimIndexLoadedLocked();
-                        foreach (var kv in _simIndex) { sb.Append(kv.Key).Append('\t'); if (kv.Value == null) sb.Append('x'); else sb.Append(kv.Value[0].ToString("x16")).Append('\t').Append(kv.Value[1].ToString("x16")); sb.Append("\r\n"); n++; }
-                        _simPendingLines.Clear();
-                        WriteTextAtomic(SimIndexPath, sb.ToString(), false);
-                    }
-                    LogInfo("相似图索引文件已整理：" + n + " 条");
-                }
-                catch (Exception ex) { LogWarn("整理相似图索引文件失败：" + ex.Message); }
-            });
-        }
 
         // ---------- 索引文件 ----------
         private static string SimKey(ImageRecord r)
@@ -158,52 +138,44 @@ namespace TiefseeFilterApp
             return !string.IsNullOrEmpty(m) ? "m:" + m.ToLowerInvariant() : "p:" + (r.path ?? "").ToLowerInvariant() + "|" + r.mtime + "|" + r.size;
         }
 
-        private static void EnsureSimIndexLoadedLocked()
-        {
-            if (_simIndex != null) return;
-            var d = new Dictionary<string, ulong[]>(StringComparer.Ordinal);
-            try
-            {
-                if (File.Exists(SimIndexPath))
-                    foreach (string line in File.ReadLines(SimIndexPath, Encoding.UTF8))
-                    {
-                        string[] parts = line.Split('\t');
-                        if (parts.Length < 2 || parts[0].Length < 3) continue;
-                        if (parts[1] == "x") { d[parts[0]] = null; continue; }
-                        if (parts[1] == "-") { d.Remove(parts[0]); continue; } // 文件已删除的索引
-                        ulong p, dh;
-                        if (parts.Length < 3 || !ulong.TryParse(parts[1], System.Globalization.NumberStyles.HexNumber, null, out p) || !ulong.TryParse(parts[2], System.Globalization.NumberStyles.HexNumber, null, out dh)) continue;
-                        d[parts[0]] = new[] { p, dh, 0UL }; // 第三个数：这次运行里比过「同一张图」没有（SameImage.cs）
-                    }
-            }
-            catch (Exception ex) { LogWarn("读取相似图索引失败（会重新计算）：" + ex.Message); }
-            _simIndex = d;
-        }
 
         private static void SimRemember(string key, bool ok, ulong p, ulong d)
         {
             lock (_simLock)
             {
-                EnsureSimIndexLoadedLocked();
-                var h = ok ? new[] { p, d, 0UL } : null;
-                _simIndex[key] = h;
-                _simPendingLines.Add(key + "\t" + (ok ? p.ToString("x16") + "\t" + d.ToString("x16") : "x"));
-                SimGlobalUpdateLocked(key, h);
-                if (_simPendingLines.Count >= 400) FlushSimLinesLocked();
+                long k = SimKeyHash(key); var v = new SimVal { P = p, D = d, Ok = ok };
+                _simPending[k] = new SimPending { Key = key, Val = v };
+                _simUnread.Remove(k);
+                SimGlobalUpdateLocked(k, v);
+                if (_simPending.Count >= 400) FlushSimPendingLocked();
             }
         }
 
-        private static void FlushSimLinesLocked()
+
+        private static void FlushSimIndex() { lock (_simLock) { FlushSimPendingLocked(); } }
+
+        // ---------- 读不了的图 ----------
+        // 文件不在了、一直被占用的图：以前每收一张新图都把它们重排一遍、写两行日志，日志几乎全是这个。
+        // 键 → 文件在、却读不了的次数（0 = 文件不在）；在 _simLock 里用，只记在内存，重启或重新扫描后再试
+        private static readonly Dictionary<long, int> _simUnread = new Dictionary<long, int>();
+        private static volatile bool _simRetryAll;
+        private static void SimNoteUnread(long k, bool exists)
         {
-            if (_simPendingLines.Count == 0) return;
-            try { File.AppendAllText(SimIndexPath, string.Join("\r\n", _simPendingLines) + "\r\n", new UTF8Encoding(false)); _simPendingLines.Clear(); }
-            catch (Exception ex) { LogWarn("写入相似图索引失败：" + ex.Message); if (_simPendingLines.Count > 20000) _simPendingLines.Clear(); }
+            lock (_simLock) { int n; _simUnread.TryGetValue(k, out n); _simUnread[k] = exists ? n + 1 : n; }
         }
 
-        private static void FlushSimIndex() { lock (_simLock) { FlushSimLinesLocked(); } }
+        /// <summary>这次先不排：文件不在的等它回来再算；在的（正在写入、被占用、没有权限）试过 3 次就等重启 / 下次扫描。</summary>
+        private static bool SimSkipUnread(long k, ImageRecord r, SimEntry e, Dictionary<string, bool> asked)
+        {
+            int n;
+            lock (_simLock) if (!_simUnread.TryGetValue(k, out n)) return false;
+            if (n >= 3) return true;
+            string path = r != null ? r.path : SimFileOf(e);
+            return SimLibOffline(path, asked) || !File.Exists(path);
+        }
 
         // ---------- 后台建索引 ----------
-        private static void CancelSimIndex() { Interlocked.Increment(ref _simToken); }
+        private static void CancelSimIndex() { Interlocked.Increment(ref _simToken); _simRetryAll = true; }
 
         /// <summary>扫描 / 切回图库 / 收录新图之后调用：等 delayMs 再在后台给还没算过的图算指纹（不影响正在用的功能）。</summary>
         private static void ScheduleSimIndex(int delayMs)
@@ -218,66 +190,67 @@ namespace TiefseeFilterApp
             });
         }
 
+        private static int _simNewWaiting; // 1 = 已经有一遍排着队
+        /// <summary>收到新图：不打断正在算的那一遍（每隔几秒来一张时，一打断就永远算不完）；已经有一遍排着队就不用再排。</summary>
+        private static void ScheduleSimIndexForNew(int delayMs)
+        {
+            _simGlobalDirty = true;
+            if (_config != null && _config.sim_index == false) return;
+            if (Interlocked.Exchange(ref _simNewWaiting, 1) == 1) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Thread.Sleep(delayMs);
+                    lock (_simRunLock) { Interlocked.Exchange(ref _simNewWaiting, 0); RunSimIndex(_simToken); } // 开始算之前就放开：这以后来的图再排下一遍，不会漏
+                }
+                catch (Exception ex) { LogError("相似图索引", ex); _simRunning = false; }
+            });
+        }
+
         private static void RunSimIndex(int my)
         {
             lock (_simRunLock)
             {
                 if (my != _simToken || (_config != null && _config.sim_index == false)) return;
-                List<ImageRecord> recs; List<string> known;
+                List<ImageRecord> recs;
                 lock (_stateLock)
                 {
                     if (_scanning || string.IsNullOrEmpty(_currentFolder)) return;
                     recs = new List<ImageRecord>(_records);
-                    known = new List<string>(_knownPaths);
                 }
                 var sw = Stopwatch.StartNew();
-                // NTQQ：同一张图挑最小的那份文件算指纹
-                var smallest = new Dictionary<string, KeyValuePair<string, long>>(StringComparer.Ordinal);
-                lock (_cacheFileLock)
-                {
-                    var mem = EnsureCacheLoadedLocked();
-                    foreach (string p in known)
-                    {
-                        string m = ExtractNtqqMd5Key(p);
-                        if (string.IsNullOrEmpty(m)) continue;
-                        m = m.ToLowerInvariant();
-                        CacheEntry ce; long sz = mem.TryGetValue(p, out ce) ? ce.s : long.MaxValue;
-                        KeyValuePair<string, long> cur;
-                        if (!smallest.TryGetValue(m, out cur) || sz < cur.Value) smallest[m] = new KeyValuePair<string, long>(p, sz);
-                    }
-                }
-                var todo = new List<ImageRecord>();
+                GetSimGlobal(true); // NTQQ：同一张图挑最小的那份文件算指纹（列表里记着是哪一份）
+                List<ImageRecord> todo;
                 lock (_simLock)
                 {
-                    EnsureSimIndexLoadedLocked();
-                    foreach (var r in recs)
-                    {
-                        ulong[] h;
-                        if (_simIndex.TryGetValue(SimKey(r), out h)) { if (h != null) { r.simP = h[0]; r.simD = h[1]; r.simHashed = true; } else r.simFailed = true; }
-                        else todo.Add(r);
-                    }
+                    if (_simRetryAll) { _simRetryAll = false; _simUnread.Clear(); }
+                    todo = AttachSimLocked(recs);
                 }
                 _simTotal = recs.Count; _simDone = recs.Count - todo.Count;
+                var asked = new Dictionary<string, bool>();
+                todo.RemoveAll(r => SimSkipUnread(SimK(r), r, null, asked));
                 _simRunning = true;
                 try
                 {
                     if (todo.Count > 0)
                     {
                         todo.Sort((a, b) => b.mtime.CompareTo(a.mtime)); // 最新的先算
-                        LogInfo("相似图索引：开始在后台给当前图库的 " + todo.Count + " 张图算指纹（已有 " + _simDone + " 张）");
+                        if (todo.Count > 2) LogInfo("相似图索引：开始在后台给当前图库的 " + todo.Count + " 张图算指纹（已有 " + _simDone + " 张）");
                         int done = RunHashWorkers(my, todo.Count, i =>
                         {
-                            var r = todo[i];
-                            string m = r.md5; if (string.IsNullOrEmpty(m)) m = ExtractNtqqMd5Key(r.path);
-                            KeyValuePair<string, long> sm;
-                            return (!string.IsNullOrEmpty(m) && smallest.TryGetValue(m.ToLowerInvariant(), out sm) && File.Exists(sm.Key)) ? sm.Key : r.path;
+                            var r = todo[i]; SimEntry e;
+                            lock (_simLock) _simGlobalByKey.TryGetValue(SimK(r), out e);
+                            if (e == null || !e.IsMd5) return r.path;
+                            string hp = e.HashPath;
+                            return hp.Length > 0 && File.Exists(hp) ? hp : r.path;
                         }, i => SimKey(todo[i]), (i, ok, ph, dh) =>
                         {
                             var r = todo[i];
                             if (ok) { r.simP = ph; r.simD = dh; r.simHashed = true; } else r.simFailed = true;
                             Interlocked.Increment(ref _simDone);
                         });
-                        LogInfo("相似图索引：当前图库这次算了 " + done + " 张，用时 " + sw.Elapsed.TotalSeconds.ToString("F0") + " 秒" + (my != _simToken ? "（中途停下，之后接着算）" : ""));
+                        if (todo.Count > 2) LogInfo("相似图索引：当前图库这次算了 " + done + " 张，用时 " + sw.Elapsed.TotalSeconds.ToString("F0") + " 秒" + (my != _simToken ? "（中途停下，之后接着算）" : ""));
                     }
                     // 第二段：其它图库（找相似图默认在全部图库里找）
                     if (my == _simToken && _running) RunSimIndexOtherLibraries(my);
@@ -294,12 +267,12 @@ namespace TiefseeFilterApp
         /// </summary>
         private static int RunHashWorkers(int my, int count, Func<int, string> fileOf, Func<int, string> keyOf, Action<int, bool, ulong, ulong> onDone)
         {
-            int next = -1, done = 0;
+            int next = -1, done = 0, bad = 0;
             int nThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
             var threads = new List<Thread>();
             for (int t = 0; t < nThreads; t++)
             {
-                var th = new Thread(delegate ()
+                var th = NewDecodeThread(delegate ()
                 {
                     while (true)
                     {
@@ -310,9 +283,9 @@ namespace TiefseeFilterApp
                         if (i >= count) return;
                         try
                         {
-                            byte[] bytes;
-                            try { bytes = ReadAllBytesShared(fileOf(i)); }
-                            catch (Exception) { continue; } // 被占用 / 没了：这次跳过，下次再算
+                            byte[] bytes; string path = fileOf(i);
+                            try { bytes = ReadAllBytesShared(path, MaxDecodeBytes) ?? new byte[0]; } // 太大的不读：记成「算不出」，不反复试
+                            catch (Exception) { SimNoteUnread(SimKeyHash(keyOf(i)), File.Exists(path)); Interlocked.Increment(ref bad); continue; } // 被占用 / 没了：先跳过
                             ulong p = 0, d = 0;
                             bool ok = bytes.Length > 0 && ComputeSimHash(bytes, out p, out d);
                             SimRemember(keyOf(i), ok, p, d);
@@ -322,12 +295,13 @@ namespace TiefseeFilterApp
                         catch (Exception ex) { LogWarn("算相似图指纹失败：" + ex.Message); }
                         if ((i & 31) == 31) Thread.Sleep(2); // 给前台读图留点余地
                     }
-                }) { IsBackground = true, Priority = ThreadPriority.Lowest, Name = "SimIndex" + t };
+                }, "SimIndex" + t);
                 threads.Add(th);
                 th.Start();
             }
             foreach (var th in threads) th.Join();
             FlushSimIndex();
+            if (bad > 2) LogInfo("相似图索引：有 " + bad + " 张图读不了（文件不在了或正被占用），先跳过");
             return done;
         }
 
@@ -339,12 +313,12 @@ namespace TiefseeFilterApp
             {
                 lock (_simLock)
                 {
-                    EnsureSimIndexLoadedLocked();
-                    ulong[] h;
-                    if (_simIndex.TryGetValue(SimKey(r), out h) && h != null) { r.simP = h[0]; r.simD = h[1]; r.simHashed = true; return true; }
+                    SimVal v;
+                    if (SimLookupLocked(SimK(r), out v) && v.Ok) { r.simP = v.P; r.simD = v.D; r.simHashed = true; return true; }
                 }
             }
             byte[] bytes;
+            if (TooBigToDecode(r.path)) return false;
             try { bytes = ReadAllBytesShared(r.path); } catch { return false; }
             ulong p, d;
             if (!ComputeSimHash(bytes, out p, out d)) return false;
@@ -364,16 +338,7 @@ namespace TiefseeFilterApp
             var dd = new Dictionary<ImageRecord, int>();
             totalCount = recs.Count;
             // 刚启动 / 刚扫完时后台还没把文件里存的指纹挂到记录上：这里先挂一遍（只查还没有的，越往后越少）
-            lock (_simLock)
-            {
-                EnsureSimIndexLoadedLocked();
-                foreach (var r in recs)
-                {
-                    if (r.simHashed || r.simFailed) continue;
-                    ulong[] h;
-                    if (_simIndex.TryGetValue(SimKey(r), out h)) { if (h != null) { r.simP = h[0]; r.simD = h[1]; r.simHashed = true; } else r.simFailed = true; }
-                }
-            }
+            lock (_simLock) AttachSimLocked(recs);
             foreach (var r in recs)
             {
                 if (!r.simHashed) { if (r.simFailed) hashedCount++; continue; } // 读不出来的图也算「已检查」

@@ -88,7 +88,8 @@ namespace TiefseeFilterApp
                 else if (rec.source == "other_ai") FillA1111Detail(rec, chunks, d);
             }
             catch { }
-            if (rec.source != "none" && d.Positive.Length == 0 && d.Negative.Length == 0 && d.Characters.Count == 0)
+            if (rec.source != "none" && d.Positive.Length == 0 && d.Negative.Length == 0 && d.Characters.Count == 0
+                && !(rec.source == "other_ai" && d.Params.Count > 0)) // 参数都拆出来了，就是没写提示词：不要把参数那一行当成提示词
                 SplitUcPrompt(StripStealthPrefix(rec.prompt), d); // 兜底：显示缓存原文（行首「[UC] 」之后为负向）
             foreach (Match m in PromptLoraTagRe.Matches(d.Positive)) d.AddLora(m.Groups[1].Value, m.Groups[2].Value);
             if (!string.IsNullOrEmpty(rec.model) && !d.Params.Any(p => (string)p[0] == "模型")) d.Params.Insert(0, new object[] { "模型", rec.model });
@@ -114,7 +115,7 @@ namespace TiefseeFilterApp
             bool isPng = false, isLosslessWebp = false;
             try
             {
-                using (var fs = new FileStream(rec.path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096))
+                using (var fs = new FileStream(rec.path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096))
                 {
                     byte[] head = new byte[12];
                     int n = ReadExact(fs, head, 0, 12);
@@ -363,7 +364,8 @@ namespace TiefseeFilterApp
             text = text.Replace("\r\n", "\n").Trim();
             if (text.StartsWith("{") && text.IndexOf("\nSteps: ", StringComparison.Ordinal) < 0) { d.Positive = text; return; } // 认不出的 JSON 元数据：原样展示（提示词本身写成 JSON 的照常拆）
 
-            int stepsIdx = text.StartsWith("Steps: ", StringComparison.Ordinal) ? 0 : text.LastIndexOf("\nSteps: ", StringComparison.Ordinal);
+            int stepsIdx = text.LastIndexOf("\nSteps: ", StringComparison.Ordinal);
+            if (stepsIdx < 0 && text.StartsWith("Steps: ", StringComparison.Ordinal)) stepsIdx = 0; // 整段只有参数、没写提示词（提示词自己以「Steps: 」开头的，参数行还在后面，走上一句）
             string head = stepsIdx >= 0 ? text.Substring(0, stepsIdx) : text;
             string paramLine = stepsIdx >= 0 ? text.Substring(stepsIdx).Trim() : "";
             const string negMark = "Negative prompt:";
@@ -469,7 +471,7 @@ namespace TiefseeFilterApp
             if (sampler != null)
             {
                 IDictionary<string, object> condSrc = ComfySamplerCondSource(graph, sampler);
-                object posLink = condSrc.ContainsKey("positive") ? condSrc["positive"] : (condSrc.ContainsKey("conditioning") ? condSrc["conditioning"] : null);
+                object posLink = condSrc.ContainsKey("positive") ? condSrc["positive"] : (condSrc.ContainsKey("conditioning") ? condSrc["conditioning"] : JGet(condSrc, "cond1") ?? JGet(condSrc, "conditioning1")); // 后两个：DualCFGGuider（OmniGen2 等）
                 object negLink = condSrc.ContainsKey("negative") ? condSrc["negative"] : null;
                 d.Positive = string.Join("\n\n", CollectComfyTexts(graph, posLink, false).ToArray());
                 d.Negative = string.Join("\n\n", CollectComfyTexts(graph, negLink, true).ToArray());
@@ -480,12 +482,12 @@ namespace TiefseeFilterApp
                     object l;
                     if (sampler.TryGetValue(k, out l)) { var si = ResolveComfyLinkInputs(graph, l); if (si != null) paramSources.Add(si); }
                 }
-                AddComfyParam(d, paramSources, "种子", "seed", "noise_seed");
-                AddComfyParam(d, paramSources, "步数", "steps");
-                AddComfyParam(d, paramSources, "CFG", "cfg");
-                AddComfyParam(d, paramSources, "采样器", "sampler_name");
-                AddComfyParam(d, paramSources, "调度器", "scheduler");
-                AddComfyParam(d, paramSources, "重绘幅度", "denoise");
+                AddComfyParam(d, graph, paramSources, "种子", "seed", "noise_seed");
+                AddComfyParam(d, graph, paramSources, "步数", "steps");
+                AddComfyParam(d, graph, paramSources, "CFG", "cfg");
+                AddComfyParam(d, graph, paramSources, "采样器", "sampler_name");
+                AddComfyParam(d, graph, paramSources, "调度器", "scheduler");
+                AddComfyParam(d, graph, paramSources, "重绘幅度", "denoise");
             }
             else
             {
@@ -525,14 +527,35 @@ namespace TiefseeFilterApp
             CollectComfyLoras(ordered, d);
         }
 
-        private static void AddComfyParam(PromptDetail d, List<IDictionary<string, object>> sources, string label, params string[] keys)
+        private static void AddComfyParam(PromptDetail d, IDictionary<string, object> graph, List<IDictionary<string, object>> sources, string label, params string[] keys)
         {
             foreach (var src in sources)
                 foreach (string k in keys)
                 {
-                    string v = ToInvariantString(JGet(src, k));
+                    string v = ToInvariantString(ComfyLinkedValue(graph, JGet(src, k), keys));
                     if (v.Length > 0) { d.AddParam(label, v); return; }
                 }
+        }
+
+        /// <summary>
+        /// 参数不是直接写着、而是从别的节点接进来的（种子节点、PrimitiveInt……）：顺着连线往上取，最多 6 层。
+        /// 上游只认同名的一格和 value / int / float / number；要算一下才知道的（加减乘除节点）取不到就不显示，不猜。
+        /// </summary>
+        private static object ComfyLinkedValue(IDictionary<string, object> graph, object v, string[] keys)
+        {
+            string id; int slot; double num;
+            if (!TryParseComfyLink(v, out id, out slot)) return v; // 直接写着的
+            for (int hop = 0; hop < 6 && TryParseComfyLink(v, out id, out slot); hop++)
+            {
+                var up = ResolveComfyLinkInputs(graph, v);
+                if (up == null) return null;
+                v = null;
+                foreach (string k in keys) if ((v = JGet(up, k)) != null) break;
+                if (v != null) continue;
+                foreach (string k in new[] { "value", "int", "float", "number" })
+                    if ((v = JGet(up, k)) != null) { if (v is string && !double.TryParse((string)v, NumberStyles.Float, CultureInfo.InvariantCulture, out num)) v = null; break; } // 算式不是数字
+            }
+            return v is IList || v is bool ? null : v;
         }
 
         private static bool IsComfySamplerNode(IDictionary<string, object> node)

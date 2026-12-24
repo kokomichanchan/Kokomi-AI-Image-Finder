@@ -8,16 +8,17 @@ namespace TiefseeFilterApp
 {
     // === 已有图库：扫描过的图库自动加入列表；删除图库时连带删掉它的缓存数据（v2.4，2026-12-03）===
     // 列表仍存在配置 folder_favs 里（v2.1 叫「图库收藏」）。删除 = 从列表去掉 + 删掉只属于这个图库的：
-    //   · 索引（tiefsee_filter_cache.jsonl 里路径在该文件夹下的条目，重写缓存文件：写临时文件 + 原子替换）
+    //   · 索引（图片索引数据库里路径在该文件夹下的条目，在一个事务里删）
     //   · 星标（非 NTQQ 文件的「path:」键；NTQQ 的 MD5 键只有别的图库里都没有这张图时才删）
     //   · 缩略图（按 路径|修改时间|大小 算出 thumb_cache 里的文件名）
     // 和列表里其它图库（或正在打开的图库）重叠的部分（例如「全部月份」和其中某个月）一律保留。
-    // 不删：原图文件、聊天记录档案（image_sources.tsv / qq_people / qq_groups）、QQ 映射表。正在打开的图库不能删。
+    // 不删：原图文件、聊天记录档案（来源档案数据库 / qq_people / qq_groups）、QQ 映射表。正在打开的图库不能删。
     internal static partial class Program
     {
         private sealed class LibraryPurgePlan
         {
             public string Target = "";
+            public List<int> Dirs = new List<int>(); public bool ReadOk; // 要删的文件夹（编号）；索引完整读出来了没有
             public bool IsCurrent;
             public int TotalUnder;                 // 缓存里在这个文件夹下的条目
             public int Shared;                     // 其中和别的图库重叠、会保留的
@@ -30,9 +31,26 @@ namespace TiefseeFilterApp
             public int ThumbEstimate;
         }
 
+        /// <summary>用来比较两个文件夹是不是同一个（结尾不带反斜杠，盘根是「D:」）。要存下来、拿去扫描的路径用 CleanFolderPath。</summary>
         private static string NormDir(string p)
         {
-            try { return Path.GetFullPath((p ?? "").Trim().Trim('"')).TrimEnd('\\', '/'); } catch { return (p ?? "").Trim().TrimEnd('\\', '/'); }
+            string s = (p ?? "").Trim().Trim('"');
+            if (s.Length == 2 && s[1] == ':') s += "\\";   // 只写「D:」会被当成那个盘的当前文件夹
+            try { return Path.GetFullPath(s).TrimEnd('\\', '/'); } catch { return (p ?? "").Trim().TrimEnd('\\', '/'); }
+        }
+
+        /// <summary>
+        /// 图库路径统一成一种写法：去掉两头的空格和引号、正斜杠换成反斜杠、算掉「..」、去掉结尾的反斜杠（盘根「D:\」保留）。
+        /// 扫描出来的图按「图库路径 + \」认子文件夹、还原和删掉的图，写法不一样就对不上。不是完整路径（「..」「D:abc」「\abc」）返回空。
+        /// </summary>
+        private static string CleanFolderPath(string p)
+        {
+            string s = (p ?? "").Trim().Trim('"').Trim().Replace('/', '\\');
+            if (s.Length == 2 && s[1] == ':') s += "\\";
+            if (!s.StartsWith("\\\\") && !(s.Length >= 3 && char.IsLetter(s[0]) && s[1] == ':' && s[2] == '\\')) return "";
+            try { s = Path.GetFullPath(s); } catch { return s; }   // 有不允许的字符：原样返回，后面会当成「不存在」
+            string t = s.TrimEnd('\\');
+            return t.Length == 2 ? t + "\\" : t;
         }
 
         private static bool PathUnder(string path, string dirPrefix) // dirPrefix 以 \ 结尾
@@ -68,7 +86,7 @@ namespace TiefseeFilterApp
                     if (changed && string.Equals(NormDir(_currentFolder ?? ""), p, StringComparison.OrdinalIgnoreCase)) _isQqLibrary = CurrentLibraryIsQqLocked();   // 正在看的就是它：马上按新的类型显示
                 }
                 if (!changed) return;
-                SaveConfig();
+                SaveConfig(); System.Threading.Interlocked.Increment(ref _libsVersion); // 已经开着的网页据此重新取一份「已有图库」
                 LogInfo("已有图库更新：" + fav.name + "（" + p + "）");
             }
             catch (Exception ex) { LogError("自动加入已有图库失败", ex); }
@@ -107,44 +125,51 @@ namespace TiefseeFilterApp
             if (cur.Length > 0 && !plan.IsCurrent && !others.Any(o => string.Equals(o.Key, NormDir(cur) + "\\", StringComparison.OrdinalIgnoreCase)))
                 others.Add(new KeyValuePair<string, string>(NormDir(cur) + "\\", "正在打开的图库"));
 
-            var sharedNames = new HashSet<string>();
-            var purgeMd5 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var purgePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            lock (_cacheFileLock)
+            // 按文件夹看：整个文件夹要么都和别的图库共用，要么都不共用
+            var sharedNames = new HashSet<string>(); var sharedDirs = new HashSet<int>();
+            foreach (int d in DirIdsUnder(prefix))
             {
-                var mem = EnsureCacheLoadedLocked();
-                foreach (var kv in mem)
+                bool shared = false;
+                foreach (var o in others) if (PathUnder(DirOf(d) + "\\x", o.Key)) { shared = true; sharedNames.Add(o.Value); }
+                if (shared) sharedDirs.Add(d); else plan.Dirs.Add(d);
+            }
+            var stars = GetStarKeysSnapshot(); var starMd5 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            plan.ReadOk = IxRead(false, "数图片", db =>
+            {
+                foreach (int d in sharedDirs) { var q = db.Cached("SELECT count(*) FROM files WHERE d=?"); q.Bind(1, d); if (q.Step()) plan.Shared += q.Int(0); }
+                foreach (int d in plan.Dirs)
                 {
-                    if (!PathUnder(kv.Key, prefix)) continue;
-                    plan.TotalUnder++;
-                    bool shared = false;
-                    foreach (var o in others) if (PathUnder(kv.Key, o.Key)) { shared = true; sharedNames.Add(o.Value); }
-                    if (shared) { plan.Shared++; continue; }
-                    plan.Entries.Add(kv.Value);
-                    purgePaths.Add(kv.Key);
-                    string m = ExtractNtqqMd5Key(kv.Key);
-                    if (m.Length > 0) purgeMd5.Add(m);
-                }
-                // 同一张 NTQQ 图（同 MD5）在别处还有：星标保留
-                if (purgeMd5.Count > 0)
-                    foreach (var key in mem.Keys)
+                    var q = db.Cached("SELECT f,t,s FROM files WHERE d=?"); q.Bind(1, d); string dir = DirOf(d);
+                    while (q.Step())
                     {
-                        if (purgePaths.Contains(key)) continue;
-                        string m = ExtractNtqqMd5Key(key);
-                        if (m.Length > 0) purgeMd5.Remove(m);
-                        if (purgeMd5.Count == 0) break;
+                        string p = JoinDir(dir, q.Text(0));
+                        plan.Entries.Add(new CacheEntry { p = p, t = q.Long(1), s = q.Long(2) });
+                        if (stars.Count == 0) continue;
+                        string m = ExtractNtqqMd5Key(p), k = PathStarKey(p.ToLowerInvariant());
+                        if (m.Length > 0 && stars.Contains(m)) starMd5.Add(m);
+                        if (stars.Contains(k)) plan.StarKeys.Add(k);
                     }
+                }
+                return true;
+            });
+            plan.TotalUnder = plan.Shared + plan.Entries.Count;
+            // 同一张 NTQQ 图（同 MD5）在别处还有：星标保留
+            if (starMd5.Count > 0)
+            {
+                var mine = new HashSet<int>(plan.Dirs); var half = StarMd5Halves(starMd5); var elsewhere = new List<string>();
+                IxReadParallel("查同一张图的文件", 8, (db, lo, hi, n) =>
+                {
+                    var q = db.Cached("SELECT d,f FROM files WHERE k BETWEEN ? AND ?"); q.Bind(1, lo).Bind(2, hi); ulong m1, m2;
+                    while (q.Step())
+                    {
+                        if (mine.Contains(q.Int(0))) continue;
+                        string f = q.Text(1); if (ParseMd5Key(f, out m1, out m2) && half.Contains(m1)) lock (elsewhere) elsewhere.Add(ExtractNtqqMd5Key(f));
+                    }
+                });
+                foreach (string m in elsewhere) starMd5.Remove(m);
+                plan.StarKeys.AddRange(starMd5);
             }
             plan.SharedWith = sharedNames.ToList();
-            lock (_starLock)
-            {
-                var stars = EnsureStarsLoadedLocked();
-                if (stars != null)
-                {
-                    foreach (string m in purgeMd5) if (stars.ContainsKey(m)) plan.StarKeys.Add(m);
-                    foreach (string p in purgePaths) { string k = "path:" + p.ToLowerInvariant(); if (stars.ContainsKey(k)) plan.StarKeys.Add(k); }
-                }
-            }
             if (thumbBudgetMs >= 0) CountPlanThumbs(plan, thumbBudgetMs);
             return plan;
         }
@@ -191,12 +216,12 @@ namespace TiefseeFilterApp
         /// 删除图库（v2.4，v2.9 按审查 A5 / B3 改）：
         /// · 只接受「已有图库」列表里的路径；正在打开的、正在扫描时都不能删，开始修改前在锁里再查一次；
         /// · **星标一律保留**（星标按图片 MD5 / 路径记，以后重新扫描这个文件夹星标还在）；
-        /// · 先删索引（重写缓存文件），成功后才从列表去掉、再删缩略图；索引没删成就什么都不动，图库留在列表里可以再删。
+        /// · 先删索引（一个事务），成功后才从列表去掉、再删缩略图；索引没删成就什么都不动，图库留在列表里可以再删。
         /// </summary>
         private static Dictionary<string, object> DeleteLibrary(string path)
         {
-            string target = NormDir(path);
-            if (target.Length < 3 || !Path.IsPathRooted(target) || target[1] != ':' && !target.StartsWith("\\\\"))
+            string target = NormDir(CleanFolderPath(path));   // 盘符根目录（「D:\」→「D:」）也能当图库，所以长度只要够 2
+            if (target.Length < 2 || !Path.IsPathRooted(target) || target[1] != ':' && !target.StartsWith("\\\\"))
                 return new Dictionary<string, object> { { "error", "路径不对：" + path } };
             bool inList;
             lock (_stateLock) { inList = FolderFavsSnapshotLocked().Any(f => string.Equals(NormDir(f.path), target, StringComparison.OrdinalIgnoreCase)); }
@@ -204,6 +229,7 @@ namespace TiefseeFilterApp
 
             DropWarmLibraryUnder(target);              // 10 分钟内记住的正好是这个图库：一起放掉（v3.4）
             var plan = PlanLibraryPurge(target, -1);   // 先不算缩略图，删完索引再算（以前要先花几十秒统计缩略图，期间切到这个图库会出事）
+            if (!plan.ReadOk) return new Dictionary<string, object> { { "error", "图片索引这次没能完整读取，为了安全这次不删。重启检索器后再试。" } };
             var sw = Stopwatch.StartNew();
             lock (_stateLock)
             {
@@ -215,25 +241,21 @@ namespace TiefseeFilterApp
             }
             try
             {
-                // ① 索引：从内存去掉后重写缓存文件；失败就放回内存、什么都不改（图库留在列表里，可以稍后再删）
+                // ① 索引：一个事务里删完；失败就全部撤销、什么都不改（图库留在列表里，可以稍后再删）
                 int indexRemoved = 0;
                 if (plan.Entries.Count > 0)
                 {
-                    lock (_cacheFileLock)
+                    bool done = IxWrite("删除图库的索引", db =>
                     {
-                        var mem = EnsureCacheLoadedLocked();
-                        if (_cacheLoadIncomplete)
-                            return new Dictionary<string, object> { { "error", "缓存文件这次没能完整读取，为了安全这次不删。重启检索器后再试。" } };
-                        foreach (var ce in plan.Entries) if (mem.Remove(ce.p)) indexRemoved++;
-                        int oldLoaded = _cacheLoadedCount;
-                        _cacheLoadedCount = Math.Min(_cacheLoadedCount, mem.Count);   // 这次是有意变少：放行压缩前的条数检查
-                        if (!CompactCacheFile())
+                        indexRemoved = 0;
+                        foreach (int d in plan.Dirs)
                         {
-                            foreach (var ce in plan.Entries) mem[ce.p] = ce;
-                            _cacheLoadedCount = oldLoaded;
-                            return new Dictionary<string, object> { { "error", "缓存文件正被占用，这次没有删除（图库还在列表里，稍后再删一次即可）。" } };
+                            var q = db.Cached("DELETE FROM prompts WHERE k IN (SELECT k FROM files WHERE d=?)"); q.Bind(1, d); q.Run();
+                            q = db.Cached("DELETE FROM files WHERE d=?"); q.Bind(1, d); q.Run(); indexRemoved += db.Changes;
                         }
-                    }
+                    });
+                    if (!done) return new Dictionary<string, object> { { "error", "图片索引暂时写不进去，这次没有删除（图库还在列表里，稍后再删一次即可）。" } };
+                    _simGlobalDirty = _simGlobalMust = true;
                 }
                 // ② 从列表去掉
                 lock (_stateLock)

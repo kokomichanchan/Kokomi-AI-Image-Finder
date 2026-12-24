@@ -54,18 +54,26 @@ namespace TiefseeFilterApp
             throw new IOException("替换文件失败（Windows 错误 " + err + "）：" + path + "，新内容保留在 " + Path.GetFileName(tmp));
         }
 
-        /// <summary>读整个文件，允许别的程序同时在写 / 删除（QQ 正在下载原图时 File.ReadAllBytes 会因共享冲突失败）。</summary>
-        private static byte[] ReadAllBytesShared(string path)
+        /// <summary>读整个文件，超过 max 字节的不读、返回 null（0 = 不限）。允许别的程序同时在写 / 删除（QQ 正在下载原图时 File.ReadAllBytes 会因共享冲突失败）。</summary>
+        private static byte[] ReadAllBytesShared(string path, long max = 0)
         {
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536))
             {
                 long len = fs.Length;
+                if (max > 0 && len > max) return null;
                 if (len > int.MaxValue) throw new IOException("文件过大：" + path);
                 var buf = new byte[len];
                 int got = ReadExact(fs, buf, 0, (int)len);
                 if (got < len) Array.Resize(ref buf, got);
                 return buf;
             }
+        }
+
+        /// <summary>超过 300 MB 的图片文件：不为了缩略图、指纹、检查混淆图把它整个读进内存（要占文件三四倍的内存，几个一起就可能把电脑拖垮）。点开看大图、复制、移动照常。</summary>
+        private const long MaxDecodeBytes = 300L << 20;
+        private static bool TooBigToDecode(string path)
+        {
+            try { return new FileInfo(path).Length > MaxDecodeBytes; } catch (Exception) { return false; }
         }
 
         // ---------- 读取 ----------
@@ -153,8 +161,8 @@ namespace TiefseeFilterApp
         private static List<string> GetDataWarnings() { return _dataWarnings.Values.Distinct().ToList(); }
 
         // ---------- 自动备份（2026-12-02，审查功能建议 11）----------
-        // 每天首次启动把小数据文件复制到 backup_auto\日期\；版本变化（升级 / 降级后首次启动）时连同来源档案一起备份。
-        // 保留最近 10 份；来源档案（约 46MB）只在最近 2 份里保留。
+        // 每天首次启动把小数据文件复制到 backup_auto\日期\，保留最近 10 份。
+        // 来源档案数据库也每天备份一份（等图库载入完再做，BackupArchiveDaily），保留最近 3 份；备份好的要检查过才算数。
         private static string AutoBackupRoot { get { return Path.Combine(AppDir, "backup_auto"); } }
         private static readonly string[] SmallDataFiles = new string[]
         {
@@ -182,7 +190,6 @@ namespace TiefseeFilterApp
                 Directory.CreateDirectory(dir);
                 int copied = 0;
                 var files = new List<string>(SmallDataFiles);
-                if (versionChanged) files.Add("image_sources.tsv");
                 foreach (string f in files)
                 {
                     string src = Path.Combine(AppDir, f);
@@ -192,19 +199,61 @@ namespace TiefseeFilterApp
                 }
                 try { File.WriteAllText(verFile, curVer); } catch { }
 
-                // 轮换：按名字（日期开头）排序，保留最近 10 份；来源档案只留最近 2 份
-                var dirs = Directory.GetDirectories(root).OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal).ToList();
-                for (int i = 10; i < dirs.Count; i++) { try { Directory.Delete(dirs[i], true); } catch { } }
-                int tsvKept = 0;
-                foreach (string d in dirs.Take(10))
+                // 轮换：按名字（日期开头）排序，保留最近 10 份
+                var dirs = Directory.GetDirectories(root).Where(d => Path.GetFileName(d) != MergeBackupDir).OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal).ToList();
+                for (int i = 10; i < dirs.Count; i++)
                 {
-                    string tsv = Path.Combine(d, "image_sources.tsv");
-                    if (!File.Exists(tsv)) continue;
-                    if (++tsvKept > 2) { try { File.Delete(tsv); } catch { } }
+                    if (File.Exists(Path.Combine(dirs[i], Path.GetFileName(ArchiveDbPath)))) continue; // 来源档案的备份只留 3 份，由 BackupArchive 删旧的。它坏了、备份做不成又一直开着的时候，这里照删的话，十天后最后那份好的也没了
+                    try { Directory.Delete(dirs[i], true); } catch { }
                 }
                 LogInfo("自动备份完成：" + dir + "（" + copied + " 个文件" + (versionChanged ? "，版本变化：" + (lastVer.Length > 0 ? lastVer : "首次") + " → " + curVer : "") + "）");
             }
             catch (Exception ex) { LogError("自动备份失败", ex); }
+        }
+
+        /// <summary>来源档案的备份，新的在前。</summary>
+        private static List<string> ArchiveBackups()
+        {
+            try { return Directory.GetDirectories(AutoBackupRoot).Select(d => Path.Combine(d, Path.GetFileName(ArchiveDbPath))).Where(File.Exists).OrderByDescending(f => File.GetLastWriteTimeUtc(f)).ToList(); }
+            catch { return new List<string>(); }
+        }
+
+        /// <summary>每天一次：图库载入完以后把来源档案整个复制一份，再把复制出来的检查一遍；顺便检查图片索引。坏的不会顶掉以前好的备份。</summary>
+        private static void BackupArchiveDaily()
+        {
+            if (ArchiveBackedUpToday()) return;
+            Thread.Sleep(5000);
+            while (_running) { bool busy; lock (_stateLock) busy = _scanning; if (!busy) break; Thread.Sleep(1000); }
+            BackupArchiveNow();
+        }
+
+        private static readonly object _arBackupLock = new object();
+        private static bool ArchiveBackedUpToday() { var have = ArchiveBackups(); return have.Count > 0 && File.GetLastWriteTime(have[0]).Date == DateTime.Now.Date; }
+        /// <summary>今天还没备份过就备份一份（合并之前也用，DbMerge.cs）。</summary>
+        private static void BackupArchiveNow() { lock (_arBackupLock) if (_running && !_arBroken && !ArchiveBackedUpToday()) BackupArchive(); }
+
+        private static void BackupArchive()
+        {
+            string today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            string dir = Directory.GetDirectories(AutoBackupRoot, today + "*").OrderBy(d => d, StringComparer.Ordinal).LastOrDefault() ?? Path.Combine(AutoBackupRoot, today);
+            Directory.CreateDirectory(dir);
+            string dst = Path.Combine(dir, Path.GetFileName(ArchiveDbPath)), tmp = dst + ".tmp";
+            if (File.Exists(tmp)) File.Delete(tmp);
+            if (!ArRead(false, "备份", db => { db.BackupTo(tmp); return true; })) return;
+            string bad; using (var c = new SqlDb(tmp, true, false)) bad = c.QuickCheck(true); // 丢了补不回来的数据，查细一点
+            if (bad != null)
+            {
+                File.Delete(tmp);
+                DbFailed(new SqlError(Sqlite3.CORRUPT, "备份时检查没通过：" + bad), true, "备份"); return;
+            }
+            if (File.Exists(dst)) File.Delete(dst);
+            File.Move(tmp, dst);
+            foreach (string old in ArchiveBackups().Skip(3)) try { File.Delete(old); } catch { }
+            long ms = sw.ElapsedMilliseconds;
+            string ix = IxRead(null, "检查", db => db.QuickCheck());
+            if (ix != null) DbFailed(new SqlError(Sqlite3.CORRUPT, ix), false, "检查");
+            LogInfo("来源档案已备份（" + (new FileInfo(dst).Length >> 20) + " MB，" + ms + " ms）；图片索引检查" + (ix == null ? "没有问题" : "发现损坏") + "，" + (sw.ElapsedMilliseconds - ms) + " ms");
         }
     }
 }

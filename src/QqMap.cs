@@ -28,56 +28,35 @@ namespace TiefseeFilterApp
             return MergeAndSaveQqMap(extracted, out added, out changed, out total);
         }
 
-        /// <summary>把新提取的映射合并进 qq_map.json（新值覆盖旧值）。changed = 已有条目中发送者被改正的数量。</summary>
+        /// <summary>把新提取的映射合并进数据库（新值覆盖旧值），一个事务。changed = 已有条目中发送者被改正的数量。</summary>
         private static string MergeAndSaveQqMap(Dictionary<string, string> extracted, out int added, out int changed, out int total)
         {
-            added = 0; changed = 0;
-            _qqMapWriteFailed = false;
-            string targetMapPath = (!string.IsNullOrEmpty(_config.qq_map_path) && File.Exists(_config.qq_map_path)) ? _config.qq_map_path : Path.Combine(AppDir, "qq_map.json");
-            var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            int rc = LoadDataFile(targetMapPath, "QQ 映射表", delegate(string text)
+            int a = 0, c = 0, n = 0;
+            bool ok = ArWrite("保存 QQ 映射表", db =>
             {
-                var oldObj = NewJson().DeserializeObject(text) as IDictionary<string, object>;
-                if (oldObj == null) return false;
-                merged.Clear();
-                foreach (var kv in oldObj) if (kv.Value != null) merged[kv.Key.Trim()] = kv.Value.ToString().Trim();
-                return true;
+                a = 0; c = 0;
+                foreach (var kv in extracted) { int r = PutQqIn(db, kv.Key.Trim(), (kv.Value ?? "").Trim()); if (r == 1) a++; else if (r == 2) c++; }
+                n = (int)db.ScalarLong("SELECT count(*) FROM qqmap");
             });
-            if (rc == LoadIoError)
-            {
-                // 读不出旧映射时绝不能覆盖写（否则会只剩本次新增的条目，丢失全部历史映射）
-                _qqMapWriteFailed = true;
-                total = 0;
-                return targetMapPath;
-            }
-            if (rc == LoadCorrupt) _qqMapNeedsRebuild = true; // 坏文件已改名保留；下次同步重新解析全部导出文件把映射补全
-            foreach (var kv in extracted)
-            {
-                string old;
-                if (!merged.TryGetValue(kv.Key, out old)) added++;
-                else if (old != kv.Value) changed++;
-                merged[kv.Key] = kv.Value;
-            }
-            if (added > 0 || changed > 0 || !File.Exists(targetMapPath))
-            {
-                try
-                {
-                    WriteTextAtomic(targetMapPath, NewJson().Serialize(merged), false);
-                    if (!string.Equals(_config.qq_map_path, targetMapPath, StringComparison.OrdinalIgnoreCase)) { _config.qq_map_path = targetMapPath; SaveConfig(); }
-                }
-                catch (Exception ex)
-                {
-                    // 写不进去（被占用 / 磁盘满）：只记日志，不让异常把后台线程连同整个程序带走（审查 D7）
-                    _qqMapWriteFailed = true;
-                    LogError("保存 QQ 映射表失败 " + targetMapPath, ex);
-                }
-            }
-            total = merged.Count;
-            return targetMapPath;
+            _qqMapWriteFailed = !ok; // 没写进去：这批导出文件先不标记为已同步，下次重新解析（审查 D7）
+            if (a + c > 0) Interlocked.Increment(ref _qqMapVer);
+            added = ok ? a : 0; changed = ok ? c : 0; total = ok ? n : 0;
+            return ArchiveDbPath;
+        }
+
+        /// <summary>0 = 没变，1 = 新增，2 = 改了。</summary>
+        private static int PutQqIn(SqlDb db, string key, string qq)
+        {
+            long k = UpperKey(key, 0, key.Length);
+            var q = db.Cached("SELECT qq FROM qqmap WHERE k=?"); q.Bind(1, k);
+            string old = q.Step() ? q.TextOrInt(0) : null; q.Reset();
+            if (old == qq) return 0;
+            var s = db.Cached("INSERT OR REPLACE INTO qqmap(k,key,qq) VALUES(?,?,?)"); s.Bind(1, k).Bind(2, key).BindTextOrInt(3, qq); s.Run();
+            return old == null ? 1 : 2;
         }
 
         private static bool _qqMapWriteFailed = false;   // 最近一次合并写入失败（调用方据此不标记导出文件为已同步）
-        private static bool _qqMapNeedsRebuild = false;  // 映射表损坏后需要全量重新解析
+        private static bool _qqMapNeedsRebuild = false;  // 映射表损坏后需要全量重新解析（来源档案修复过、没能全部救回来时，DbImport.cs）
 
         private static int ApplyQqMapToLoadedRecords()
         {
@@ -87,11 +66,10 @@ namespace TiefseeFilterApp
             if (qqMap.Count == 0) return 0;
 
             var emptyChunks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var changedEntries = new List<CacheEntry>();
+            var changedQq = new List<KeyValuePair<long, string>>();
             int updated = 0;
             lock (_stateLock)
             {
-                int curVer = GetTargetCacheVer(_currentStealth, _currentFastAlpha);
                 var qqCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                 foreach (var r in _records)
                 {
@@ -100,7 +78,7 @@ namespace TiefseeFilterApp
                     {
                         r.sender_qq = mapped;
                         updated++;
-                        changedEntries.Add(new CacheEntry { p = r.path, t = r.mtime, s = r.size, v = curVer, mv = CurrentModelVer, src = r.source, mdl = r.model, pr = r.prompt, qq = mapped });
+                        changedQq.Add(new KeyValuePair<long, string>(PathKey(r.path), mapped));
                     }
                     if (!string.IsNullOrEmpty(r.sender_qq))
                     {
@@ -109,65 +87,125 @@ namespace TiefseeFilterApp
                 }
                 _qqCounts = qqCounts;
             }
-            if (changedEntries.Count > 0) AppendCacheEntries(changedEntries);
+            if (changedQq.Count > 0) IxWrite("更新发送者", db =>
+            {
+                foreach (var kv in changedQq) { var s = db.Cached("UPDATE files SET qq=? WHERE k=?"); s.Bind(1, StrId(db, kv.Value)).Bind(2, kv.Key); s.Run(); }
+            });
             return updated;
         }
 
-        // QQ 映射表缓存：按「路径|修改时间|大小」签名复用上次解析结果（24MB 文件解析约 1 秒），文件变动后自动重读。
-        // 返回的字典是共享只读对象，调用方不得修改。
+        /// <summary>整张对照表：键的指纹 → QQ 号。50 万条约 12 MB（以前是字符串字典，66 MB），所以一直留在内存里。</summary>
+        private sealed class QqLookup
+        {
+            private readonly long[] _k; private readonly int[] _v; private readonly int _mask;
+            private readonly List<string> _vals = new List<string> { "" };
+            private readonly Dictionary<string, int> _ids = new Dictionary<string, int>(StringComparer.Ordinal); private readonly Dictionary<long, int> _nums = new Dictionary<long, int>();
+            internal int Count;
+            internal QqLookup(int n) { int size = 16; while (size < n * 2L) size *= 2; _k = new long[size]; _v = new int[size]; _mask = size - 1; }
+            internal void Put(long k, long qq) { int id; if (!_nums.TryGetValue(qq, out id)) _nums[qq] = id = IdOf(qq.ToString(System.Globalization.CultureInfo.InvariantCulture)); PutId(k, id); }
+            internal void Put(long k, string qq) { PutId(k, IdOf(qq)); }
+            private int IdOf(string s) { int id; if (!_ids.TryGetValue(s, out id)) { _ids[s] = id = _vals.Count; _vals.Add(string.Intern(s)); } return id; }
+            private void PutId(long k, int id)
+            {
+                int i = (int)k & _mask;
+                while (_v[i] != 0 && _k[i] != k) i = (i + 1) & _mask;
+                if (_v[i] == 0) Count++;
+                _k[i] = k; _v[i] = id;
+            }
+            internal bool TryGetValue(string key, out string qq)
+            {
+                qq = null; if (Count == 0) return false;
+                long k = UpperKey(key, 0, key.Length); int i = (int)k & _mask;
+                while (_v[i] != 0) { if (_k[i] == k) { qq = _vals[_v[i]]; return true; } i = (i + 1) & _mask; }
+                return false;
+            }
+        }
+
+        // 对照表有改动（_qqMapVer）或图库文件夹里那份变了时重读
         private static readonly object _qqMapLock = new object();
         private static string _qqMapSig;
-        private static Dictionary<string, string> _qqMapCached;
+        private static QqLookup _qqMapCached;
+        private static int _qqMapVer;
 
-        private static Dictionary<string, string> LoadQqMap(string folder)
+        private static QqLookup LoadQqMap(string folder)
         {
-            var raw = new List<string> { Path.Combine(AppDir, "qq_map.json") };
-            if (!string.IsNullOrEmpty(folder)) raw.Add(Path.Combine(folder, "qq_map.json"));
-            if (!string.IsNullOrEmpty(_config.qq_map_path)) raw.Add(_config.qq_map_path);
-
-            // 同一文件常被列两次（默认路径 = 配置路径）：只保留最后一次出现的位置，保持原先「后者覆盖前者」的合并顺序
-            var full = new List<string>();
-            foreach (string p in raw) { try { full.Add(Path.GetFullPath(p)); } catch { } }
-            var candidates = new List<string>();
-            for (int i = 0; i < full.Count; i++)
-            {
-                bool laterDup = false;
-                for (int j = i + 1; j < full.Count; j++) if (string.Equals(full[i], full[j], StringComparison.OrdinalIgnoreCase)) { laterDup = true; break; }
-                if (!laterDup && File.Exists(full[i])) candidates.Add(full[i]);
-            }
-
-            var sig = new StringBuilder();
-            foreach (string p in candidates) { try { var fi = new FileInfo(p); sig.Append(p).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append('|').Append(fi.Length).Append(';'); } catch { } }
-            string sigStr = sig.ToString();
-
+            MergePickedQqMap();
+            // 图库文件夹里放了一份的话垫在最下面，数据库里的优先
+            string local = ""; long ticks = 0, len = 0;
+            try { if (!string.IsNullOrEmpty(folder)) { var fi = new FileInfo(Path.Combine(folder, "qq_map.json")); if (fi.Exists) { local = fi.FullName; ticks = fi.LastWriteTimeUtc.Ticks; len = fi.Length; } } } catch { }
+            string sig = _qqMapVer + "|" + local + "|" + ticks + "|" + len;
             lock (_qqMapLock)
             {
-                if (_qqMapCached != null && sigStr == _qqMapSig) return _qqMapCached;
-                var sw = Stopwatch.StartNew();
-                var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                bool anyFailed = false;
-                foreach (string p in candidates)
+                if (_qqMapCached != null && sig == _qqMapSig) return _qqMapCached;
+                var sw = Stopwatch.StartNew(); bool failed = false; Dictionary<string, string> extra = null;
+                if (local.Length > 0) try { extra = ParseQqMapJson(File.ReadAllText(local, Encoding.UTF8)); } catch (Exception ex) { failed = true; LogError("读取 QQ 映射表失败 " + local, ex); }
+                var map = ArRead(null, "读取 QQ 映射表", db =>
                 {
-                    try
-                    {
-                        var obj = NewJson().DeserializeObject(File.ReadAllText(p, Encoding.UTF8)) as IDictionary<string, object>;
-                        if (obj != null)
-                            foreach (var kv in obj)
-                                if (kv.Value != null) { string v = kv.Value.ToString().Trim(); if (!string.IsNullOrEmpty(v)) map[kv.Key.Trim()] = string.Intern(v); } // QQ 号大量重复：共用字符串省内存（审查 P1）
-                    }
-                    catch (Exception ex) { anyFailed = true; LogError("读取 QQ 映射表失败 " + p, ex); }
-                }
-                // 有文件没读出来时不记签名：下次用到时重读，而不是整次运行都用不完整的映射
-                _qqMapCached = map;
-                _qqMapSig = anyFailed ? null : sigStr;
-                LogInfo("QQ 映射表已载入：" + map.Count + " 条，来自 " + candidates.Count + " 个文件，耗时 " + sw.ElapsedMilliseconds + " ms");
+                    var m = new QqLookup((int)db.ScalarLong("SELECT count(*) FROM qqmap") + (extra != null ? extra.Count : 0));
+                    if (extra != null) foreach (var kv in extra) m.Put(UpperKey(kv.Key, 0, kv.Key.Length), kv.Value);
+                    var q = db.Cached("SELECT k,qq FROM qqmap");
+                    while (q.Step()) if (q.IsInt(1)) m.Put(q.Long(0), q.Long(1)); else { string v = q.Text(1); if (v.Length > 0) m.Put(q.Long(0), v); }
+                    return m;
+                });
+                if (map == null) { failed = true; map = new QqLookup(0); }
+                // 没读全时不记签名：下次用到时重读，而不是整次运行都用不完整的映射
+                _qqMapCached = map; _qqMapSig = failed ? null : sig;
+                LogInfo("QQ 映射表已载入：" + map.Count + " 条，耗时 " + sw.ElapsedMilliseconds + " ms");
                 return map;
             }
         }
 
+        private static Dictionary<string, string> ParseQqMapJson(string text)
+        {
+            var obj = NewJson().DeserializeObject(text) as IDictionary<string, object>;
+            if (obj == null) throw new InvalidDataException("不是 QQ 映射表");
+            var d = new Dictionary<string, string>(obj.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in obj) if (kv.Value != null) { string v = kv.Value.ToString().Trim(); if (v.Length > 0) d[kv.Key.Trim()] = v; }
+            return d;
+        }
+
+        /// <summary>读用户自己选的那份映射表，只留值是 QQ 号的条目（选成别的 json 时，不把乱码写进自己的对照表）。旧版升级转换和图库文件夹里的那份不筛：里面可能有用户手工填的文字。</summary>
+        private static Dictionary<string, string> ReadPickedQqMap(string file, out int skipped)
+        {
+            var res = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            skipped = 0;
+            foreach (var kv in ParseQqMapJson(File.ReadAllText(file, Encoding.UTF8))) if (PureQqRe.IsMatch(kv.Value)) res[kv.Key] = kv.Value; else skipped++;
+            return res;
+        }
+
+        /// <summary>刚选好的映射表能不能用；能用返回 null，不能用返回给用户看的原因。</summary>
+        private static string CheckPickedQqMap(string file)
+        {
+            try
+            {
+                int skipped;
+                if (ReadPickedQqMap(file, out skipped).Count > 0) return null;
+            }
+            catch (IOException ex) { LogError("读取 QQ 映射表失败 " + file, ex); return "这个文件读不出来，可能正被别的程序占用。没有绑定，还是用原来的。"; }
+            catch (Exception ex) { LogError("读取 QQ 映射表失败 " + file, ex); }
+            return "这个文件不是 QQ 映射表（里面没有「图片 → QQ 号」），没有绑定，还是用原来的。";
+        }
+
+        /// <summary>用户自己选过一份 qq_map.json：第一次用、文件变了时合并进数据库（那份文件只读不改）。</summary>
+        private static void MergePickedQqMap()
+        {
+            string p = _config.qq_map_path;
+            if (string.IsNullOrEmpty(p)) return;
+            try
+            {
+                var fi = new FileInfo(p); if (!fi.Exists) return;
+                string sig = fi.FullName + "|" + fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
+                if (ArRead(sig, "读取 QQ 映射表", db => GetDbMeta(db, "qq_picked")) == sig) return;
+                int added, changed, total, skipped;
+                MergeAndSaveQqMap(ReadPickedQqMap(p, out skipped), out added, out changed, out total);
+                if (!_qqMapWriteFailed) { ArWrite("保存 QQ 映射表", db => SetDbMeta(db, "qq_picked", sig)); LogInfo("选的 QQ 映射表已合并：新增 " + added + "、改正 " + changed + (skipped > 0 ? "，跳过不是 QQ 号的 " + skipped + " 条" : "")); }
+            }
+            catch (Exception ex) { LogError("读取 QQ 映射表失败 " + p, ex); }
+        }
+
         private static readonly string[] SenderMetaKeys = new string[] { "SenderQQ", "sender_qq", "QQ", "qq" };
 
-        private static string ResolveSenderQq(string filePath, Dictionary<string, string> chunks, Dictionary<string, string> qqMap)
+        private static string ResolveSenderQq(string filePath, Dictionary<string, string> chunks, QqLookup qqMap)
         {
             string fname = Path.GetFileName(filePath), stem = Path.GetFileNameWithoutExtension(filePath), mapped;
             if (qqMap.TryGetValue(fname, out mapped)) return mapped;
@@ -180,7 +218,7 @@ namespace TiefseeFilterApp
             if (md5.Length == 32) return "";
             Match m1 = QqExplicitRe.Match(fname); if (m1.Success && !IsLikelyDate(m1.Groups[1].Value)) return m1.Groups[1].Value;
             Match m2 = QqPrefixRe.Match(fname); if (m2.Success && !IsLikelyDate(m2.Groups[1].Value)) return m2.Groups[1].Value;
-            string parent = Path.GetFileName(Path.GetDirectoryName(filePath) ?? "");
+            string parent = NamePart(DirPart(filePath)); // 不用 Path.GetDirectoryName：路径到 260 个字它就报错
             return (PureQqRe.IsMatch(parent) && !IsLikelyDate(parent)) ? parent : "";
         }
     }

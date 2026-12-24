@@ -138,7 +138,7 @@ namespace TiefseeFilterApp
     {
         public int Gen;
         public ulong Done, Hit;
-        public string Source, Model, Prompt;
+        public string Source, Model, Prompt; // Prompt = 搜索用的小写文本（同一个字符串对象才算没变过）
         public PhParams Prm;
     }
 
@@ -146,11 +146,36 @@ namespace TiefseeFilterApp
     {
         public int id;
         public string path = "";
+#if KOKOMI_ANDROID
         public string name = "";
+        public string prompt = "";
+#else
+        // 省内存：文件名现用现从路径里取；提示词原文留在数据库里，要用时才读（FileStore.cs）
+        private string _name;
+        public string name
+        {
+            get { return _name ?? (path ?? "").Substring((path ?? "").LastIndexOf('\\') + 1); }
+            set { string p = path ?? ""; int at = p.LastIndexOf('\\') + 1; _name = value != null && p.Length - at == value.Length && string.CompareOrdinal(p, at, value, 0, value.Length) == 0 ? null : value ?? ""; }
+        }
+        private string _prompt = "";       // null = 原文在数据库里
+        internal long promptDb;            // 它在数据库里的键（0 = 不在）
+        internal int promptLen;            // 原文多长
+        public string prompt
+        {
+            get { return _prompt ?? Program.PromptTextOf(this); }
+            set { _prompt = value ?? ""; promptLen = _prompt.Length; promptDb = 0; }
+        }
+        /// <summary>原文已经在数据库里了：内存里不再留（和搜索文本是同一个字符串时留着，不多占地方）。</summary>
+        internal void KeepPromptInDb(long k)
+        {
+            string p = _prompt;
+            if (k == 0 || p == null || p.Length == 0 || ReferenceEquals(p, prompt_lower)) return;
+            promptDb = k; promptLen = p.Length; _prompt = null;
+        }
+#endif
         public string source = "none";
         public string model = "";
         public string model_lower = "";
-        public string prompt = "";
         public string prompt_lower = "";   // 搜索用小写文本：正向在前，若有负向则以 \u0001 分隔接在后面（见 BuildSearchLower）
         public int neg_start = -1;         // prompt_lower 中负向部分的起点；-1 = 没有可识别的负向
         public string sender_qq = "";
@@ -162,10 +187,10 @@ namespace TiefseeFilterApp
         public string sender_name = "";  // 群名片优先，其次 QQ 昵称
         public long group_id = -1;       // 首发所在群；-1 = 档案里没有记录（来源未知）；0 = 私聊
         public string source_kind = "";  // d 直接发送 / f 合并转发原作者 / q 被引用的原发送者 / legacy 旧映射 / 空 = 无
-        // 相似图指纹（不进缓存，存在 image_hashes.tsv；internal = 不会被序列化）
+        // 相似图指纹（不进缓存，存在数据库的 sim 表；internal = 不会被序列化）
         internal ulong simP, simD;
         internal bool simHashed, simFailed;
-        // 动图识别（不进缓存，存在 image_anim.tsv）：'\0' 还没识别，'g' GIF 动图，'w' WebP 动图，'-' 不是动图
+        // 动图识别（不进缓存，存在数据库的 anim 表）：'\0' 还没识别，'g' GIF 动图，'w' WebP 动图，'-' 不是动图
         internal char anim;
         // 过滤图（不进缓存）：phRule = 命中的规则名；phExcRule = 本来会命中、但用户标了例外；phVer = 按哪一版规则判断的；prm = 从元数据读出的参数（image_params.tsv）
         internal int phVer;
@@ -192,12 +217,7 @@ namespace TiefseeFilterApp
         public string pr = "";
         public string qq = "";
         internal bool tomato;         // 替身：混淆图还原后读出来的参数（TomatoLibrary.cs TomatoCe），不写进缓存文件
-        // 只在内存里（v3.4）：整理好的搜索用小写文本，下次用这条缓存建记录时直接拿来用（不写进缓存文件）
-        internal string lowerFor;     // 算 lower 时用的 pr（同一个字符串对象才算命中）
-        internal string lower;
-        internal int negStart;
         internal ulong promptKey;     // 正向提示词的指纹（SameImage.cs，找同一份提示词的图用）；0 = 还没算
-        internal string promptKeyFor;
     }
 
     public class MetaResult

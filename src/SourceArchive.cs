@@ -10,11 +10,11 @@ using System.Text.RegularExpressions;
 namespace TiefseeFilterApp
 {
     // === 图片来源档案（2026-12）===
-    // image_sources.tsv ：每张图（按 MD5）出现过的每一次：谁发的、在哪个群、什么时间、是直接发送 / 被引用 / 合并转发里出现
+    // 来源档案数据库的 sources 表：每张图（按 MD5）出现过的每一次：谁发的、在哪个群、什么时间、是直接发送 / 被引用 / 合并转发里出现
     // qq_people.json    ：QQ 名录（昵称、各群的群名片、首次 / 最近出现时间）
     // qq_groups.json    ：群名录（群号 → 群名）
     // 规则：同一条消息重复导入只记一次；不覆盖历史，显示谁由解析规则决定（首发者优先）。
-    // 旧的 qq_map.json 保留为后备：档案里查不到的图仍按旧映射显示发送者（标记为「旧映射」）。
+    // QQ 对照表（qqmap 表）保留为后备：档案里查不到的图仍按旧映射显示发送者（标记为「旧映射」）。
     internal static partial class Program
     {
         private struct Sighting
@@ -45,7 +45,6 @@ namespace TiefseeFilterApp
         private static readonly Regex QceFileGroupRe = new Regex(@"^(group|friend|private|c2c)_.*_(\d{5,12})_\d{8}_\d+\.json$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly HashSet<string> ImageFileExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".jfif" };
 
-        private static string SourcesTsvPath { get { return Path.Combine(AppDir, "image_sources.tsv"); } }
         private static string PeoplePath { get { return Path.Combine(AppDir, "qq_people.json"); } }
         private static string GroupsPath { get { return Path.Combine(AppDir, "qq_groups.json"); } }
 
@@ -54,32 +53,58 @@ namespace TiefseeFilterApp
         {
             if (_srcByMd5 != null) return;
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var byMd5 = new Dictionary<string, List<Sighting>>(StringComparer.OrdinalIgnoreCase);
-            var keys = new HashSet<long>();
-            int rows = 0, bad = 0;
-            if (File.Exists(SourcesTsvPath))
-            {
-                try
-                {
-                    foreach (string line in File.ReadLines(SourcesTsvPath, Encoding.UTF8))
-                    {
-                        if (line.Length == 0 || line[0] == '#') continue;
-                        string[] c = line.Split('\t');
-                        long qq, g, t, a;
-                        if (c.Length < 7 || c[0].Length != 32 || c[4].Length != 1 || !long.TryParse(c[1], out qq) || !long.TryParse(c[2], out g) || !long.TryParse(c[3], out t) || !long.TryParse(c[5], out a)) { bad++; continue; }
-                        if (!keys.Add(SightingKey(c[0], c[6], c[4][0], qq, a))) continue;
-                        AddSightingToIndex(byMd5, c[0], new Sighting { Qq = qq, Group = g, Time = t, Kind = c[4][0], Actor = a });
-                        rows++;
-                    }
-                }
-                catch (Exception ex) { LogError("读取图片来源档案失败", ex); }
-            }
+            Dictionary<string, List<Sighting>> byMd5; HashSet<long> keys;
+            // 没读全（正被别的程序占着）：先用读到的这些，过一会儿由后台再读一遍（ReloadSourcesIfDue）。文件坏了的不用再试，下次启动时修
+            if (!ReadSources(out byMd5, out keys) && !_arBroken) _srcReloadAt = unchecked(Environment.TickCount + 15000) | 1;
             _srcByMd5 = byMd5;
             _srcKeys = keys;
             _people = LoadPeople();
             _groups = LoadGroups();
-            LogInfo(string.Format("图片来源档案已载入：{0} 条出现记录，{1} 张图，{2} 个 QQ，{3} 个群{4}，耗时 {5} ms",
-                rows, byMd5.Count, _people.Count, _groups.Count, bad > 0 ? "（跳过损坏行 " + bad + "）" : "", sw.ElapsedMilliseconds));
+            LogInfo(string.Format("图片来源档案已载入：{0} 条出现记录，{1} 张图，{2} 个 QQ，{3} 个群，耗时 {4} ms",
+                keys.Count, byMd5.Count, _people.Count, _groups.Count, sw.ElapsedMilliseconds));
+        }
+
+        private static volatile int _srcReloadAt; // 不是 0：来源档案上次没读全，到这个时间再读一遍
+
+        /// <summary>从库里读全部出现记录。读到一半出错返回 false，已经读到的照样给出来。</summary>
+        private static bool ReadSources(out Dictionary<string, List<Sighting>> srcByMd5, out HashSet<long> srcKeys)
+        {
+            var byMd5 = new Dictionary<string, List<Sighting>>(StringComparer.OrdinalIgnoreCase);
+            var keys = new HashSet<long>();
+            srcByMd5 = byMd5; srcKeys = keys;
+            return ArRead(false, "读取来源档案", db =>
+            {
+                var q = db.Cached("SELECT h,md5,qq,grp,t,kind,actor FROM sources ORDER BY id");
+                while (q.Step())
+                {
+                    if (!keys.Add(q.Long(0))) continue;
+                    AddSightingToIndex(byMd5, HexOf(q.Blob(1)), new Sighting { Qq = q.Long(2), Group = q.Long(3), Time = q.Long(4), Kind = (char)q.Int(5), Actor = q.Long(6) });
+                }
+                return true;
+            });
+        }
+
+        /// <summary>来源档案启动时没读全：到时间再读一遍，读全了就换上、重新套用到图库。读库在锁外面（几十万条要一两秒，不能让网页等）。</summary>
+        private static void ReloadSourcesIfDue()
+        {
+            int at = _srcReloadAt; if (at == 0 || unchecked(Environment.TickCount - at) < 0) return;
+            Dictionary<string, List<Sighting>> byMd5; HashSet<long> keys;
+            bool ok = ReadSources(out byMd5, out keys);
+            lock (_srcLock)
+            {
+                if (!ok) { _srcReloadAt = _arBroken ? 0 : unchecked(Environment.TickCount + 15000) | 1; return; }
+                foreach (var kv in _srcByMd5) // 这期间新收到的（可能还没写进库）：并进来
+                {
+                    List<Sighting> had;
+                    if (!byMd5.TryGetValue(kv.Key, out had)) { byMd5[kv.Key] = kv.Value; continue; }
+                    foreach (var s in kv.Value) if (!had.Exists(x => x.Qq == s.Qq && x.Group == s.Group && x.Time == s.Time && x.Kind == s.Kind && x.Actor == s.Actor)) had.Add(s);
+                }
+                keys.UnionWith(_srcKeys);
+                _srcByMd5 = byMd5; _srcKeys = keys; _srcReloadAt = 0;
+            }
+            LogInfo("来源档案这次读全了：" + keys.Count + " 条出现记录");
+            ClearDataWarning("ar");
+            ApplySourceArchiveToLoaded();
         }
 
         private static void AddSightingToIndex(Dictionary<string, List<Sighting>> byMd5, string md5, Sighting s)
@@ -106,52 +131,56 @@ namespace TiefseeFilterApp
         private static Dictionary<long, PersonInfo> LoadPeople()
         {
             var res = new Dictionary<long, PersonInfo>();
-            int rc = LoadDataFile(PeoplePath, "QQ 名录", delegate(string text)
-            {
-                var root = NewJson().DeserializeObject(text) as IDictionary<string, object>;
-                if (root == null) return false;
-                res.Clear();
-                var people = JGet(root, "people") as IDictionary<string, object>;
-                if (people != null)
-                    foreach (var kv in people)
-                    {
-                        long qq; var d = kv.Value as IDictionary<string, object>;
-                        if (!long.TryParse(kv.Key, out qq) || d == null) continue;
-                        var p = new PersonInfo { Nick = JStr(d, "nick") };
-                        long.TryParse(JStr(d, "first"), out p.First);
-                        long.TryParse(JStr(d, "last"), out p.Last);
-                        var cards = JGet(d, "cards") as IDictionary<string, object>;
-                        if (cards != null) foreach (var c in cards) { long g; if (long.TryParse(c.Key, out g)) p.Cards[g] = ToInvariantString(c.Value); }
-                        res[qq] = p;
-                    }
-                return true;
-            });
+            int rc = LoadDataFile(PeoplePath, "QQ 名录", text => ParsePeople(text, res));
             if (rc == LoadIoError) { _directoriesWriteBlocked = true; AddDataWarning("people", "QQ 名录文件暂时读不了，本次不显示昵称 / 群名片，也不会保存名录（不影响图片来源档案）。"); }
             return res;
+        }
+
+        private static bool ParsePeople(string text, Dictionary<long, PersonInfo> res)
+        {
+            var root = NewJson().DeserializeObject(text) as IDictionary<string, object>;
+            if (root == null) return false;
+            res.Clear();
+            var people = JGet(root, "people") as IDictionary<string, object>;
+            if (people != null)
+                foreach (var kv in people)
+                {
+                    long qq; var d = kv.Value as IDictionary<string, object>;
+                    if (!long.TryParse(kv.Key, out qq) || d == null) continue;
+                    var p = new PersonInfo { Nick = JStr(d, "nick") };
+                    long.TryParse(JStr(d, "first"), out p.First);
+                    long.TryParse(JStr(d, "last"), out p.Last);
+                    var cards = JGet(d, "cards") as IDictionary<string, object>;
+                    if (cards != null) foreach (var c in cards) { long g; if (long.TryParse(c.Key, out g)) p.Cards[g] = ToInvariantString(c.Value); }
+                    res[qq] = p;
+                }
+            return true;
         }
 
         private static Dictionary<long, GroupInfo> LoadGroups()
         {
             var res = new Dictionary<long, GroupInfo>();
-            int rc = LoadDataFile(GroupsPath, "群名录", delegate(string text)
-            {
-                var root = NewJson().DeserializeObject(text) as IDictionary<string, object>;
-                if (root == null) return false;
-                res.Clear();
-                var groups = JGet(root, "groups") as IDictionary<string, object>;
-                if (groups != null)
-                    foreach (var kv in groups)
-                    {
-                        long g; var d = kv.Value as IDictionary<string, object>;
-                        if (!long.TryParse(kv.Key, out g) || d == null) continue;
-                        var gi = new GroupInfo { Name = JStr(d, "name") };
-                        long.TryParse(JStr(d, "last"), out gi.Last);
-                        res[g] = gi;
-                    }
-                return true;
-            });
+            int rc = LoadDataFile(GroupsPath, "群名录", text => ParseGroups(text, res));
             if (rc == LoadIoError) { _directoriesWriteBlocked = true; AddDataWarning("groups", "群名录文件暂时读不了，本次群名显示为群号，也不会保存名录。"); }
             return res;
+        }
+
+        private static bool ParseGroups(string text, Dictionary<long, GroupInfo> res)
+        {
+            var root = NewJson().DeserializeObject(text) as IDictionary<string, object>;
+            if (root == null) return false;
+            res.Clear();
+            var groups = JGet(root, "groups") as IDictionary<string, object>;
+            if (groups != null)
+                foreach (var kv in groups)
+                {
+                    long g; var d = kv.Value as IDictionary<string, object>;
+                    if (!long.TryParse(kv.Key, out g) || d == null) continue;
+                    var gi = new GroupInfo { Name = JStr(d, "name") };
+                    long.TryParse(JStr(d, "last"), out gi.Last);
+                    res[g] = gi;
+                }
+            return true;
         }
 
         private static void SaveDirectoriesLocked()
@@ -192,38 +221,58 @@ namespace TiefseeFilterApp
 
         private static int SourcePendingRowCount() { lock (_srcLock) { return _srcPendingRows.Count; } }
 
-        /// <summary>把行追加进 image_sources.tsv；失败时留在补写队列里，之后由后台定时器 / 下一次导入 / 退出时重试。调用方持有 _srcLock。</summary>
+        /// <summary>把行追加进 sources 表；失败时留在补写队列里，之后由后台定时器 / 下一次导入 / 退出时重试。调用方持有 _srcLock。</summary>
         private static bool AppendSourceRowsLocked(List<string> rows)
         {
             int newCount = rows != null ? rows.Count : 0;
             if (newCount > 0) _srcPendingRows.AddRange(rows);
             if (_srcPendingRows.Count == 0) return true;
-            try
+            if (ArWrite("写入来源档案", db => { foreach (string row in _srcPendingRows) PutSourceIn(db, row.Split('\t')); }))
             {
-                bool exists = File.Exists(SourcesTsvPath);
-                bool needNewline = exists && !EndsWithNewline(SourcesTsvPath);
-                using (var sw = new StreamWriter(SourcesTsvPath, true, new UTF8Encoding(false)))
-                {
-                    if (needNewline) sw.WriteLine();
-                    if (!exists) sw.WriteLine("#md5\tqq\tgroup\ttime\tkind(d=直接发送,q=被引用,f=合并转发)\tactor(引用者/转发者)\tmsg_id");
-                    foreach (string row in _srcPendingRows) sw.WriteLine(row);
-                }
                 if (_srcPendingRows.Count > newCount) LogInfo("来源档案补写成功：" + _srcPendingRows.Count + " 行");
                 _srcPendingRows.Clear();
                 ClearDataWarning("sources");
                 return true;
             }
-            catch (Exception ex)
-            {
-                LogError("写入图片来源档案失败（" + _srcPendingRows.Count + " 行留在内存，稍后重试）", ex);
-                AddDataWarning("sources", "图片来源档案（image_sources.tsv）暂时写不进去，可能被 Excel 等程序打开了；新记录先保存在内存里，关闭占用它的程序后会自动补写。");
-                return false;
-            }
+            LogWarn("写入图片来源档案失败（" + _srcPendingRows.Count + " 行留在内存，稍后重试）");
+            AddDataWarning("sources", "图片来源档案暂时写不进去；新记录先保存在内存里，稍后会自动补写。");
+            return false;
         }
+
+        /// <summary>c = md5, qq, group, time, kind, actor, msg_id。已经有的（同一条消息里的同一张图）跳过；格式不对返回 false。</summary>
+        private static bool PutSourceIn(SqlDb db, string[] c)
+        {
+            byte[] md5; Sighting v; if (!ParseSourceRow(c, out md5, out v)) return false;
+            var s = db.Cached("INSERT OR IGNORE INTO sources(h,md5,qq,grp,t,kind,actor,msg) VALUES(?,?,?,?,?,?,?,?)");
+            s.Bind(1, SightingKey(c[0], c[6], v.Kind, v.Qq, v.Actor)).Bind(2, md5).Bind(3, v.Qq).Bind(4, v.Group).Bind(5, v.Time).Bind(6, v.Kind).Bind(7, v.Actor).BindTextOrInt(8, c[6]);
+            s.Run(); return true;
+        }
+        private static bool ParseSourceRow(string[] c, out byte[] md5, out Sighting v)
+        {
+            md5 = null; v = new Sighting();
+            if (c.Length < 7 || c[4].Length != 1 || (md5 = BytesOfHex(c[0])) == null || !long.TryParse(c[1], out v.Qq) || !long.TryParse(c[2], out v.Group) || !long.TryParse(c[3], out v.Time) || !long.TryParse(c[5], out v.Actor)) return false;
+            v.Kind = c[4][0]; return true;
+        }
+        private static byte[] BytesOfHex(string s)
+        {
+            if (s.Length != 32) return null;
+            var b = new byte[16];
+            for (int i = 0; i < 32; i++) { if (!IsHexChar(s[i])) return null; b[i >> 1] = (byte)(b[i >> 1] << 4 | HexVal(s[i])); }
+            return b;
+        }
+        private static string HexOf(byte[] b)
+        {
+            var c = new char[b.Length * 2];
+            for (int i = 0; i < b.Length; i++) { c[i * 2] = "0123456789abcdef"[b[i] >> 4]; c[i * 2 + 1] = "0123456789abcdef"[b[i] & 15]; }
+            return new string(c);
+        }
+
+        private static bool ArchiveHasSources() { return ArRead(true, "读取来源档案", db => db.ScalarLong("SELECT EXISTS(SELECT 1 FROM sources)") != 0); }
 
         private static void RetryPendingSourceRows()
         {
             lock (_srcLock) { if (_srcPendingRows.Count > 0) AppendSourceRowsLocked(null); }
+            ReloadSourcesIfDue();
         }
 
         private static void FlushSourceArchiveOnExit(int timeoutMs)
@@ -372,19 +421,20 @@ namespace TiefseeFilterApp
         /// </summary>
         private static void UpdatePerson(long qq, long group, string name, string nickname, long time, bool weak)
         {
+            if (qq == HiddenAuthorQq) return;
             lock (_srcLock)
             {
                 EnsureSourcesLoadedLocked();
                 PersonInfo p;
                 if (!_people.TryGetValue(qq, out p)) _people[qq] = p = new PersonInfo();
                 if (p.First == 0 || (time > 0 && time < p.First)) p.First = time;
-                bool newer = time >= p.Last;
-                if (newer) p.Last = time;
-                if (weak)
+                if (weak) // 引用里的名字只拿来垫底，不能推后「最后时间」：不然这个人自己消息里的昵称会被当成更旧的
                 {
                     if (p.Nick.Length == 0 && !string.IsNullOrEmpty(name)) p.Nick = name;
                     return;
                 }
+                bool newer = time >= p.Last;
+                if (newer) p.Last = time;
                 if (!string.IsNullOrEmpty(nickname) && (newer || p.Nick.Length == 0)) p.Nick = nickname;
                 if (group > 0 && (newer || !p.Cards.ContainsKey(group)))
                 {
@@ -423,12 +473,12 @@ namespace TiefseeFilterApp
             primary = new Sighting();
             List<Sighting> list;
             if (string.IsNullOrEmpty(md5) || !_srcByMd5.TryGetValue(md5, out list) || list.Count == 0) return false;
-            // 首发者优先：最早的直接发送；没有则最早的合并转发原作者；再没有则被引用消息的原发送者
+            // 首发者优先：最早的直接发送；没有则最早的合并转发原作者；再没有则被引用消息的原发送者；最后才是号码被藏起来的转发原作者
             int best = -1, bestRank = int.MaxValue; long bestTime = long.MaxValue;
             for (int i = 0; i < list.Count; i++)
             {
                 var s = list[i];
-                int rank = s.Kind == 'd' ? 0 : (s.Kind == 'f' ? 1 : 2);
+                int rank = s.Kind == 'd' ? 0 : (s.Kind == 'q' ? 2 : (s.Qq == HiddenAuthorQq ? 3 : 1));
                 long time = s.Time > 0 ? s.Time : long.MaxValue - 1;
                 if (rank < bestRank || (rank == bestRank && time < bestTime)) { best = i; bestRank = rank; bestTime = time; }
             }
@@ -436,8 +486,13 @@ namespace TiefseeFilterApp
             return true;
         }
 
+        // 合并转发里腾讯把原作者的 QQ 号统一换成的占位号（公开资料可查，不是真人）：很多不同的人都是它，不能当成同一个人
+        private const long HiddenAuthorQq = 1094950020;
+        private const string HiddenAuthorName = "原作者未知";
+
         private static string DisplayNameLocked(long qq, long group)
         {
+            if (qq == HiddenAuthorQq) return HiddenAuthorName;
             PersonInfo p;
             if (_people == null || !_people.TryGetValue(qq, out p)) return "";
             string card;
@@ -521,8 +576,10 @@ namespace TiefseeFilterApp
         {
             var res = new List<string>();
             if (string.IsNullOrEmpty(token) || _people == null) return res;
+            if (HiddenAuthorName.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0) res.Add(HiddenAuthorQq.ToString(CultureInfo.InvariantCulture));
             foreach (var kv in _people)
             {
+                if (kv.Key == HiddenAuthorQq) continue; // 以前存下的是某一个人的名字，不能拿来找
                 var p = kv.Value;
                 bool hit = p.Nick.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0;
                 if (!hit) foreach (var c in p.Cards.Values) if (c.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0) { hit = true; break; }

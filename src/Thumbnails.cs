@@ -20,6 +20,17 @@ namespace TiefseeFilterApp
         private const long ThumbJpegQuality = 82L;
         private const int ThumbCacheVer = 1;
         private static string ThumbDir { get { return Path.Combine(AppDir, "thumb_cache"); } } // 属性：避免跨文件静态初始化顺序问题
+        /// <summary>是不是程序自己放缩略图的文件夹：程序装在图库里面时，不能把缩略图当成新图收进来。认的是位置，用户自己叫 thumb_cache 的文件夹照常收。</summary>
+        private static bool IsOwnThumbDir(string dir)
+        {
+            return dir.EndsWith("\\thumb_cache", StringComparison.OrdinalIgnoreCase) && SameDir(dir, ThumbDir, new Dictionary<string, RealLoc>());
+        }
+        private static bool InOwnThumbDir(string path)
+        {
+            string p = path + "\\";
+            for (int i = 0; (i = p.IndexOf("\\thumb_cache\\", i, StringComparison.OrdinalIgnoreCase)) >= 0; i++) if (IsOwnThumbDir(p.Substring(0, i + 12))) return true;
+            return false;
+        }
         private static long _thumbCacheBytes = -1;  // -1 = 启动后尚未统计完
         private static int _thumbCacheFiles;
         private static int _thumbTrimRunning;
@@ -44,6 +55,17 @@ namespace TiefseeFilterApp
             return Path.Combine(ThumbDir, key.Substring(0, 2), key + ".jpg");
         }
 
+        /// <summary>读缓存里的缩略图。写到一半断电、硬盘坏道会留下空的、全零的或半截的文件：删掉返回 null，重新生成一份，不然这张图一直显示不出来。</summary>
+        private static byte[] ReadThumbFile(string tp)
+        {
+            byte[] b = File.ReadAllBytes(tp); int n = b.Length;
+            if (n > 100 && b[0] == 0xFF && b[1] == 0xD8 && b[n - 2] == 0xFF && b[n - 1] == 0xD9) return b;
+            LogWarn("缩略图缓存坏了，重新生成：" + tp);
+            File.Delete(tp);
+            if (Interlocked.Read(ref _thumbCacheBytes) >= 0) { Interlocked.Add(ref _thumbCacheBytes, -n); Interlocked.Decrement(ref _thumbCacheFiles); }
+            return null;
+        }
+
         /// <summary>返回缩略图 JPEG；返回 null 表示应直接使用原图（原图本身够小，或无法解码如 WebP）。</summary>
         private static byte[] GetOrCreateThumb(ImageRecord rec, bool foreground)
         {
@@ -53,19 +75,19 @@ namespace TiefseeFilterApp
                 var fi = new FileInfo(tp);
                 if (fi.Exists)
                 {
-                    byte[] hit = File.ReadAllBytes(tp);
+                    byte[] hit = ReadThumbFile(tp);
                     // 最近被看过的缩略图「续期」（每天最多一次写入），超出上限时按修改时间淘汰最久没看的
-                    if ((DateTime.UtcNow - fi.LastWriteTimeUtc).TotalDays > 1) { try { File.SetLastWriteTimeUtc(tp, DateTime.UtcNow); } catch { } }
-                    return hit;
+                    if (hit != null && (DateTime.UtcNow - fi.LastWriteTimeUtc).TotalDays > 1) { try { File.SetLastWriteTimeUtc(tp, DateTime.UtcNow); } catch { } }
+                    if (hit != null) return hit;
                 }
             }
             catch { }
-            if (_thumbUseOriginal.ContainsKey(tp)) return null;
+            if (_thumbUseOriginal.ContainsKey(tp) || TooBigToDecode(rec.path)) return null;
 
             if (foreground) _thumbGate.Wait();
             try
             {
-                try { if (File.Exists(tp)) return File.ReadAllBytes(tp); } catch { } // 排队期间可能已被预热线程生成
+                try { byte[] hit = File.Exists(tp) ? ReadThumbFile(tp) : null; if (hit != null) return hit; } catch { } // 排队期间可能已被预热线程生成
                 byte[] bytes;
                 try { bytes = ReadAllBytesShared(rec.path); }
                 catch (IOException) { return null; }               // 原图正被写入 / 占用：这次先用原图，下次再试（不再永久退回原图，审查 H3）

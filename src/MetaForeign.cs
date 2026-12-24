@@ -471,6 +471,7 @@ namespace TiefseeFilterApp
                 }
             }
             catch (Exception) { return new Dictionary<string, string>(); }
+            finally { WpfDone(); }
         }
 #else
         private static Dictionary<string, string> ReadStealthWebp(string filePath, bool fastAlphaOnly) { return new Dictionary<string, string>(); }

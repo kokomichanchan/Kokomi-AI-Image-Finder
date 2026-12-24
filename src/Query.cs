@@ -106,7 +106,16 @@ namespace TiefseeFilterApp
             if (normSrc == "trash") snapshot = TrashRecords(); // 来源「回收站」：所有图库里删的图（ImageTrash.cs）
             foreach (var f in favSnap) if (f != null && !string.IsNullOrEmpty(f.qq)) favSet.Add(f.qq);
 
-            foreach (string rawTok in (spec.qq ?? "").Split(new char[] { ',', '，', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+            // 名字里本来就有空格 / 逗号：先拿整个去找，找得到就只用它，找不到再照旧拆成几个
+            string qqWhole = (spec.qq ?? "").Trim();
+            if (qqWhole.IndexOfAny(new char[] { ',', '，', ' ', '\t' }) > 0)
+            {
+                foreach (var fav in favSnap)
+                    if (fav != null && !string.IsNullOrEmpty(fav.qq) && !string.IsNullOrEmpty(fav.note) && fav.note.IndexOf(qqWhole, StringComparison.OrdinalIgnoreCase) >= 0)
+                        qqTargets.Add(fav.qq);
+                lock (_srcLock) { EnsureSourcesLoadedLocked(); foreach (string q in FindQqByNameLocked(qqWhole)) qqTargets.Add(q); }
+            }
+            foreach (string rawTok in (qqTargets.Count > 0 ? "" : qqWhole).Split(new char[] { ',', '，', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 string tok = rawTok.Trim();
                 if (string.IsNullOrEmpty(tok)) continue;
@@ -330,6 +339,7 @@ namespace TiefseeFilterApp
             var starSnap = GetStarKeysSnapshot();
             var starTimes = spec.sort == "star_new" || spec.sort == "star_old" ? GetStarTimesSnapshot(true) : null; // 按星标排序时带上加星标的日期（网格按它分组）
             var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            PrefetchPrompts(matched.Skip(start).Take(end - start)); // 这一页的提示词先读好，不在锁里读库
             lock (_srcLock)
             {
                 EnsureSourcesLoadedLocked();
@@ -422,7 +432,7 @@ namespace TiefseeFilterApp
                 { "sender_name", r.sender_name ?? "" }, { "source_kind", r.source_kind ?? "" },
                 { "group_name", r.group_id >= 0 ? GroupNameLocked(r.group_id) : "" },
                 // 列表只带提示词开头一小段（悬停提示 / 有无判断用），完整文本由 /api/prompt_detail 按需取（审查 P6：每页 500 张时以前要传好几 MB）
-                { "origin_tag", r.origin_tag }, { "prompt", PromptPreview(r.prompt) }, { "prompt_len", (r.prompt ?? "").Length },
+                { "origin_tag", r.origin_tag }, { "prompt", PromptPreview(r.prompt) }, { "prompt_len", r.promptLen },
                 { "mtime", r.mtime.ToString() }, { "size", r.size },
                 { "date", new DateTime(r.mtime, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm") },
                 { "starred", starSnap != null && starSnap.Contains(StarKeyOf(r)) }
@@ -641,16 +651,14 @@ namespace TiefseeFilterApp
 
             var indexed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             string prefix = baseDir.TrimEnd('\\') + "\\";
-            lock (_cacheFileLock)
+            foreach (var kv in FileCountByDir())
             {
-                foreach (var key in EnsureCacheLoadedLocked().Keys)
-                {
-                    if (!key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                    int slash = key.IndexOf('\\', prefix.Length);
-                    if (slash <= prefix.Length) continue;
-                    string seg = key.Substring(prefix.Length, slash - prefix.Length);
-                    int c; indexed.TryGetValue(seg, out c); indexed[seg] = c + 1;
-                }
+                string key = kv.Key + "\\";
+                if (!key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                int slash = key.IndexOf('\\', prefix.Length);
+                if (slash <= prefix.Length) continue;
+                string seg = key.Substring(prefix.Length, slash - prefix.Length);
+                int c; indexed.TryGetValue(seg, out c); indexed[seg] = c + kv.Value;
             }
             try
             {

@@ -12,12 +12,11 @@ namespace TiefseeFilterApp
     //   v1.45 起带元数据的图也检查：有的混淆工具会把原图的 PNG 文本块（ComfyUI 工作流等）原样留着，以前只查「无数据」的图就漏掉了；
     //   这种图还原后的 PNG 会把原来的文本块放回去（复制 / 拖出 / 保存的图照样带生成参数）。
     // · 不在扫描时全部检查（33 万张要好几个小时），而是网格里显示到哪一页，就把那一页还没检查过的图排进一个低优先级后台线程；
-    //   结果记在 tomato_checked.tsv（路径|修改时间|大小 → 0/1，可以随时删，删了就重新检查），所以每张图只检查一次。
+    //   结果记在数据库的 tomato 表（路径|修改时间|大小 → 0/1），所以每张图只检查一次。
     // · 发现混淆图后 _tomatoVersion + 1，网页轮询到变化时刷新这一页的缩略图和标注。
     // · 原文件从不改动：缩略图按还原后的像素生成（另一个缓存键），大图 / 预览由 /api/img 现场还原（最近几张放内存里）。
     internal static partial class Program
     {
-        private static string TomatoIndexPath { get { return Path.Combine(AppDir, "tomato_checked.tsv"); } }
         private static readonly object _tomatoLock = new object();
         private static Dictionary<string, bool> _tomatoIndex;                 // 在 _tomatoLock 内访问
         private static readonly LinkedList<ImageRecord> _tomatoQueue = new LinkedList<ImageRecord>();
@@ -34,18 +33,17 @@ namespace TiefseeFilterApp
         // 还原用的来源（v1.4）：QQ 同一张图有好几份（Ori 原图、Thumb 里的 _720 / _0 等）。去重后留下的那份可能被 QQ 缩小过
         // （例如原图 1024×1024 的混淆图，_0 是缩到 648×648 的 PNG）——缩小会把相邻像素混在一起，打乱的顺序就再也还原不回来；
         // 这时用同一张图里尺寸没变的另一份来还原。Dir：1 = 还原方向，2 = 反方向；File 为空 = 用记录自己的文件。
-        // tomato_checked.tsv 里这种结果写成「键 \t 1 \t 方向 \t 来源文件」（旧版读到这种行会当成没检查过，重新检查）。
+        // tomato 表里这种结果写成「1 \t 方向 \t 来源文件」。
         private sealed class TomatoSrc { public int Dir; public string File = ""; }
         private static Dictionary<string, TomatoSrc> _tomatoSrc;             // 在 _tomatoLock 内访问
-        // 旧版（只看去重后那一份）记下的「不是」：QQ 的图再显示到时按新办法（连同其它几份）重查一次。新版的「不是」写成「键 \t 0 \t 2」。
+        // 旧版（只看去重后那一份）记下的「不是」：QQ 的图再显示到时按新办法（连同其它几份）重查一次。新版的「不是」写成「0 \t 2」。
         private static HashSet<string> _tomatoOldNeg;                         // 在 _tomatoLock 内访问
         private static bool NeedsTomatoRecheckLocked(ImageRecord r, string key) { return _tomatoOldNeg.Contains(key) && !string.IsNullOrEmpty(r.md5); }
 
         // === 还原后读出来的参数（v2.0）===
         // NAI 会把参数藏在像素里，混淆以后读不出来，还原后又能读到。以前只有拖进网页的图会再读一次，图库里的混淆图一直写「无数据」。
-        // 现在认出混淆图后从还原图里再读一次，存 tomato_meta.tsv（键 \t 解析版本 \t 来源 \t 模型 \t 提示词，读不出来的来源写 none；可以随时删，删了重新读）。
-        // 图片缓存（tiefsee_filter_cache.jsonl）不改：建记录、列全部图库时用 TomatoCe 换成一条「替身」，所以来源 / 模型 / 搜索 / 张数 / 详情都按还原后的参数算。
-        private static string TomatoMetaPath { get { return Path.Combine(AppDir, "tomato_meta.tsv"); } }
+        // 现在认出混淆图后从还原图里再读一次，存 tomato_meta 表（键 → 解析版本 \t 来源 \t 模型 \t 提示词，读不出来的来源写 none）。
+        // 图片索引（files 表）不改：建记录、列全部图库时用 TomatoCe 换成一条「替身」，所以来源 / 模型 / 搜索 / 张数 / 详情都按还原后的参数算。
         private static Dictionary<string, CacheEntry> _tomatoMeta;            // 键 → 参数（src = none 表示读过、没有），在 _tomatoLock 内访问
         private static readonly HashSet<string> _tomatoMetaSkip = new HashSet<string>(StringComparer.Ordinal); // 这次运行里还原不出来的，不再反复试
         private static volatile Dictionary<string, CacheEntry> _tomatoLive;   // 路径 → 替身，只有「现在认定是混淆图、还原后有参数」的；有变化时整个换新的
@@ -69,18 +67,13 @@ namespace TiefseeFilterApp
         {
             if (_tomatoMeta != null) return;
             var d = new Dictionary<string, CacheEntry>(StringComparer.Ordinal);
-            try
+            LoadKv("tomato_meta", "val", (key, val) =>
             {
-                if (File.Exists(TomatoMetaPath))
-                    foreach (string line in File.ReadLines(TomatoMetaPath, Encoding.UTF8))
-                    {
-                        string[] f = line.Split('\t');
-                        int ver;
-                        if (f.Length < 5 || f[0].Length == 0 || f[2].Length == 0 || !int.TryParse(f[1], out ver) || ver != CurrentModelVer) continue; // 识别方法改过：重新读
-                        d[f[0]] = new CacheEntry { src = f[2], mdl = TomatoUnesc(f[3]), pr = TomatoUnesc(f[4]) };
-                    }
-            }
-            catch (Exception ex) { LogWarn("读取混淆图参数记录失败（会重新读）：" + ex.Message); }
+                string[] f = val.Split('\t');
+                int ver;
+                if (f.Length < 4 || f[1].Length == 0 || !int.TryParse(f[0], out ver) || ver != CurrentModelVer) return; // 识别方法改过：重新读
+                d[key] = new CacheEntry { src = f[1], mdl = TomatoUnesc(f[2]), pr = TomatoUnesc(f[3]) };
+            });
             _tomatoMeta = d;
         }
 
@@ -150,16 +143,19 @@ namespace TiefseeFilterApp
             lock (_tomatoLock)
             {
                 EnsureTomatoMetaLoadedLocked();
-                _tomatoMeta[key] = ce; _tomatoLive = null;
-                try { File.AppendAllText(TomatoMetaPath, key + "\t" + CurrentModelVer + "\t" + ce.src + "\t" + TomatoEsc(ce.mdl) + "\t" + TomatoEsc(ce.pr) + "\r\n", new UTF8Encoding(false)); }
-                catch (Exception ex) { LogWarn("写入混淆图参数记录失败：" + ex.Message); }
+                PutTomatoMetaLocked(key, ce);
             }
+        }
+        private static void PutTomatoMetaLocked(string key, CacheEntry ce)
+        {
+            _tomatoMeta[key] = ce; _tomatoLive = null;
+            PutKv("tomato_meta", "val", key, CurrentModelVer + "\t" + ce.src + "\t" + TomatoEsc(ce.mdl) + "\t" + TomatoEsc(ce.pr));
         }
 
         /// <summary>把读出来的参数用到已经载入的记录上（标成「不是混淆图」时改回无数据），网页随后自己刷新。返回改了几张。</summary>
         private static int SyncTomatoMeta(IEnumerable<ImageRecord> recs, int viewDelayMs)
         {
-            int changed = 0;
+            int changed = 0; var touched = new List<SimChange>();
             lock (_stateLock)
             {
                 Dictionary<string, int> stats = null;
@@ -175,7 +171,7 @@ namespace TiefseeFilterApp
                         x.neg_start = -1; // 先清掉：别的线程正在搜索时，负向的起点不能超出新文字
                         SetRecordText(x, t != null ? t.src : "none", t != null ? t.mdl : "", t != null ? t.pr : "");
                         x.tomatoMeta = t != null; x.prm = null; x.phVer = 0;
-                        changed++;
+                        changed++; touched.Add(new SimChange { K = PathKey(x.path), Had = true, OldT = x.mtime, OldS = x.size });
                         if (!ReferenceEquals(x, cur) || was == x.source || _stats == null) continue;
                         if (stats == null) stats = new Dictionary<string, int>(_stats, _stats.Comparer);
                         int c;
@@ -188,7 +184,7 @@ namespace TiefseeFilterApp
             }
             if (changed == 0) return 0;
             lock (_tomatoLock) _tomatoVersion++;
-            _simGlobalDirty = true; ScheduleSameView(viewDelayMs); // 「同提示词的图」要把它们也算进去
+            SimNoteChanged(touched); ScheduleSameView(viewDelayMs); // 「同提示词的图」要把它们也算进去
             SchedulePrmIndex(4000);
             return changed;
         }
@@ -253,25 +249,14 @@ namespace TiefseeFilterApp
             var src = new Dictionary<string, TomatoSrc>(StringComparer.Ordinal);
             var oldNeg = new HashSet<string>(StringComparer.Ordinal);
             int found = 0;
-            try
+            LoadKv("tomato", "val", (key, val) =>
             {
-                if (File.Exists(TomatoIndexPath))
-                    foreach (string line in File.ReadLines(TomatoIndexPath, Encoding.UTF8))
-                    {
-                        string[] parts = line.Split('\t');
-                        if (parts.Length < 2 || parts[0].Length == 0) continue;
-                        string flag = parts[1].Trim();
-                        if (flag != "0" && flag != "1") continue;   // 写到一半的行
-                        string key = parts[0];
-                        d[key] = flag == "1";
-                        int dir;
-                        if (flag == "1" && parts.Length >= 4 && int.TryParse(parts[2], out dir) && (dir == 1 || dir == 2)) src[key] = new TomatoSrc { Dir = dir, File = parts[3].Trim() };
-                        else src.Remove(key);
-                        if (flag == "0" && !(parts.Length >= 3 && parts[2].Trim() == "2")) oldNeg.Add(key); else oldNeg.Remove(key);
-                    }
-                foreach (var kv in d) if (kv.Value) found++;
-            }
-            catch (Exception ex) { LogWarn("读取小番茄检查记录失败（会重新检查）：" + ex.Message); }
+                string[] parts = val.Split('\t'); string flag = parts[0]; int dir;
+                if (flag != "0" && flag != "1") return;
+                d[key] = flag == "1"; if (flag == "1") found++;
+                if (flag == "1" && parts.Length >= 3 && int.TryParse(parts[1], out dir) && (dir == 1 || dir == 2)) src[key] = new TomatoSrc { Dir = dir, File = parts[2].Trim() };
+                if (flag == "0" && !(parts.Length >= 2 && parts[1].Trim() == "2")) oldNeg.Add(key);
+            });
             _tomatoIndex = d; _tomatoSrc = src; _tomatoOldNeg = oldNeg; _tomatoFound = found;
         }
 
@@ -410,12 +395,12 @@ namespace TiefseeFilterApp
                 while (_running)
                 {
                     if (_tomatoSyncPending.Count > 0 && lastSync.ElapsedMilliseconds > 10000) { SyncTomatoMeta(_tomatoSyncPending, 20000); _tomatoSyncPending.Clear(); lastSync.Restart(); }
-                    ImageRecord r; string k; bool metaOnly = false;
+                    ImageRecord r; string k; bool metaOnly = false; int was;
                     lock (_tomatoLock)
                     {
                         if (_tomatoQueue.Count == 0) break;
                         r = _tomatoQueue.First.Value; _tomatoQueue.RemoveFirst();
-                        k = TomatoKey(r); _tomatoQueued.Remove(k);
+                        k = TomatoKey(r); _tomatoQueued.Remove(k); was = TomatoStateLocked(k);
                         if (_tomatoIndex.ContainsKey(k) && !NeedsTomatoRecheckLocked(r, k)) { if (!NeedsTomatoMetaLocked(r, k)) continue; metaOnly = true; }
                     }
                     if (metaOnly)
@@ -433,8 +418,8 @@ namespace TiefseeFilterApp
                         Thread.Sleep(5);
                         continue;
                     }
-                    try { CheckLibraryTomato(r, k); }
-                    catch (Exception ex) { LogError("检查小番茄混淆失败 " + r.path, ex); RecordTomatoResult(k, false); }
+                    try { CheckLibraryTomato(r, k, was); }
+                    catch (Exception ex) { LogError("检查小番茄混淆失败 " + r.path, ex); RecordTomatoResult(k, false, null, was); }
                 }
             }
         }
@@ -474,7 +459,7 @@ namespace TiefseeFilterApp
             foreach (string f in files)
             {
                 bool own = string.Equals(f, r.path, StringComparison.OrdinalIgnoreCase);
-                if (f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) continue;
+                if (f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) || !manual && TooBigToDecode(f)) continue;
                 try
                 {
                     using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -500,7 +485,8 @@ namespace TiefseeFilterApp
             return list;
         }
 
-        private static void CheckLibraryTomato(ImageRecord r, string key)
+        /// <summary>was = 检查之前记着的结果：检查的这会儿用户自己点了「解混淆 / 不是混淆图」的，听用户的，不再写。</summary>
+        private static void CheckLibraryTomato(ImageRecord r, string key, int was)
         {
             var cands = RankTomatoCandidates(r, false);
             if (cands == null) return;   // 文件被占用 / 没了：不记结果，下次显示到时再查
@@ -515,15 +501,15 @@ namespace TiefseeFilterApp
                 int[] restored = DetectTomatoPixels(px, w, h, out detail, out dir);
                 if (restored == null) continue;
                 if (!c.Own) detail += "；用同一张图的另一份「" + Path.GetFileName(c.File) + "」还原（显示的这份被 QQ 缩小过）";
-                FinishTomato(r, key, restored, w, h, alpha, new TomatoSrc { Dir = dir, File = c.Own ? "" : c.File });
+                if (!FinishTomato(r, key, restored, w, h, alpha, new TomatoSrc { Dir = dir, File = c.Own ? "" : c.File }, was)) return;
                 LogInfo("图库里发现小番茄混淆图：" + r.name + "（" + detail + "）");
                 return;
             }
-            RecordTomatoResult(key, false, null);
+            RecordTomatoResult(key, false, null, was);
         }
 
         /// <summary>认定是混淆图以后：先把还原后的大图放进内存、缩略图做好（网页刷新时直接就有），再记下结果和来源。</summary>
-        private static void FinishTomato(ImageRecord r, string key, int[] restored, int w, int h, bool alpha, TomatoSrc src)
+        private static bool FinishTomato(ImageRecord r, string key, int[] restored, int w, int h, bool alpha, TomatoSrc src, int was = -2)
         {
             try
             {
@@ -535,7 +521,7 @@ namespace TiefseeFilterApp
                 if (thumb != null) SaveThumbAtomic(GetThumbPath(r, "|tomato"), thumb);
             }
             catch (Exception ex) { LogWarn("生成混淆图的还原缩略图失败：" + ex.Message); }
-            RecordTomatoResult(key, true, src);
+            if (!RecordTomatoResult(key, true, src, was)) return false;
             // 原文件里没有参数的：看看还原后的图里有没有（NAI 藏在像素里的参数会跟着还原回来）
             if (r.source == "none" || r.tomatoMeta)
             {
@@ -543,15 +529,19 @@ namespace TiefseeFilterApp
                 catch (Exception ex) { LogWarn("读混淆图的参数失败 " + r.name + "：" + ex.Message); }
                 SyncTomatoMeta(new[] { r }, 3000);
             }
+            return true;
         }
 
-        private static void RecordTomatoResult(string key, bool isTomato) { RecordTomatoResult(key, isTomato, null); }
+        /// <summary>这张图现在记着的结果：1 = 混淆图，0 = 不是，-1 = 没记过。</summary>
+        private static int TomatoStateLocked(string key) { bool v; EnsureTomatoIndexLoadedLocked(); return _tomatoIndex.TryGetValue(key, out v) ? (v ? 1 : 0) : -1; }
 
-        private static void RecordTomatoResult(string key, bool isTomato, TomatoSrc src)
+        /// <summary>was 不是 -2 时：记着的结果已经不是它了（用户刚点过）就不写，返回 false。</summary>
+        private static bool RecordTomatoResult(string key, bool isTomato, TomatoSrc src, int was = -2)
         {
             lock (_tomatoLock)
             {
                 EnsureTomatoIndexLoadedLocked();
+                if (was != -2 && TomatoStateLocked(key) != was) return false;
                 bool old;
                 bool had = _tomatoIndex.TryGetValue(key, out old);
                 _tomatoIndex[key] = isTomato;
@@ -560,9 +550,26 @@ namespace TiefseeFilterApp
                 if (isTomato && !(had && old)) { _tomatoFound++; _tomatoVersion++; }
                 else if (!isTomato && had && old) { _tomatoFound--; _tomatoVersion++; }
                 else if (isTomato) _tomatoVersion++; // 来源 / 方向变了（手动重新解混淆）：网页也要刷新
-                string line = key + "\t" + (isTomato ? "1" : "0") + (isTomato && src != null ? "\t" + src.Dir + "\t" + (src.File ?? "") : (isTomato ? "" : "\t2"));
-                try { File.AppendAllText(TomatoIndexPath, line + "\r\n", new UTF8Encoding(false)); }
-                catch (Exception ex) { LogWarn("写入小番茄检查记录失败：" + ex.Message); }
+                PutKv("tomato", "val", key, (isTomato ? "1" : "0") + (isTomato && src != null ? "\t" + src.Dir + "\t" + (src.File ?? "") : (isTomato ? "" : "\t2")));
+                return true;
+            }
+        }
+
+        /// <summary>批量移动后：认出来的 / 手动标的结果按新位置再记一份（paths = 旧路径 → 新路径，和 moves 一一对应）。旧位置那份留着，撤销移动后还用得上。</summary>
+        private static void CopyTomatoMarks(List<KeyValuePair<ImageRecord, string>> moves, List<KeyValuePair<string, string>> paths)
+        {
+            lock (_tomatoLock)
+            {
+                EnsureTomatoIndexLoadedLocked(); EnsureTomatoMetaLoadedLocked();
+                for (int i = 0; i < moves.Count; i++)
+                {
+                    string tail = "|" + moves[i].Key.mtime + "|" + moves[i].Key.size, from = paths[i].Key.ToLowerInvariant() + tail, to = paths[i].Value.ToLowerInvariant() + tail;
+                    bool is1; if (!_tomatoIndex.TryGetValue(from, out is1)) continue;
+                    if (!is1 && _tomatoOldNeg.Contains(from)) continue; // 旧方法判的「不是」：到时候重新查
+                    TomatoSrc src; _tomatoSrc.TryGetValue(from, out src);
+                    RecordTomatoResult(to, is1, src);
+                    CacheEntry ce; if (is1 && _tomatoMeta.TryGetValue(from, out ce)) PutTomatoMetaLocked(to, ce);
+                }
             }
         }
 
@@ -648,7 +655,7 @@ namespace TiefseeFilterApp
         {
             mime = "image/jpeg";
             string tp = GetThumbPath(r, "|tomato");
-            try { if (File.Exists(tp)) return File.ReadAllBytes(tp); } catch { }
+            try { byte[] hit = File.Exists(tp) ? ReadThumbFile(tp) : null; if (hit != null) return hit; } catch { }
             byte[] png = GetTomatoRestoredPng(r);
             if (png == null) return null;
             byte[] thumb = null;

@@ -23,6 +23,7 @@ namespace TiefseeFilterApp
             public byte[] Al;                 // 48×48 不透明的程度（null = 整张不透明）
             public int W, H;                  // 原图尺寸
             public int Frames = 1;            // 动图的帧数（静态图 = 1）
+            public SameThumb Mid, Last;       // 动图的中间一帧和最后一帧（读不出来 = null）
         }
 
         [ThreadStatic] private static byte[] _sameBuf; // 解码用的大缓冲，每个线程重复使用
@@ -62,10 +63,37 @@ namespace TiefseeFilterApp
                     new FormatConvertedBitmap(src, PixelFormats.Pbgra32, null, 0).CopyPixels(_sameBuf, stride, 0);
                     t.Px = AreaAverage(_sameBuf, w, h, SameSide);
                     t.Al = AlphaAverage(_sameBuf, w, h);
+                    if (t.Frames > 1) { t.Mid = FrameThumb(dec, t.Frames / 2); t.Last = FrameThumb(dec, t.Frames - 1); }
                 }
                 return t;
             }
             catch (Exception) { return null; }
+            finally { WpfDone(); }
+        }
+
+        /// <summary>动图里的某一帧（GIF 每帧可能只存有变化的那一块，比的就是这一块）。读不出来返回 null。</summary>
+        private static SameThumb FrameThumb(BitmapDecoder dec, int i)
+        {
+            try
+            {
+                var src = dec.Frames[i];
+                int w = src.PixelWidth, h = src.PixelHeight, stride = w * 4;
+                if (w < 1 || h < 1 || (long)w * h > 60000000L) return null;
+                if (_sameBuf.Length < stride * h) _sameBuf = new byte[stride * h];
+                new FormatConvertedBitmap(src, PixelFormats.Pbgra32, null, 0).CopyPixels(_sameBuf, stride, 0);
+                return new SameThumb { W = w, H = h, Px = AreaAverage(_sameBuf, w, h, SameSide) };
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>两个动图的同一帧像不像；两边都读不出来时不拿它说事。</summary>
+        private static bool SameFrame(SameThumb a, SameThumb b)
+        {
+            if (a == null || b == null) return a == null && b == null;
+            if (Math.Abs((double)a.W / a.H / ((double)b.W / b.H) - 1) > 0.05) return false;
+            double c24, c48, mean, sh;
+            MeasureSame(a, b, out c24, out c48, out mean, out sh);
+            return c24 <= SameMaxCell24 && c48 <= SameMaxCell48 && sh <= SameMaxShift;
         }
 
         /// <summary>有透明的图：另外算一份每格有多不透明。黑线画在透明底上的表情按黑底看是一片全黑，只有靠它才分得出来。</summary>
@@ -193,6 +221,7 @@ namespace TiefseeFilterApp
         {
             if (a == null || b == null || a.Px == null || b.Px == null) return false;
             if (a.Frames != b.Frames) return false; // 动图和静态图、帧数不同的动图都不算同一张
+            if (!SameFrame(a.Mid, b.Mid) || !SameFrame(a.Last, b.Last)) return false; // 开头一样、后面动作不同的动图（好多表情都从黑场或同一个姿势开始）
             double ra = (double)a.W / a.H, rb = (double)b.W / b.H;
             // 很小的图缩放时四舍五入，比例会差一点：允许差 1 个像素
             if (Math.Abs(ra / rb - 1) > Math.Max(SameMaxAspectDiff, 1.5 / Math.Min(Math.Min(a.W, a.H), Math.Min(b.W, b.H)))) return false;

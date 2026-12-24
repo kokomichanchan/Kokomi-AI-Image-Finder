@@ -38,6 +38,7 @@ namespace TiefseeFilterApp
                 }
                 return StealthPayloadToChunks(payload);
             }
+            catch (IOException) { throw; } // 没读完：调用的地方要接住
             catch { }
             return chunks;
         }
@@ -118,7 +119,7 @@ namespace TiefseeFilterApp
         private static bool ReadStealthDirect(string filePath, bool checkRgb, out string payload)
         {
             payload = null;
-            using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536))
+            using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536))
             {
                 byte[] hdr = new byte[8];
                 if (ReadExact(fs, hdr, 0, 8) != 8 || hdr[0] != 0x89 || hdr[1] != 0x50 || hdr[2] != 0x4E || hdr[3] != 0x47) return false;

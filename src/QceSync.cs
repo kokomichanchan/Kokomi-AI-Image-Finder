@@ -36,7 +36,8 @@ namespace TiefseeFilterApp
                     finally { Interlocked.Exchange(ref _qceSyncRunning, 0); }
                 });
             }
-            if (_config.auto_watch_images && HasPendingWatchWork() && Interlocked.CompareExchange(ref _imgFlushRunning, 1, 0) == 0)
+            // 正在批量移动时先攒着：搬走的图会被当成「被删了」，网页上「正在移动」会变成吓人的「N 张已从磁盘删除」
+            if (_config.auto_watch_images && !_batchMoving && HasPendingWatchWork() && Interlocked.CompareExchange(ref _imgFlushRunning, 1, 0) == 0)
             {
                 ThreadPool.QueueUserWorkItem(delegate
                 {
@@ -49,7 +50,7 @@ namespace TiefseeFilterApp
             {
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    try { RetryPendingSourceRows(); FlushDirectoriesIfDirty(false); }
+                    try { RetryPendingSourceRows(); FlushDirectoriesIfDirty(false); RetryIxWrites(); }
                     catch (Exception ex) { LogError("补写来源档案失败", ex); }
                     finally { Interlocked.Exchange(ref _srcRetryRunning, 0); }
                 });
@@ -176,6 +177,12 @@ namespace TiefseeFilterApp
         private const string QceParserVersionKey = "__qq_parser_version";
         private const string QceParserVersion = "2";
 
+        private static readonly HashSet<string> _namesUnsaved = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 读过了、但名字还没存进磁盘的导出（路径|时间|大小），只在 _qceSyncLock 里用
+        private static readonly Dictionary<string, int> _syncFailLogged = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); // 读不了的导出（路径|原因）→ 上次记进日志的时间，只在 _qceSyncLock 里用
+
+        /// <summary>全部导出文件已经过了一遍。记在来源档案的库里：库没了、重建了，标记跟着没了，就会照常重来一遍。</summary>
+        private static bool QceFullPassDone() { return ArRead(SourceArchiveVersion, "读取同步进度", db => GetDbMeta(db, "qce_full")) == SourceArchiveVersion; }
+
         private static Dictionary<string, object> SyncQceExportDir(bool forceReport)
         {
             lock (_qceSyncLock)
@@ -193,7 +200,7 @@ namespace TiefseeFilterApp
                 string parserVer, archiveVer;
                 bool parserOutdated = !syncedState.TryGetValue(QceParserVersionKey, out parserVer) || parserVer != QceParserVersion || _qqMapNeedsRebuild;
                 // 来源档案首次建立（或档案文件被删）时，同样需要把全部导出文件过一遍
-                bool archiveMissing = !syncedState.TryGetValue(SourceArchiveVersionKey, out archiveVer) || archiveVer != SourceArchiveVersion || !File.Exists(SourcesTsvPath);
+                bool archiveMissing = !syncedState.TryGetValue(SourceArchiveVersionKey, out archiveVer) || archiveVer != SourceArchiveVersion || !ArchiveHasSources() && !QceFullPassDone(); // 全部过了一遍、本来就没有来源（只有网页格式、没有图的聊天）：不用再来
                 bool reparseAll = parserOutdated || archiveMissing;
                 var toImport = new List<FileInfo>();
                 DateTime safeCutoff = DateTime.UtcNow.AddSeconds(-1.5);
@@ -211,12 +218,12 @@ namespace TiefseeFilterApp
                                 string ext = Path.GetExtension(fp), fn = Path.GetFileName(fp);
                                 if (string.IsNullOrEmpty(ext) || !ExportExts.Contains(ext) || fn.StartsWith(".") || fn.StartsWith("~")) continue; // QCE 导出途中的临时文件（.qce_clean_*.jsonl 等）不当成聊天记录
                                 var fi = new FileInfo(fp);
-                                if (fi.Length <= 0 || fi.LastWriteTimeUtc > safeCutoff) continue;
+                                if (fi.Length <= 0 || fi.LastWriteTimeUtc > safeCutoff && fi.LastWriteTimeUtc < safeCutoff.AddMinutes(1)) continue; // 刚写完的等一下；时间在将来的（电脑时间不准时导出的）照常收
                                 string sig = fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
                                 string oldSig;
-                                if (reparseAll || !syncedState.TryGetValue(fi.FullName, out oldSig) || oldSig != sig) toImport.Add(fi);
+                                if ((reparseAll || !syncedState.TryGetValue(fi.FullName, out oldSig) || oldSig != sig) && !_namesUnsaved.Contains(fi.FullName + "|" + sig)) toImport.Add(fi);
                             }
-                            foreach (string sub in Directory.GetDirectories(cur)) stack.Push(sub);
+                            foreach (string sub in Directory.GetDirectories(cur)) if (!Path.GetFileName(sub).Equals("resources", StringComparison.OrdinalIgnoreCase)) stack.Push(sub); // resources 里全是 QCE 下载的图片 / 视频，没有聊天记录，几万个文件每 4 秒翻一遍太费
                         }
                         catch { }
                     }
@@ -225,10 +232,11 @@ namespace TiefseeFilterApp
 
                 if (toImport.Count == 0)
                 {
-                    if (reparseAll) { syncedState[QceParserVersionKey] = QceParserVersion; syncedState[SourceArchiveVersionKey] = SourceArchiveVersion; SaveQceSyncedState(syncedState); }
+                    if (parserVer != QceParserVersion || archiveVer != SourceArchiveVersion) { syncedState[QceParserVersionKey] = QceParserVersion; syncedState[SourceArchiveVersionKey] = SourceArchiveVersion; SaveQceSyncedState(syncedState); }
                     return new Dictionary<string, object> { { "ok", true }, { "files", 0 }, { "added", 0 }, { "updated_imgs", 0 }, { "msg", "已是最新，无新增 QCE 导出文件" } };
                 }
 
+                toImport = toImport.OrderBy(f => f.LastWriteTimeUtc).ToList(); // 旧的先读：群改过名、名片换过时，留下的是新的
                 var parseWatch = Stopwatch.StartNew();
                 if (reparseAll) LogInfo((archiveMissing ? "建立图片来源档案" : "QQ 记录解析器已升级到 v" + QceParserVersion) + "：重新解析全部 " + toImport.Count + " 个 QCE 导出文件");
                 var extracted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -243,19 +251,29 @@ namespace TiefseeFilterApp
                         if (SourcePendingRowCount() == 0) syncedState[fi.FullName] = fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
                         else notMarked++;
                     }
-                    catch (Exception ex) { LogError("解析 QCE 导出失败 " + fi.Name, ex); RecordSyncFile(fi.FullName, 0, 0, "解析失败：" + ex.Message, false); }
+                    catch (Exception ex)
+                    {
+                        // 正在导出、被别的程序占着的，每 4 秒会再试一次：同一个原因十分钟只记一条，不然日志里有用的内容会被冲掉
+                        string why = fi.FullName + "|" + ex.Message; int at;
+                        if (!_syncFailLogged.TryGetValue(why, out at) || unchecked(Environment.TickCount - at) > 600000) { _syncFailLogged[why] = Environment.TickCount; LogError("解析 QCE 导出失败 " + fi.Name + "，稍后自动再试", ex); }
+                        RecordSyncFile(fi.FullName, 0, 0, "解析失败：" + ex.Message, false);
+                    }
                 }
                 if (notMarked > 0) LogWarn("来源档案写入失败，" + notMarked + " 个导出文件暂不标记为已同步，之后会自动补写 / 重新导入");
                 syncedState[QceParserVersionKey] = QceParserVersion;
                 syncedState[SourceArchiveVersionKey] = SourceArchiveVersion;
                 FlushDirectoriesIfDirty(true);
+                // 名字 / 群名没存进磁盘（名录被占着，或者这次打开时就读不了）：这批先不记成已同步，下次打开时再读一遍补上；这次运行里不重复读
+                if (_directoriesDirty)
+                    foreach (var fi in toImport) { string s; if (syncedState.TryGetValue(fi.FullName, out s)) { _namesUnsaved.Add(fi.FullName + "|" + s); syncedState.Remove(fi.FullName); } }
 
                 int added, totalMap;
                 int changed;
                 string targetMapPath = MergeAndSaveQqMap(extracted, out added, out changed, out totalMap);
-                if (totalMap > 0 || extracted.Count == 0) _qqMapNeedsRebuild = false;
+                if (_qqMapNeedsRebuild && (totalMap > 0 || extracted.Count == 0)) { _qqMapNeedsRebuild = false; ArWrite("保存进度", db => SetDbMeta(db, "rebuild", "0")); }
                 // 映射表写成功（或无需写）后再保存同步记录：写失败时下次还会重新解析这些文件，映射不会永久缺失（审查 D7）
                 if (!_qqMapWriteFailed) SaveQceSyncedState(syncedState);
+                if (reparseAll && !_qqMapWriteFailed && notMarked == 0) ArWrite("保存同步进度", db => SetDbMeta(db, "qce_full", SourceArchiveVersion));
                 int updatedImgs = extracted.Count > 0 ? ApplyQqMapToLoadedRecords() : 0;
                 // 来源档案的结果最后应用、优先于旧映射（首发者 + 昵称 + 群）
                 int srcUpdated = ApplySourceArchiveToLoaded();
@@ -285,7 +303,7 @@ namespace TiefseeFilterApp
         {
             string[] files = PickQqExportFilesOnUiThread();
             if (files == null || files.Length == 0) return new Dictionary<string, object> { { "cancelled", true } };
-            // 与自动同步共用同一把锁：两边同时写 qq_map.json / 来源档案会互相覆盖（审查 D10）
+            // 与自动同步共用同一把锁：两边同时写对照表 / 来源档案会互相覆盖（审查 D10）
             lock (_qceSyncLock)
             {
                 var extracted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

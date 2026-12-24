@@ -16,8 +16,32 @@ namespace TiefseeFilterApp
     {
         private const long MaxThumbSourcePixels = 150L * 1000 * 1000; // 超过 1.5 亿像素的图不做缩略图（防解压炸弹）
 
+        /// <summary>
+        /// 用系统解码读完图以后调用（放在 finally 里）。系统会给每条解码过的线程建一个隐藏窗口，线程结束了也不收：
+        /// 每来一批新图漏一两个，电脑几天不关，整个 Windows 共用的 1.6 万个名额就会用完，别的程序也开不了窗口。
+        /// 同一条线程收过以后还能照常解码，不会再建。
+        /// </summary>
+        private static void WpfDone()
+        {
+            if (_wpfLater) return;
+            try
+            {
+                var d = System.Windows.Threading.Dispatcher.FromThread(System.Threading.Thread.CurrentThread);
+                if (d != null && !d.HasShutdownStarted) d.InvokeShutdown();
+            }
+            catch (Exception ex) { LogWarn("收回解码用的隐藏窗口失败：" + ex.Message); }
+        }
+
+        [ThreadStatic] private static bool _wpfLater;
+        /// <summary>后台一口气要解码很多图的线程：隐藏窗口等整条线程做完再收一次（每张图都收、都重建，算指纹要慢两三成）。</summary>
+        private static System.Threading.Thread NewDecodeThread(Action work, string name)
+        {
+            return new System.Threading.Thread(delegate () { _wpfLater = true; try { work(); } finally { _wpfLater = false; WpfDone(); } }) { IsBackground = true, Priority = System.Threading.ThreadPriority.Lowest, Name = name };
+        }
+
         /// <summary>用 WIC 生成缩略图 JPEG。返回 null = 原图本身够小（直接用原图）。解码失败抛异常。</summary>
-        private static byte[] RenderThumbJpegWic(byte[] bytes)
+        private static byte[] RenderThumbJpegWic(byte[] bytes) { try { return RenderThumbJpegWicCore(bytes); } finally { WpfDone(); } }
+        private static byte[] RenderThumbJpegWicCore(byte[] bytes)
         {
             using (var ms = new MemoryStream(bytes, false))
             {
