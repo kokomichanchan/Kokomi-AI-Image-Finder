@@ -227,6 +227,7 @@
   .w { font-weight: 700; } .w.mark { color: var(--w-mark); } .w.up { color: var(--orange); } .w.dn { color: var(--blue); }
   .artist { color: var(--pink); }
   #vwDetail { display: flex; flex-direction: column; gap: 10px; }
+  #vwSrc:empty { display: none; }   /* 没有收录发送者：不占位置，也不多留一条空隙 */
 
   /* 底部弹出的选择列表 */
   .sheet-mask { position: fixed; inset: 0; background: rgba(5,6,15,0.55); z-index: 40; display: none; }
