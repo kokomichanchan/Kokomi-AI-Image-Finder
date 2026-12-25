@@ -322,5 +322,50 @@ namespace TiefseeFilterApp
             }
             return got;
         }
+
+        // === 安卓 App 最新安装包的地址（2026-12-25）：网页上的下载二维码直接指向它，手机扫了就开始下载 ===
+        // 文件名带版本号，没有固定不变的地址，所以打开下载窗口时查一次；查到的记一小时。先查 Gitee（国内手机下得动），连不上再查 GitHub。
+        // 和检查更新一样只是公开的 GET 请求，不带任何用户信息。
+        private const string AndroidRepoName = "Kokomi-AI-Image-Finder-Android";
+        private static readonly Regex AndroidAssetRe = new Regex(@"^Kokomi-AI-Image-Finder-Android-v(\d+(\.\d+){1,2})\.apk$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly object _apkLock = new object();
+        private static Dictionary<string, object> _apkInfo;
+        private static DateTime _apkAtUtc;
+
+        private static Dictionary<string, object> GetAndroidApp()
+        {
+            lock (_apkLock)
+                if (_apkInfo != null && (DateTime.UtcNow - _apkAtUtc).TotalMinutes < 60) return _apkInfo;
+            string err = "";
+            foreach (bool github in new[] { false, true })
+            {
+                if (github && _updNoGithubForTest) continue;
+                string root = github ? "https://github.com/kokomichanchan/" + AndroidRepoName : "https://gitee.com/kokomichan/" + AndroidRepoName;
+                try
+                {
+                    string json;
+                    var req = NewGitHubRequest(github ? "https://api.github.com/repos/kokomichanchan/" + AndroidRepoName + "/releases/latest" : "https://gitee.com/api/v5/repos/kokomichan/" + AndroidRepoName + "/releases/latest", 5000);
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                        json = sr.ReadToEnd();
+                    var assets = JGet(NewJson().DeserializeObject(json) as IDictionary<string, object>, "assets") as System.Collections.IList;
+                    if (assets != null)
+                        foreach (object o in assets)
+                        {
+                            var a = o as IDictionary<string, object>;
+                            var m = a == null ? Match.Empty : AndroidAssetRe.Match(JStr(a, "name"));
+                            string url = m.Success ? JStr(a, "browser_download_url") : "";
+                            if (!url.StartsWith(root + "/releases/download/", StringComparison.OrdinalIgnoreCase)) continue;   // 只认自己仓库里的安装包
+                            var res = new Dictionary<string, object> { { "ok", true }, { "version", m.Groups[1].Value }, { "url", url }, { "source", github ? "github" : "gitee" } };
+                            lock (_apkLock) { _apkInfo = res; _apkAtUtc = DateTime.UtcNow; }
+                            return res;
+                        }
+                    err = "没有找到安装包";
+                }
+                catch (Exception ex) { err = ex.Message; }   // 连不上、返回的不是 JSON：换另一个来源
+            }
+            LogInfo("取安卓 App 下载地址失败：" + err);
+            return new Dictionary<string, object> { { "ok", false }, { "msg", err } };   // 网页会退回到显示发布页的二维码
+        }
     }
 }

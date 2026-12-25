@@ -388,6 +388,7 @@ namespace TiefseeFilterApp
                 if (path == "/api/lan/config") { SendJson(ns, SetLanEnabled(GetBodyBool(body, "enabled", false))); return; }
                 if (path == "/api/lan/pairing") { SendJson(ns, NewLanPairing()); return; }
                 if (path == "/api/lan/remove") { SendJson(ns, RemoveLanDevice(GetBodyStr(body, "id", ""), GetBodyBool(body, "all", false))); return; }
+                if (path == "/api/android_app") { SendJson(ns, GetAndroidApp()); return; }
                 if (path == "/api/update_check") { CheckUpdateNow(); SendJson(ns, GetUpdateStatus()); return; }
                 if (path == "/api/update_install") { SendJson(ns, StartUpdateInstall()); return; }
                 if (path == "/api/update_settings") { SendJson(ns, SaveUpdateSettings(body)); return; }

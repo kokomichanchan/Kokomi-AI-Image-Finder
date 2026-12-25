@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 namespace TiefseeFilterApp
@@ -81,27 +82,29 @@ namespace TiefseeFilterApp
             var g = _simGlobal;
             if (g != null && !_simGlobalMust)
             {
-                var roots = new List<string>();
-                foreach (var f in FolderFavsSnapshot()) if (f != null && !string.IsNullOrEmpty(f.path)) roots.Add(f.path.Trim().TrimEnd('\\', '/') + "\\");
-                if (string.Join("|", roots.ToArray()).ToLowerInvariant() == _simGlobalRootsSig) return g;
+                var favs = SimFavs();
+                if (string.Join("|", favs.Select(f => SimRootOf(f)).ToArray()).ToLowerInvariant() == _simGlobalRootsSig) { _simGlobalLibNames = SimLibNames(favs); return g; }
             }
             return GetSimGlobal(false);
         }
+
+        /// <summary>按路径排好的图库（长的在前：图库套图库时算在里面那个）。不按「已有图库」里的顺序：用户拖动换了顺序，几十万张的候选列表不用重做。</summary>
+        private static List<FolderFav> SimFavs()
+        {
+            return FolderFavsSnapshot().Where(f => f != null && !string.IsNullOrEmpty(f.path)).OrderByDescending(f => SimRootOf(f).Length).ThenBy(f => SimRootOf(f), StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        private static List<string> SimLibNames(List<FolderFav> favs) { return favs.Select(f => string.IsNullOrEmpty(f.name) ? f.path : f.name).ToList(); }
+        private static string SimRootOf(FolderFav f) { return f.path.Trim().TrimEnd('\\', '/') + "\\"; }
 
         /// <summary>全部图库的候选列表（同一张图一份）。第一次用、图库列表变了、删图 / 移动之后整份重做；只是收了新图就只改那几条。</summary>
         private static List<SimEntry> GetSimGlobal(bool force)
         {
             lock (_simGlobalLock)
             {
-                var favs = FolderFavsSnapshot();
-                var roots = new List<string>(); var names = new List<string>();
-                foreach (var f in favs)
-                {
-                    if (f == null || string.IsNullOrEmpty(f.path)) continue;
-                    roots.Add(f.path.Trim().TrimEnd('\\', '/') + "\\"); names.Add(string.IsNullOrEmpty(f.name) ? f.path : f.name);
-                }
+                var favs = SimFavs();
+                var roots = favs.Select(f => SimRootOf(f)).ToList(); var names = SimLibNames(favs);
                 string sig = string.Join("|", roots.ToArray()).ToLowerInvariant();
-                if (_simGlobal != null && !force && !_simGlobalDirty && sig == _simGlobalRootsSig) return _simGlobal;
+                if (_simGlobal != null && !force && !_simGlobalDirty && sig == _simGlobalRootsSig) { _simGlobalLibNames = names; return _simGlobal; } // 只改了图库名字：列表不用重做，名字换成新的
 
                 bool full = _simGlobal == null || _simGlobalMust || sig != _simGlobalRootsSig;
                 _simGlobalDirty = false; _simGlobalMust = false; // 先清标记再读库：读的时候又有变化的话，下次再补
@@ -281,15 +284,18 @@ namespace TiefseeFilterApp
             e.PathK = e.HashK; return true;
         }
 
+        private static string SimLibNameOf(SimEntry e) { var names = _simGlobalLibNames; return e.Lib >= 0 && e.Lib < names.Count ? names[e.Lib] : ""; }
+
         private static ImageRecord GetOrCreateForeignRecord(SimEntry e)
         {
             string epath = e.Path;
             if (epath.Length == 0) return null;
             var fi = new FileInfo(epath);
+            string lib = SimLibNameOf(e);
             lock (_foreignLock)
             {
                 int id; ImageRecord r;
-                if (_foreignByPath.TryGetValue(epath, out id) && _foreignRecords.TryGetValue(id, out r) && (!fi.Exists || !FileReplaced(r, fi))) return r; // 换成了同名的另一张：重新做一条
+                if (_foreignByPath.TryGetValue(epath, out id) && _foreignRecords.TryGetValue(id, out r) && (!fi.Exists || !FileReplaced(r, fi))) { _foreignLib[id] = lib; return r; } // 图库改过名字：用新的。换成了同名的另一张：重新做一条
             }
             if (!fi.Exists) return null;
             var ce = e.LoadCe(); MetaResult now = null;
@@ -298,7 +304,6 @@ namespace TiefseeFilterApp
             var rec = stale ? NewRecordFromMeta(fi, now, "") : NewRecordFromCache(fi, ce, ce.qq ?? "");
             rec.id = Interlocked.Increment(ref _nextRecordId);
             if (!stale) { rec.simP = e.P; rec.simD = e.D; rec.simHashed = e.Has; }
-            string lib = e.Lib >= 0 && e.Lib < _simGlobalLibNames.Count ? _simGlobalLibNames[e.Lib] : "";
             lock (_foreignLock)
             {
                 _foreignRecords[rec.id] = rec; _foreignByPath[epath] = rec.id; _foreignLib[rec.id] = lib; _foreignOrder.Add(rec.id);
