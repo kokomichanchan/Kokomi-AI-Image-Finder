@@ -1572,7 +1572,7 @@ namespace KokomiSetup
                 case SetupMode.Fresh:
                     if (!info.Exists) sb.AppendLine("这个文件夹还不存在，部署时会自动创建。");
                     sb.AppendLine("这里没有检索器，也没有旧数据 → 全新部署。");
-                    sb.AppendLine("第一次打开后在网页里选择图库目录并扫描即可；配置、缓存等数据会在使用中自动生成在这个文件夹里。");
+                    sb.AppendLine("第一次打开后在网页左上角点「添加图库」，选好图片再扫描即可；配置、缓存等数据会在使用中自动生成在这个文件夹里。");
                     break;
                 case SetupMode.ReuseData:
                     sb.AppendLine("这里没有程序，但有以前留下的数据 → 部署后直接沿用这些数据。");
