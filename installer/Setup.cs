@@ -3,8 +3,9 @@
 // 只带程序本体：不含任何缓存、配置、星标、来源档案。目标目录里已有这些数据就原样沿用（从不改动），没有就全新部署。
 // 命令行（测试 / 自动化用）：--dir=目录  --auto（打开即执行，装好自动关闭；没装成就停在说明上，带了 --log 时照样直接关；退出码 0=成功，1=安装失败，2=目录不可用）  --no-launch  --no-shortcuts  --log=日志文件
 // 安全规则：不直接装进桌面 / 下载 / 文档 / 盘符根目录等公共位置（自动改用其下的「扣扣米原图检索器」子文件夹）；绝不关闭 / 覆盖安装包自己；
-// 程序文件名带版本号（如「扣扣米原图检索器_v1.8.exe」）：旧版本文件在新版核对、启动正常后才处理——最新的一个改名成「原文件名.bak」留作一代备份，其余删除；
-// 同版本重装：程序文件一模一样就不替换也不备份；内容不同时先把同名旧文件复制成 .exe.bak，装好后有更早版本的备份就只留那份（数据转换不成时要靠它「先用回旧版」）。写入后逐字节核对，被杀毒软件删掉时自动换回旧版。快捷方式（含任务栏固定的）都改指向新文件。
+// 程序文件名从 v2.12 起固定叫「扣扣米原图检索器.exe」，不带版本号：Windows 防火墙按路径和文件名认程序，每个版本换名字就会每次更新都弹一次「是否允许」。安装包自己的文件名照样带版本号。
+// 直接盖在旧版上：先把旧版复制成「扣扣米原图检索器.exe.bak」，新版写坏、被删或一启动就崩溃时自动换回；从 v2.11 及以前（文件名带版本号）升级时，旧文件在新版核对、启动正常后才处理——最新的一个改名成「原文件名.bak」留作一代备份，其余删除；
+// 同版本重装：程序文件一模一样就不替换也不备份；版本号相同、内容不同时，装好后有更早版本的备份就只留那份（数据转换不成时要靠它「先用回旧版」）。写入后逐字节核对，被杀毒软件删掉时自动换回旧版。快捷方式（含任务栏固定的）都改指向新文件。
 // 注意：C# 5（系统自带 csc），不要用字符串插值、?. 等新语法。
 using System;
 using System.Collections.Generic;
@@ -90,9 +91,8 @@ namespace KokomiSetup
     internal static class Setup
     {
         public const string AppName = "扣扣米原图检索器";
-        // 程序文件名带版本号（2026-12-03 起，如「扣扣米原图检索器_v1.8.exe」）；v1.7 及以前叫「扣扣米原图检索器.exe」
-        public const string ExeName = AppName + "_v" + KokomiBuild.BuildInfo.AppVersion + ".exe";
-        public const string PlainExeName = AppName + ".exe";
+        // 固定的文件名（v2.12 起）；v1.8 ~ v2.11 带版本号，如「扣扣米原图检索器_v2.11.exe」。不要再加版本号，否则每次更新防火墙都会弹一次
+        public const string ExeName = AppName + ".exe";
         public static readonly string[] OldExeNames = { "Tiefsee筛选器.exe" };   // 改名前的程序名
         // 任意版本的检索器程序文件名（安装包「…_安装升级…」不算）
         private static readonly Regex AppExeRe = new Regex("^" + Regex.Escape(AppName) + @"(_v\d+(\.\d+){1,2})?\.exe$", RegexOptions.IgnoreCase);
@@ -426,7 +426,7 @@ namespace KokomiSetup
             var list = new List<RunningApp>();
             try
             {
-                // 任意版本的文件名都要认（「扣扣米原图检索器_v1.8.exe」「扣扣米原图检索器.exe」、改名前的旧名），再用正则排除安装包
+                // 任意版本的文件名都要认（「扣扣米原图检索器.exe」「扣扣米原图检索器_v2.11.exe」、改名前的旧名），再用正则排除安装包
                 var sb = new StringBuilder("SELECT ProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process WHERE Name LIKE '" + AppName + "%'");
                 foreach (string old in OldExeNames) sb.Append(" OR Name='").Append(old.Replace("'", "\\'")).Append("'");
                 using (var searcher = new ManagementObjectSearcher(sb.ToString()))
@@ -894,7 +894,7 @@ namespace KokomiSetup
             else CloseApps(toClose, running.Count, log);
 
             log("[3/5] " + (info.ExePath == null ? "部署" : "替换") + "程序文件 ...");
-            // 其它版本的程序文件（文件名带版本号，和这次的不同）：新版核对通过、启动正常后再处理——最新的那个改名成 .bak 留作备份，其余删除
+            // 文件名不同的旧版（v2.11 及以前，文件名带版本号）：新版核对通过、启动正常后再处理——最新的那个改名成 .bak 留作备份，其余删除
             var otherExes = FindAppExes(dir).FindAll(f => !SamePath(f, exe));
             bool haveBak = false;
             bool hadExe = File.Exists(exe);
@@ -908,7 +908,7 @@ namespace KokomiSetup
             }
             Exception lastErr = null;
             bool ok = same;
-            for (int i = 0; i < 20 && !ok; i++)
+            for (int i = 0; i < 40 && !ok; i++)   // 旧版刚退出，杀毒软件可能还占着它的文件：多等一会儿
             {
                 try { File.Copy(tmp, exe, true); ok = true; }
                 catch (Exception ex) { lastErr = ex; Thread.Sleep(300); }
@@ -998,6 +998,9 @@ namespace KokomiSetup
                             if (!File.Exists(exe))
                                 throw new SetupError("检索器一启动程序文件就被删除了，多半是被杀毒软件隔离了。\r\n请把「" + ExeName + "」加入杀毒软件的信任 / 白名单后点「重试」。" +
                                     RestoreBackup(exe, bak, haveBak, log));
+                            if (code != 0 && haveBak)   // 新版盖在了旧版上：换回来，不然连旧版都用不了
+                                throw new SetupError("新版启动后马上退出了（退出码 " + code + "），可能是被杀毒软件拦截了。\r\n请把「" + ExeName + "」加入杀毒软件的信任 / 白名单后点「重试」。" +
+                                    RestoreBackup(exe, bak, haveBak, log));
                             if (code != 0)
                                 throw new SetupError("检索器启动后马上退出了（退出码 " + code + "）。\r\n请自己双击 " + exe + " 看看有什么提示；如果是被杀毒软件拦截，请加入信任后再试。");
                             log("  [提示] 检索器启动后很快就退出了（退出码 0）：多半是已经有一份在运行，它只是帮你打开了网页。");
@@ -1007,8 +1010,16 @@ namespace KokomiSetup
                 }
             }
             else log("[5/5] 不启动（没勾选）");
-            // 同一个版本号、内容不同的安装包：自己这份备份只在替换时有用，有更早的版本就留更早的（数据转换不成时「先用回旧版」要靠它）
-            if (haveBak && (otherExes.Count > 0 || AppBaks(dir).Exists(f => !SamePath(f, bak)))) { TryDelete(bak); haveBak = false; }
+            // 刚做的这份备份不一定是该留的那份：
+            // · 版本号相同、内容不同（重装）：它只在替换时有用，有更早的版本就留更早的（数据转换不成时「先用回旧版」要靠它）
+            // · 数据一直没转换成新格式：只有 2.0 和更早的程序用得了，有那种就留那种
+            if (haveBak)
+            {
+                var older = AppBaks(dir).FindAll(f => !SamePath(f, bak));
+                older.AddRange(otherExes);
+                bool again = Equals(AppVersionOf(bak), ParseVersion(KokomiBuild.BuildInfo.AppVersion)) && older.Count > 0;
+                if (again || !HasDatabase(dir) && !IsTextEra(bak) && older.Exists(IsTextEra)) { TryDelete(bak); haveBak = false; }
+            }
             FinalizeOtherVersions(otherExes, haveBak ? bak : null, log);
             if (haveBak) log("  （上一版程序留作备份：" + bak + "，新版有问题时可以把它改名换回）");
         }
@@ -1021,11 +1032,33 @@ namespace KokomiSetup
             return res;
         }
 
-        /// <summary>2.0 及更早的版本（数据存在文本文件里；文件名不带版本号的更早）。</summary>
+        private static Version ParseVersion(string text)
+        {
+            var m = Regex.Match(text ?? "", @"\d+(\.\d+){1,2}");
+            Version v;
+            return m.Success && Version.TryParse(m.Value, out v) ? v : null;
+        }
+
+        /// <summary>程序的版本号（如 2.11），写在文件属性里；读不到再看文件名。文件名现在是固定的，不能只看它。很早的版本两处都没有，返回空。</summary>
+        private static Version AppVersionOf(string file)
+        {
+            Version v = null;
+            try { v = ParseVersion(FileVersionInfo.GetVersionInfo(file).ProductVersion); } catch { }
+            if (v != null) return v;
+            var m = Regex.Match(Path.GetFileName(file), @"_v(\d+(\.\d+){1,2})");
+            return m.Success ? ParseVersion(m.Groups[1].Value) : null;
+        }
+
+        /// <summary>2.0 及更早的版本（数据存在文本文件里）。</summary>
         private static bool IsTextEra(string file)
         {
-            var m = Regex.Match(Path.GetFileName(file), @"_v(\d+)\.(\d+)");
-            return !m.Success || int.Parse(m.Groups[1].Value) < 2 || int.Parse(m.Groups[1].Value) == 2 && int.Parse(m.Groups[2].Value) == 0;
+            var v = AppVersionOf(file);
+            return v == null || v.Major < 2 || v.Major == 2 && v.Minor == 0;
+        }
+
+        private static bool HasDatabase(string dir)
+        {
+            return File.Exists(Path.Combine(dir, "kokomi_index.db")) || File.Exists(Path.Combine(dir, "kokomi_archive.db"));
         }
 
         /// <summary>新版就位后处理旧版本文件：最新的一个改名成「原文件名.bak」留作一代备份（同版本重装时已有 exe.bak 就不再留），其余删除；顺带清掉更早留下的 .bak。</summary>
@@ -1035,7 +1068,7 @@ namespace KokomiSetup
             string keptBak = existingBak;
             // 数据一直没转换成新格式（没有数据库）：只有 2.0 和更早的程序用得了，备份就留那种，不让 2.10 以后的顶掉
             string at = others.Count > 0 ? Path.GetDirectoryName(others[0]) : null;
-            if (keptBak == null && at != null && !File.Exists(Path.Combine(at, "kokomi_index.db")) && !File.Exists(Path.Combine(at, "kokomi_archive.db")))
+            if (keptBak == null && at != null && !HasDatabase(at))
             {
                 var usable = others.FindAll(IsTextEra);
                 if (usable.Count == 0) keptBak = AppBaks(at).Find(IsTextEra);
@@ -1067,7 +1100,7 @@ namespace KokomiSetup
             }
         }
 
-        /// <summary>桌面 / 开始菜单 / 任务栏里指向这个目录里旧版本程序的快捷方式，改指向新文件（文件名每个版本都不同）。</summary>
+        /// <summary>桌面 / 开始菜单 / 任务栏里指向这个目录里旧版本程序的快捷方式，改指向新文件（v2.11 及以前的文件名带版本号）。</summary>
         private static void RetargetShortcuts(string dir, string exe, Action<string> log)
         {
             RetargetAutoStart(dir, exe, log);
@@ -1178,17 +1211,19 @@ namespace KokomiSetup
             if (!haveBak || !File.Exists(bak))
             {
                 if (File.Exists(exe)) return "";
-                foreach (string other in FindAppExes(Path.GetDirectoryName(exe)))   // 旧版本（文件名不同）要等新版就位后才处理，这时还在
+                foreach (string other in FindAppExes(Path.GetDirectoryName(exe)))   // 文件名带版本号的旧版要等新版就位后才处理，这时还在
                 {
                     if (SamePath(other, exe)) continue;
                     RetargetShortcuts(Path.GetDirectoryName(exe), other, log);   // 快捷方式可能已经改到新版上了（启动时才被杀毒软件删掉）：改回来，不然点了没反应
                     return "\r\n原来的 " + Path.GetFileName(other) + " 还在，可以照常使用。";
                 }
-                return "\r\n（没有可用的旧版备份，无法自动换回；数据文件没有受影响，处理好杀毒软件后点「重试」即可。）";
+                if (!File.Exists(bak))   // 有的话是上一次装的时候留的（点「重试」时新版已经放好、没有再备份），照样能换回
+                    return "\r\n（没有可用的旧版备份，无法自动换回；数据文件没有受影响，处理好杀毒软件后点「重试」即可。）";
             }
             try
             {
-                File.Copy(bak, exe, true);
+                for (int i = 0; ; i++)   // 新版刚退出时文件可能还被占着
+                    try { File.Copy(bak, exe, true); break; } catch (IOException) { if (i >= 9) throw; Thread.Sleep(300); }
                 log("  已用备份恢复旧程序：" + exe);
                 return "\r\n已经换回原来的旧版程序，可以照常使用。";
             }
@@ -1616,7 +1651,7 @@ namespace KokomiSetup
             if (_chkShortcut.Checked && !string.IsNullOrEmpty(info.DesktopLinkTarget))
             {
                 string target = info.DesktopLinkTarget;
-                // 文件名每个版本都不同：只看快捷方式是不是指向这个文件夹
+                // 旧版的文件名带版本号：只看快捷方式是不是指向这个文件夹
                 if (!Setup.SameDir(Path.GetDirectoryName(target) ?? "", info.Dir))
                 {
                     sb.AppendLine();
