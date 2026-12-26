@@ -1,13 +1,13 @@
 ﻿<#
   扣扣米原图检索器 一键部署 / 更新脚本（双击「一键部署更新.bat」即可，它会调用本脚本）
   流程：编译到 obj\ → 请求本文件夹的旧实例 /api/shutdown 优雅退出 → 只结束 exe 位于本文件夹的残留进程（别处的同名副本不碰）
-        → 放上带版本号的「扣扣米原图检索器_v版本.exe」并删掉旧版本 → 更新指向本文件夹的快捷方式（-Shortcuts 时没有就创建）→ 启动
+        → 放上「扣扣米原图检索器.exe」并删掉文件名带版本号的旧版 → 更新指向本文件夹的快捷方式（-Shortcuts 时没有就创建）→ 启动
   任何一步出错都会红字说明并暂停；若旧版已关闭但新版没换上，会自动把旧版重新启动。
   第一次运行 = 部署；以后改了源码再运行 = 更新。数据文件（缓存、配置、星标、来源档案等）从不改动。
   每次编译同时生成单文件安装升级程序「发布\扣扣米原图检索器_安装升级_v版本.exe」（installer\*.cs，内嵌本次的 exe，不含任何数据），旧版本的安装包删掉。
-  文件名带版本号（2026-12-03 用户要求）：程序与安装包都叫「…_v1.8.exe」这样；v1.7 及以前的程序叫「扣扣米原图检索器.exe」，部署时一并删掉。
+  程序的文件名固定、不带版本号（v2.12 起，2026-12-25 用户要求）：Windows 防火墙按文件名认程序，每个版本换名字就每次都弹窗。安装包的文件名照样带版本号；v1.8 ~ v2.11 的程序叫「…_v2.11.exe」这样，部署时一并删掉。
   对外版本号 = version.txt（显示为 v1.0 等）；内部编号 = 编译时间（文件版本，安装升级程序据此判断升级 / 同版本 / 降级）。都写在 obj\BuildInfo.cs。
-  参数：-NoLaunch 编译后不启动；-NoPause 结束时不等待（供自动化调用）；-Shortcuts 没有快捷方式时新建（已有的、指向本文件夹的快捷方式每次都会自动改到新版本）
+  参数：-NoLaunch 编译后不启动；-NoPause 结束时不等待（供自动化调用）；-Shortcuts 没有快捷方式时新建（已有的、指向本文件夹的快捷方式会自动改到现在这个文件）
   注意：本文件须保存为 UTF-8 with BOM，否则 Windows PowerShell 5.1 会读错中文。
 #>
 param(
@@ -20,12 +20,12 @@ $ErrorActionPreference = 'Stop'
 $Root     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AppBase  = '扣扣米原图检索器'
 $OldExeNames = @('Tiefsee筛选器.exe')   # 改名前的程序名：关闭旧实例时一并结束，部署后删除旧 exe 与旧快捷方式
-# 本程序各版本的文件名：「扣扣米原图检索器_v1.8.exe」这样带版本号（v1.7 及以前不带：「扣扣米原图检索器.exe」）；安装包「…_安装升级…」不算
+# 本程序各版本的文件名：「扣扣米原图检索器.exe」，v1.8 ~ v2.11 带版本号「扣扣米原图检索器_v2.11.exe」；安装包「…_安装升级…」不算
 $AppExePattern = '^' + [regex]::Escape($AppBase) + '(_v\d+(\.\d+){1,2})?\.exe$'
 $ProcName = $AppBase                    # 快捷方式名「扣扣米原图检索器.lnk」不带版本号
 $ObjDir   = Join-Path $Root 'obj'
 $Port     = 18742
-$ExeName  = ''; $OutExe = ''; $TmpExe = ''   # 读出 version.txt 后才知道（见编译前）
+$ExeName  = ''; $OutExe = ''; $TmpExe = ''   # 编译前才填
 
 # 部署进度：出错时据此决定要不要把旧版重新启动 / 照常启动新版（见 Recover-Instance）
 $script:OldStopped    = $false   # 已关闭本文件夹里正在运行的旧版
@@ -254,12 +254,12 @@ function Show-PackageBanner([string]$why) {
     Write-Host ''
 }
 
-# 对外版本号 = version.txt（如 1.0，显示为 v1.0：网页标签、托盘、安装包、文件名）；交付新改动时手动 +0.01（两位小数：1.41、1.42 … 1.49、1.50，不要写成 1.5——按段比较时 5 比 41 小）。
+# 对外版本号 = version.txt（如 1.0，显示为 v1.0：网页标签、托盘、安装包）；交付新改动时手动 +0.01（两位小数：1.41、1.42 … 1.49、1.50，不要写成 1.5——按段比较时 5 比 41 小）。
 $appVer = ''
 $verFile = Join-Path $Root 'version.txt'
 if (Test-Path $verFile) { $appVer = ((Get-Content -LiteralPath $verFile -TotalCount 1) -as [string]).Trim() }
 if ($appVer -notmatch '^\d+(\.\d+){1,2}$') { Fail "version.txt 内容应为版本号（如 1.0），现在是：「$appVer」" }
-$ExeName = "${AppBase}_v$appVer.exe"
+$ExeName = "$AppBase.exe"   # 不要加版本号：防火墙会当成新程序，每次更新都弹窗
 $OutExe  = Join-Path $Root $ExeName
 $TmpExe  = Join-Path $ObjDir $ExeName
 $PublishDir = Join-Path $Root '发布'
@@ -432,7 +432,7 @@ if ($cfg -and $cfg.pid -and ($waitIds -notcontains [int]$cfg.pid)) {
             Write-Host "  已请求端口 $Port 上本文件夹的实例优雅退出（PID $($cfg.pid)）"
             $waitIds += [int]$cfg.pid
             $script:OldStopped = $true
-            # 旧版的程序文件名和新版不同（文件名带版本号）：记下文件夹里最新的那个，出错时用它重启旧版
+            # 旧版的程序文件名可能和新版不同（v2.11 及以前带版本号）：记下文件夹里最新的那个，出错时用它重启旧版
             $prevExe = @(Get-ChildItem -LiteralPath $Root -File -Filter '*.exe' | Where-Object { Test-AppExeName $_.Name } | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
             if ($prevExe.Count -gt 0) { $script:StoppedPaths += $prevExe[0].FullName }
         }
@@ -490,7 +490,7 @@ if (-not $replaced) {
 }
 $script:Replaced = $true
 Write-Host "  已更新 $OutExe"
-# 其它版本的程序文件（含 v1.7 及以前不带版本号的、改名前的旧名）：删掉，文件夹里只留这一份
+# 文件名不同的旧版（v2.11 及以前带版本号的、改名前的旧名）：删掉，文件夹里只留这一份
 foreach ($f in @(Get-ChildItem -LiteralPath $Root -File -Filter '*.exe')) {
     if ($f.FullName -ieq $OutExe -or -not (Test-AppExeName $f.Name)) { continue }
     try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; Write-Host "  已删除旧版本程序 $($f.Name)" }
@@ -500,7 +500,7 @@ foreach ($f in @(Get-ChildItem -LiteralPath $ObjDir -File -Filter '*.exe')) {
     if ($f.FullName -ine $TmpExe -and (Test-AppExeName $f.Name)) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
 }
 
-# ---------- 4. 快捷方式：程序文件名每个版本都不同，所以每次都把指向本文件夹的快捷方式改到新文件；-Shortcuts 时没有就创建 ----------
+# ---------- 4. 快捷方式：旧版的文件名带版本号，把指向本文件夹里旧版的快捷方式改到现在这个文件；-Shortcuts 时没有就创建 ----------
 Step '[4/5] 更新快捷方式 ...'
 $shell = $null
 try { $shell = New-Object -ComObject WScript.Shell -ErrorAction Stop }
