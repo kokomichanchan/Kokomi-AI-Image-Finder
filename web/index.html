@@ -97,8 +97,11 @@
   /* 顶栏「帮助」：米黄色问号，比别的按钮醒目，让人知道这里有说明、检查更新和下载地址 */
   button.help-btn { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-glow); }
   button.help-btn:hover { background: var(--accent); color: var(--on-accent); }
-  .help-links { padding: 0 16px 10px; line-height: 1.75; }
-  .help-links b { color: var(--text); font-weight: 600; }
+  .help-end { border-top: 1px solid var(--border); padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 9px; color: var(--muted); font-size: 12.5px; }
+  .help-end .fld-row { flex-wrap: wrap; gap: 4px 10px; }
+  .help-icons { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; } .help-icons b { flex-basis: 100%; } .help-icons span { cursor: help; } .help-icons svg.i { color: var(--accent); margin-right: 5px; vertical-align: -2px; }
+  .help-more summary { cursor: pointer; color: var(--muted); } .help-more summary:hover { color: var(--accent); } .help-more .kbd-grid { margin-top: 8px; }
+  .help-links b, .help-fb b { color: var(--text); font-weight: 600; }
   button.active, button.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-glow); }
 
   .grow { flex: 1; min-width: 160px; }
@@ -195,7 +198,12 @@
   .rel-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
   .rel-row button { font-size: 12px; padding: 3px 9px; }
   .info-box { display: flex; flex-direction: column; gap: 2px; }
-  .info-box .src-line { position: relative; line-height: 1.75; padding: 0 24px 0 58px; word-break: normal; overflow-wrap: anywhere; } /* 左边标题固定宽，内容换行也对齐；右边留给图标。不从单词、时间中间断开，只有一行放不下的长名字才断 */
+  .info-box .src-line { position: relative; line-height: 1.75; padding: 0 20px 0 44px; word-break: normal; overflow-wrap: anywhere; } /* 左边标题固定宽，内容换行也对齐；右边留给图标。不从单词、时间中间断开，只有一行放不下的长名字才断 */
+  .info-box #sideModelBox { padding-right: 0; } /* 这一行右边没有图标 */
+  .info-box .src-line.one { display: flex; white-space: nowrap; overflow: hidden; }
+  .info-box .dot { word-spacing: -2px; } /* 只收紧圆点两边 */
+  .info-box .src-line.one .fm, .info-box .src-line.one .fd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .info-box .src-line.one .fd { flex-shrink: 1000; } /* 放不下时先缩文件夹名 */
   .info-box .src-k { position: absolute; left: 0; min-width: 0; margin: 0; }
   .info-box .model-name { color: var(--peach); font-weight: 600; }
   .info-box .src-act { position: absolute; right: 0; top: 0; color: var(--muted); cursor: pointer; }
@@ -350,6 +358,9 @@
   .side-head { display: flex; align-items: flex-start; gap: 6px; }
   .side-head h3 { flex: 1; min-width: 0; padding-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .side-head button { flex: none; padding: 4px 7px; font-size: 12px; }
+  .side-head .cp-name { flex: none; padding-top: 3px; color: var(--muted); cursor: pointer; }
+  .side-head .cp-name:hover { color: var(--accent); }
+  .side-head .cp-name svg.i { width: 15px; height: 15px; vertical-align: -3px; }
   .side-body.in-lb .side-head button, .side-body.is-drop .side-head button { display: none !important; } /* 大图里用顶上工具栏的 */
   .side-body:not([data-item-id]) .side-head button { display: none !important; }
   /* 再点一次才执行的按钮：第一次点后变红，4 秒内再点一次才算数（底部细条是剩余时间） */
@@ -466,8 +477,12 @@
   .lb-stage { position: absolute; left: 0; right: 0; top: 46px; bottom: 0; overflow: hidden; }
   .lightbox.with-info .lb-stage { right: var(--lb-info-w, 360px); }
   .lb-img { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; max-height: none; cursor: grab; user-select: none; -webkit-user-drag: none; }
+  .lightbox.dragout .lb-img { cursor: default; -webkit-user-drag: element; } /* 整张图都看得见（或按着 Ctrl）：按住是拖出去，不是移动 */
+  .lb-img.lb-out { opacity: 0; } /* 带参数的那一份，透明地盖在显示的图上，拖出去时拿的是它 */
+  .lb-ghost { position: fixed; left: -9999px; top: 0; }
   .lightbox.dragging .lb-img, .lightbox.dragging .lb-stage { cursor: grabbing; }
-  .lb-zoom { font-size: 12px; font-weight: 600; color: var(--accent); min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
+  .lb-zoom.on { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-glow); }
+  .lb-zoom { font-size: 12px; font-weight: 600; padding: 3px 7px; border-radius: var(--radius-sm); min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
   .lb-res { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
   .lb-res:empty { display: none; }
   /* 大图里看无元数据的图、信息栏关着时（图库的图和拖入的图都算）：信息按钮下面冒出醒目的「无元数据」，停 2 秒后慢慢消失 */
@@ -528,7 +543,6 @@
   .opt-note { padding: 0 8px 6px 34px; font-size: 11.5px; color: var(--faint); }
   .drop-note.tomato-note { color: var(--green); margin-top: 4px; line-height: 1.7; }
   .drop-note.tomato-note svg.i { margin-right: 4px; }
-  .drop-note .dn-sim { color: var(--accent); margin-left: 8px; cursor: pointer; white-space: nowrap; }
   .drop-note.tomato-note a { color: var(--accent); margin-left: 6px; white-space: nowrap; }
   /* 首次打开的引导（v2.1）：先选 QQ 聊天图片还是图片文件夹 */
   .guide-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -577,6 +591,15 @@
   .ff-menu { position: relative; flex: none; }
   .ff-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; width: 390px; max-width: calc(100vw - 32px); background: var(--elevated); border-radius: var(--radius); box-shadow: var(--shadow-pop); padding: 6px; display: flex; flex-direction: column; gap: 2px; }
   .ff-head { padding: 4px 8px 6px; color: var(--faint); font-size: 12px; }
+  /* 顶栏下拉框点开的列表（自己画的，initSelPop） */
+  .sel-pop { position: fixed; z-index: 70; max-width: min(460px, calc(100vw - 16px)); overflow-y: auto; overscroll-behavior: contain; background: var(--elevated); border-radius: var(--radius); box-shadow: var(--shadow-pop); padding: 5px; font-size: 13px; user-select: none; }
+  .sel-pop .so { padding: 5px 10px; line-height: 18px; border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sel-pop .so.in1 { padding-left: 22px; }
+  .sel-pop .so.in2 { padding-left: 38px; }
+  .sel-pop .so.hot { background: var(--btn); }
+  .sel-pop .so.cur { box-shadow: inset 0 0 0 1px var(--accent); }
+  .sel-pop .so.off { opacity: 0.45; cursor: default; }
+  .sel-pop .sg { padding: 7px 10px 3px; line-height: 18px; color: var(--violet); font-weight: 600; }
   .ff-list { position: relative; max-height: 60vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; user-select: none; }
   /* 拖动换顺序：拖着的那一行浮起来跟着鼠标，别的行让位 */
   .ff-list.sorting, .ff-list.sorting .ff-item { cursor: grabbing; }
@@ -626,7 +649,6 @@
   .card.unstarred .thumb-box img:not(.drag-src) { opacity: 0.4; }
   .card.unstarred .card-foot::before { content: '已取消星标 · '; color: var(--faint); }
   /* 快捷键说明 */
-  .kbd-grid .tr-badges { position: static; max-width: none; justify-content: flex-start; align-items: flex-start; } .kbd-grid .tr-badges > span { cursor: default; }
   .kbd-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 13px; }
   kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--btn); border-bottom: 2px solid var(--divider); font: 600 12px var(--font); text-align: center; color: var(--text); }
 
@@ -778,7 +800,6 @@
   #topRow .search-box { flex: 1 1 0; }
   #filterRow select { text-overflow: ellipsis; }
   #sourceFilter, #modelFilter, #groupFilter, #subdirFilter { max-width: 150px; }
-  #presetSelect { max-width: 112px; }
   @media (max-width: 2200px) { /* 第一档：批量复制 / 批量移动只留图标 */
     #filterRow .c1 .t { display: none; }
     #filterRow .c1 { padding-left: 8px; padding-right: 8px; }
@@ -805,7 +826,6 @@
     #modelFilter, #groupFilter, #subdirFilter { max-width: 108px; }
     #dateFilter { max-width: 88px; }
     #sortSelect { max-width: 94px; }
-    #presetSelect { max-width: 84px; }
     #filterRow .star-split > .star-scope-arrow { width: 17px; }
   }
   @media (min-width: 1351px) and (max-width: 1650px) { /* 勾选菜单加了「模糊勾选」后，1536 宽会多出一排：这一段只留文字不要图标 */
@@ -818,7 +838,6 @@
     #filterRow select { padding-right: 20px; background-position: right 6px center; }
     #dateFilter { max-width: 84px; }
     #sortSelect { max-width: 88px; }
-    #presetSelect { max-width: 76px; }
     #headTail { min-width: 240px; }
     #qceTriggerText { display: none; }
     .qce-trigger.busy #qceTriggerText { display: inline; }
@@ -830,14 +849,11 @@
     #filterRow select { padding-left: 7px; padding-right: 18px; background-position: right 5px center; }
     #sourceFilter { max-width: 118px; }
     #modelFilter, #groupFilter, #subdirFilter, #dateFilter, #sortSelect { max-width: 80px; }
-    #presetSelect { max-width: 70px; }
     #headTail { min-width: 232px; gap: 6px; }
     #pagerTop > .pg-total:first-of-type { display: none; }
     .pager.pager-top input.page-input { width: 44px; }
   }
-  @media (max-width: 1130px) { /* 第九档：半屏放大到 125%（网页宽约 1024）。常用筛选只留图标 */
-    #presetSelect { width: 32px; padding: 0; color: transparent; background-position: center; background-size: 15px 15px;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-opacity='0.85' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z'/%3E%3C/svg%3E"); }
+  @media (max-width: 1130px) { /* 第九档：半屏放大到 125%（网页宽约 1024） */
     #sourceFilter { max-width: 96px; }
     #modelFilter, #groupFilter, #subdirFilter, #dateFilter, #sortSelect { max-width: 82px; padding-right: 17px; background-position: right 4px center; }
     #filterRow .sep { margin: 0; }
@@ -1105,9 +1121,6 @@
       <button id='starScopeTrigger' class='star-scope-arrow' onclick='toggleStarScopeMenu(event)' title='看哪个图库的星标：全部图库 / 当前图库 / 某一个图库'><svg class='i sm'><use href='#i-chev-down'/></svg></button>
       <div id='starScopePop' class='ff-pop star-scope-pop' style='display:none;'></div>
     </span>
-    <select id='presetSelect' onchange='onPresetSelect()' title='常用筛选：把当前的筛选组合存下来，下次一键套用'>
-      <option value=''>常用筛选</option>
-    </select>
     <button class='c2' id='btnReset' onclick='resetFilters()' title='重置：清空所有筛选条件，来源回到「有元数据」'><svg class='i'><use href='#i-reset'/></svg><span class='t'>重置</span></button>
     <!-- Tiefsee 只留这一个按钮：点它翻看全部；右边小箭头里换绑定的位置 / 安装（以前第一排还有一个「Tiefsee 已绑定」） -->
     <span class='ff-menu star-split' id='tfMenu'>
@@ -1198,6 +1211,7 @@
     <!-- 信息栏内容：打开大图时整块搬进大图右侧（不显示预览图），关大图时搬回来，两边永远一样 -->
     <div id='sideBody' class='side-body'>
     <div class='side-head'>
+      <a id='sideCopyName' class='cp-name' style='display:none;' onclick='copySideName()' title='复制完整的文件名'><svg class='i'><use href='#i-copy'/></svg></a>
       <h3 id='sideTitle'>未选中图片</h3>
       <button id='btnRestoreSelected' class='only-trash' onclick='restoreSelected()' title='从回收站拿出来，放回原来的图库'><svg class='i'><use href='#i-undo'/></svg>还原</button>
       <button id='btnDeleteSelected' class='danger' onclick='deleteSelected(this)'><svg class='i'><use href='#i-trash'/></svg></button>
@@ -1336,35 +1350,42 @@
 </div>
 <div id='helpModal' class='modal-mask' style='display:none;' onmousedown='if (event.target === this) closeModal("helpModal")'>
   <div class='modal small'>
-    <div class='modal-head'><svg class='i'><use href='#i-help'/></svg>帮助 · 快捷键<button class='x' onclick='closeModal("helpModal")' title='关闭'><svg class='i'><use href='#i-x'/></svg></button></div>
-    <div class='modal-body'>
-      <div style='margin:0 0 8px;font-weight:700'>图片右上角的小图标（点一下列出那些图；3 张以上时后面写一共几张）</div>
+    <div class='modal-head'><svg class='i'><use href='#i-help'/></svg>帮助<button class='x' onclick='closeModal("helpModal")' title='关闭'><svg class='i'><use href='#i-x'/></svg></button></div>
+    <div class='modal-body help-body'>
       <div class='kbd-grid'>
-        <span class='tr-badges'><span><svg class='i sm'><use href='#i-copy'/></svg></span></span><span><b>相同</b>：图库里还有画面一样的图</span>
-        <span class='tr-badges'><span class='twin-badge'><svg class='i sm'><use href='#i-link'/></svg></span></span><span><b>同图参数</b>：也是相同的图，但这个文件自己没有生成参数，显示的是从另一张借来的</span>
-        <span class='tr-badges'><span><svg class='i sm'><use href='#i-text'/></svg></span></span><span><b>同提示词</b>：用一样的提示词还出过画面不同的图</span>
+        <span>双击图片</span><span>看大图</span>
+        <span>拖图片进来</span><span>看它的提示词和参数，不会加进图库</span>
+        <span>把图片拖出去</span><span>得到带参数的原图</span>
+        <span>鼠标侧键</span><span>后退 / 前进；开着大图时，后退是关掉大图</span>
+        <span><kbd>空格</kbd> <kbd>S</kbd> <kbd>Delete</kbd></span><span>勾选 / 星标 / 删除</span>
+        <span><kbd>P</kbd></span><span>隐私模式：所有图片变模糊</span>
       </div>
-      <div style='margin:16px 0 8px;font-weight:700'>快捷键</div>
-      <div class='kbd-grid'>
-        <span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></span><span>移动选中（到页边自动翻页）；大图里 ← → 是上一张 / 下一张</span>
-        <span><kbd>Enter</kbd> / 双击卡片</span><span>网页里看大图</span>
-        <span><kbd>空格</kbd></span><span>勾选 / 取消勾选当前图片</span>
-        <span><kbd>S</kbd></span><span>星标 / 取消星标</span>
-        <span><kbd>P</kbd></span><span>打开 / 关闭隐私模式：所有图片都模糊。只模糊几张：先勾选，再点上方的「模糊勾选」</span>
-        <span><kbd>Delete</kbd></span><span>删除勾选的图，没有勾选时删除选中的这张：4 秒内再按一次才算数。先放进回收站（来源下拉最后一项），1 天后才彻底删除</span>
-        <span><kbd>Ctrl</kbd>+点击 / <kbd>Shift</kbd>+点击</span><span>单个勾选 / 连续勾选</span>
-        <span><kbd>Ctrl</kbd>+<kbd>A</kbd></span><span>勾选本页全部</span>
-        <span><kbd>Esc</kbd></span><span>关闭大图 / 弹框；清空勾选</span>
-        <span><kbd>I</kbd></span><span>大图里显示 / 隐藏信息栏（提示词、发送者、模型）</span>
-        <span><kbd>0</kbd> <kbd>1</kbd> <kbd>+</kbd> <kbd>-</kbd></span><span>大图：适应窗口 / 原始大小 / 放大 / 缩小</span>
-        <span><kbd>PageUp</kbd> <kbd>PageDown</kbd></span><span>上一页 / 下一页</span>
-        <span>把图片拖进页面</span><span>查看这张图的提示词等元数据（不会加进图库，可以一次拖多张）</span>
-        <span><kbd>?</kbd></span><span>打开这个说明</span>
+      <div class='help-icons'>
+        <b>图片右上角的图标</b>
+        <span title='图库里还有画面一样的图（3 张以上时写一共几张），点一下列出来'><svg class='i sm'><use href='#i-copy'/></svg>相同的图</span>
+        <span title='这个文件自己没有生成参数，显示的是从另一张相同的图借来的'><svg class='i sm'><use href='#i-link'/></svg>参数是借来的</span>
+        <span title='用一样的提示词还出过画面不同的图，点一下列出来'><svg class='i sm'><use href='#i-text'/></svg>同提示词</span>
       </div>
+      <details class='help-more'><summary>更多快捷键</summary>
+        <div class='kbd-grid'>
+          <span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></span><span>换一张图</span>
+          <span><kbd>PageUp</kbd> <kbd>PageDown</kbd></span><span>上一页 / 下一页</span>
+          <span><kbd>Enter</kbd> / <kbd>Esc</kbd></span><span>看大图 / 关掉大图、弹窗，清空勾选</span>
+          <span><kbd>Ctrl</kbd>+点击 / <kbd>Shift</kbd>+点击</span><span>单个勾选 / 连续勾选</span>
+          <span><kbd>Ctrl</kbd>+<kbd>A</kbd></span><span>勾选本页全部</span>
+          <span><kbd>0</kbd> <kbd>1</kbd> <kbd>+</kbd> <kbd>-</kbd></span><span>大图：适应窗口 / 100% / 放大 / 缩小</span>
+          <span><kbd>Ctrl</kbd>+拖动</span><span>大图放大后，把图片拖出去</span>
+          <span><kbd>I</kbd></span><span>大图：显示 / 隐藏信息栏</span>
+          <span>按住「隐私模式」</span><span>调模糊程度</span>
+          <span><kbd>?</kbd></span><span>打开帮助</span>
+        </div>
+      </details>
     </div>
-    <div id='updateBox' class='guide-tip' style='padding:0 16px 8px;'></div>
-    <div class='guide-tip help-links'>完整使用说明、下载新版本：<br><b>GitHub</b>　<a href='https://github.com/kokomichanchan/Kokomi-AI-Image-Finder' target='_blank' rel='noopener'>github.com/kokomichanchan/Kokomi-AI-Image-Finder</a><br><b>Gitee</b>（国内镜像，GitHub 打不开时用）　<a href='https://gitee.com/kokomichan/Kokomi-AI-Image-Finder' target='_blank' rel='noopener'>gitee.com/kokomichan/Kokomi-AI-Image-Finder</a></div>
-    <div class='modal-foot'><button class='primary' onclick='closeModal("helpModal")'>知道了</button></div>
+    <div class='help-end'>
+      <div id='updateBox'></div>
+      <div class='fld-row help-fb' title='遇到问题、有建议都可以说。反馈问题时附上程序文件夹里的「运行日志.log」，更容易查出原因（里面的 QQ 号、群名已经自动打码）'><span>反馈加 QQ <b id='fbQq'>3790172438</b></span><button onclick='copyFeedbackQq()'><svg class='i sm'><use href='#i-copy'/></svg>复制</button><span>备注 <b>扣扣米检索器</b></span></div>
+      <div class='help-links'>使用说明和下载：<a href='https://github.com/kokomichanchan/Kokomi-AI-Image-Finder' target='_blank' rel='noopener' title='github.com/kokomichanchan/Kokomi-AI-Image-Finder'>GitHub</a>　<a href='https://gitee.com/kokomichan/Kokomi-AI-Image-Finder' target='_blank' rel='noopener' title='gitee.com/kokomichan/Kokomi-AI-Image-Finder'>Gitee（国内镜像）</a></div>
+    </div>
   </div>
 </div>
 <div id='phModal' class='modal-mask' style='display:none;' onmousedown='if (event.target === this) closePhModal()'>
@@ -1389,8 +1410,8 @@
     <span id='lbZoom' class='lb-zoom' title='当前缩放比例'>100%</span>
     <span class='lb-actions'>
       <button class='icon' onclick='lbZoomBy(1 / 1.25)' title='缩小（-）'><svg class='i'><use href='#i-minus'/></svg></button>
-      <button onclick='lbFit()' title='适应窗口（0）'><svg class='i'><use href='#i-fit'/></svg><span class='t'>适应</span></button>
-      <button onclick='lbZoomTo(1)' title='原始大小（1）'>1:1</button>
+      <button id='lbFitBtn' onclick='lbFit()' title='适应窗口（0）'><svg class='i'><use href='#i-fit'/></svg><span class='t'>适应</span></button>
+      <button id='lbOneBtn' onclick='lbZoomTo(1)' title='原始大小（1）'>1:1</button>
       <button class='icon' onclick='lbZoomBy(1.25)' title='放大（+）'><svg class='i'><use href='#i-plus'/></svg></button>
       <span class='sep'></span>
       <button id='lbStar' onclick='toggleStarSelected()' title='星标 / 取消星标（S）'><svg class='i'><use href='#i-star'/></svg><span class='t'>星标</span></button>
@@ -1408,6 +1429,7 @@
   </div>
   <div id='lbStage' class='lb-stage'>
     <img id='lbImg' class='lb-img' alt='' draggable='false' />
+    <img id='lbOut' class='lb-img lb-out' alt='' draggable='false' style='visibility:hidden;' />
     <div id='lbLoading' class='lb-loading' style='display:none;'></div>
   </div>
   <aside id='lbSide' class='lb-side'></aside>
@@ -1415,15 +1437,14 @@
   <div class='lb-help' tabindex='0'>
     <span class='lb-help-btn'><svg class='i'><use href='#i-help'/></svg></span>
     <div class='lb-help-pop'>
-      <span>滚轮</span><span>缩放（以鼠标位置为中心）</span>
-      <span>按住拖动</span><span>移动图片</span>
-      <span>双击图片</span><span>适应窗口 ↔ 原始大小</span>
+      <span>滚轮</span><span>放大 / 缩小</span>
+      <span>双击</span><span>适应窗口 / 100%</span>
+      <span>按住拖动</span><span>把原图拖出去；放大后是移动图片，按着 <kbd>Ctrl</kbd> 才拖出去</span>
+      <span>鼠标侧键</span><span>后退 = 关掉大图，前进 = 再打开</span>
+      <span>点空白处 / <kbd>Esc</kbd></span><span>关掉大图</span>
       <span><kbd>←</kbd> <kbd>→</kbd></span><span>上一张 / 下一张</span>
-      <span><kbd>空格</kbd> <kbd>S</kbd></span><span>勾选 / 星标</span>
-      <span><kbd>Delete</kbd></span><span>删除这张（再按一次确认，先进回收站）</span>
-      <span><kbd>I</kbd></span><span>显示 / 隐藏右侧信息栏</span>
-      <span><kbd>0</kbd> <kbd>1</kbd> <kbd>+</kbd> <kbd>-</kbd></span><span>适应 / 原始大小 / 放大 / 缩小</span>
-      <span>点空白处 · 中键 · <kbd>Esc</kbd></span><span>关闭大图</span>
+      <span><kbd>空格</kbd> <kbd>S</kbd> <kbd>Delete</kbd></span><span>勾选 / 星标 / 删除</span>
+      <span><kbd>I</kbd></span><span>显示 / 隐藏信息栏</span>
     </div>
   </div>
   <button class='lb-nav lb-prev' onclick='lbStep(-1)' title='上一张（←）'><svg class='i'><use href='#i-chev-left'/></svg></button>
@@ -1431,6 +1452,7 @@
 </div>
 <div id='toastWrap' class='toast-wrap'></div>
 
+<div id='selPop' class='sel-pop' role='listbox' style='display:none;'></div>
 <script>
 let currentPage = 1, pageSize = 100, gridCols = 0, totalMatched = 0, lastDeduped = 0;
 let currentItems = [], selectedItem = null, queryTimer = null, pollTimer = null;
@@ -1511,9 +1533,8 @@ function renderUpdateBox() {
   let line = '还没有检查过';
   if (ui) line = ui.error ? `上次检查（${esc(ui.checked_at)}）失败：${esc(ui.error)}` : (ui.none ? `上次检查（${esc(ui.checked_at)}）：GitHub 上还没有发布版本` : (ui.newer ? `有新版本 v${esc(ui.latest)}（${esc(ui.checked_at)} 检查）` : `已经是最新版本（${esc(ui.checked_at)} 检查）`));
   if (ui && ui.check_error) line += `<br><span style='opacity:.7'>${esc(ui.check_error_at)} 再检查失败：${esc(ui.check_error)}</span>`;
-  box.innerHTML = `<div>当前版本 <b>v${esc(updStatus.current)}</b>　·　${line}</div>
-    <div class='fld-row' style='margin-top:6px;'><button onclick='checkUpdateNow(this)'>${ico('refresh', 'sm')}检查更新</button>${ui && ui.newer ? `<button class='primary' onclick='installUpdate()'>${ico('download', 'sm')}下载并安装 v${esc(ui.latest)}</button>` : ''}
-    <label class='chk'><input type='checkbox' ${updStatus.auto_check ? 'checked' : ''} onchange='setAutoCheckUpdate(this.checked)' /> 启动时自动检查（只读取 GitHub / Gitee 上的版本号，不上传任何信息）</label></div>`;
+  box.innerHTML = `<div class='fld-row'><span>版本 <b>v${esc(updStatus.current)}</b> · ${line}</span><button onclick='checkUpdateNow(this)'>${ico('refresh', 'sm')}检查更新</button>${ui && ui.newer ? `<button class='primary' onclick='installUpdate()'>${ico('download', 'sm')}下载并安装 v${esc(ui.latest)}</button>` : ''}
+    <label class='chk' title='程序启动时看一眼有没有新版本：只读取 GitHub / Gitee 上的版本号，不上传任何信息'><input type='checkbox' ${updStatus.auto_check ? 'checked' : ''} onchange='setAutoCheckUpdate(this.checked)' /> 自动检查</label></div>`;
 }
 async function checkUpdateNow(btn) {
   if (btn) { btn.disabled = true; btn.innerHTML = ico('refresh', 'sm') + '检查中…'; }
@@ -1575,6 +1596,7 @@ function applySideWidth() {
   document.documentElement.style.setProperty('--side-w', w + 'px');
 }
 function initSideResizer() {
+  new ResizeObserver(() => requestAnimationFrame(fitSideName)).observe($('sideBody')); // 拖宽拖窄、搬进大图时重新量
   const bar = document.getElementById('sideResizer'), main = document.querySelector('.main');
   if (!bar || !main) return;
   const saved = parseFloat(lsGet('tf_side_ratio') || '');
@@ -1842,8 +1864,8 @@ function clearSelection() {
   const img = document.getElementById('sideImg');
   img.style.display = 'none'; img.removeAttribute('src');
   document.getElementById('sideModelBox').style.display = 'none';
-  $('sideModelPill').textContent = $('sideModelSub').textContent = ''; $('sideTitle').title = '';
-  document.getElementById('sideMeta').textContent = '点击左侧图片查看详情，双击直接打开大图。';
+  $('sideModelPill').textContent = $('sideModelSub').textContent = ''; $('sideTitle').title = ''; $('sideCopyName').style.display = 'none';
+  $('sideMeta').classList.remove('one'); $('sideMeta').textContent = '点击左侧图片查看详情，双击直接打开大图。';
   ['sideTomato', 'sideTrash', 'sideTwin', 'sideRel'].forEach(id => { $(id).style.display = 'none'; $(id).innerHTML = ''; });
   { const dn = document.getElementById('sideDropNote'); dn.style.display = 'none'; dn.innerHTML = ''; }
   $('sideBody').classList.remove('is-drop'); delete $('sideBody').dataset.itemId;
@@ -1959,7 +1981,6 @@ async function init() {
   if (cfg.run_id) runId = cfg.run_id;
   bootBuild = cfg.build || ''; bootRunId = cfg.run_id || '';
   restoreSelect('scopeSelect', lsGet('tf_scope') || 'pos');
-  renderPresets();
   if (Array.isArray(cfg.fav_qqs)) favQqs = cfg.fav_qqs;
   if (cfg.fav_counts) favCounts = cfg.fav_counts;
   if (cfg.last_folder) document.getElementById('folderInput').value = cfg.last_folder;
@@ -2272,7 +2293,7 @@ async function onLibrarySwitched(st) {
   applyLibraryMode(st.qq_library); updateSourceCounts(st.stats || {});
   const c = await api('/api/config'); if (Array.isArray(c.folder_favs)) folderFavs = c.folder_favs;
   renderLibTabs(); renderMonthSelect(); loadMonthFolders(); loadFacets();
-  await runQuery({ anchor: { atTop: true } });
+  await runQuery({ anchor: { atTop: true }, nav: true });
   const f = folderFavs.find(x => normPath(x.path) === normPath(st.folder));
   toast(`图库在别处换成了「${f ? f.name : shortPath(st.folder)}」，这个网页跟着换了`, 'ok');
 }
@@ -3103,7 +3124,7 @@ function lanRender(s) {
         <li>扫不了的话：在手机浏览器里打开 <span class='lan-url'>${esc(url)}</span>，输入上面的配对码</li></ol></div></div>`;
       if ((s.urls || []).length > 1) h += `<div class='lan-sub'>这台电脑有好几个网络地址，手机打不开时可以换一个试：${s.urls.slice(1).map(u => `<span class='lan-url'>${esc(u)}</span>`).join('、')}</div>`;
     } else h += `<div class='lan-steps'>配对码已经过期。已经配对过的手机直接打开 <span class='lan-url'>${esc(url)}</span> 就行；要配新手机，<a href='javascript:void 0' onclick='lanNewCode()'>生成新的配对码</a>。</div>`;
-    h += `<div class='lan-sub'>手机打不开的话，多半是被 Windows 防火墙挡了：第一次打开（以及升级新版本以后）Windows 会问「是否允许访问网络」，要选<b>允许</b>。公司、学校、酒店这类公共 Wi-Fi 常常不让设备互相访问。</div>`;
+    h += `<div class='lan-sub'>手机打不开的话，多半是被 Windows 防火墙挡了：第一次打开时 Windows 会问「是否允许访问网络」，要选<b>允许</b>；点了「取消」的，到「Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙」里，把「扣扣米原图检索器」后面的勾都勾上。公司、学校、酒店这类公共 Wi-Fi 常常不让设备互相访问。</div>`;
   }
   const devs = s.devices || [];
   if (devs.length) {
@@ -3719,13 +3740,15 @@ async function startScan() {
   if (!r.error) pendingLibKind = null;
   if (r.error) {
     // 后台没接受（例如文件夹已经不在了）：退回正在看的图库，界面状态不变（审查 B11）
-    isScanning = false;
+    isScanning = false; navPending = null;
     if (prevFolder) $('folderInput').value = prevFolder;
     renderLibTabs(); renderMonthSelect();
     return toast(r.error + (r.error.indexOf('不存在') < 0 ? '' : libFavIndex(folder) >= 0 ? '\n（U 盘拔掉了，或者文件夹改名、换了位置？星标还记在原来的位置，把名字改回去就会回来；确定不要了再到「已有图库」里删掉它）' : '\n（是不是刚改了名字、换了位置？重新添加一次就行）'), 'err', { timeout: 9000 });
   }
   if (r.folder) { if ($('folderInput').value === folder) $('folderInput').value = r.folder; folder = r.folder; } // 后台整理过的写法（正斜杠换成反斜杠等），以后都按它比较
   if (normPath(folder) !== normPath(prevFolder) && !firstLoadPending) $('subdirFilter').value = ''; // 换了图库：子文件夹筛选清空（同一个图库重扫、打开页面刚还原时保留）
+  if (viewShown && currentItems.length && !lbOpen) navKeep(captureView()); // 后退回到这个图库时，还在原来的页、选中原来那张
+  viewShown = false;
   lastScannedFolder = folder;
   clearSelection();
   checkedIds.clear(); starKeepIds.clear(); onlyChecked = false; anchorId = 0; detailCache.clear(); sourceCache.clear(); renderMonthSelect(); // 重扫后记录 id 全部重新分配
@@ -3759,7 +3782,12 @@ async function pollScanStatus() {
   applyLibraryMode(st.qq_library);
   updateSourceCounts(st.stats || {}); renderFavBar(); loadMonthFolders();
   if (firstLoadPending) { await loadFacets(); await firstLoadQuery(); } // 打开页面后的第一次：保留还原的页码，载完后选中上次那张图
-  else { loadFacets(); forgetViews(); currentPage = 1; await runQuery(); } // 重新扫描后记录编号都变了，以前记下的位置作废
+  else { // 重新扫描后记录编号都变了，以前记下的位置作废
+    const to = navPending; navPending = null;
+    loadFacets(); forgetViews();
+    if (to && normPath(to.f.folder) === normPath(lastScannedFolder)) await navApply(to); // 后退 / 前进到了别的图库
+    else { currentPage = 1; await runQuery({ nav: !!navCur && normPath(navCur.f.folder) === normPath(lastScannedFolder) }); }
+  }
   if (st.scan_error) { setStatus(st.scan_error); toast(st.scan_error, 'err'); }
 }
 
@@ -3894,7 +3922,6 @@ function resetFilters() {
   starOnly = false; starKeepIds.clear(); lsSet('tf_star_only', '0'); lsSet('tf_star_back', ''); resetStarScope(); updateStarOnlyButton(); applyStarSortMode();
   onlyChecked = false;
   $('dateFilter').value = ''; lsSet('tf_date', ''); $('dateCustom').style.display = 'none';
-  $('presetSelect').value = '';
   renderFavBar(); resetPageAndQuery({ fresh: true }); // 「重置」是从头开始：回到第 1 页最上面，不还原以前看到的位置
 }
 function scheduleQuery() { if (queryTimer) clearTimeout(queryTimer); queryTimer = setTimeout(resetPageAndQuery, 220); }
@@ -3920,8 +3947,7 @@ function viewKeyOf(params) {
   if (Array.isArray(p.only_ids)) p.only_ids = p.only_ids.slice().sort((a, b) => a - b).join(',');
   return JSON.stringify([lastScannedFolder || '', runId || '', p]);
 }
-function rememberView() {
-  if (!shownViewKey || !currentItems.length || !viewShown) return; // 上一次换条件的结果还没显示出来：选中的图已经清掉了，记下来反而会盖掉原来那份
+function captureView() {
   const anchor = captureScrollAnchor(), boxes = {};
   // 选中的图在视野里：优先按它对齐（期间新收了图、瀑布流排法变了时，至少选中的那张回到原来的屏幕位置）
   if (anchor && anchor.anchors && selectedItem && !selectedItem.drop) {
@@ -3931,15 +3957,21 @@ function rememberView() {
   // 瀑布流：记下每张卡片的比例，回来时直接按原来的高度排，不会先挤成一团再慢慢展开
   if (isMasonry()) $('grid').querySelectorAll('.card').forEach(el => { const tb = el.querySelector('.thumb-box'); boxes[el.dataset.id] = { span: el.style.gridRowEnd || '', ar: (tb && tb.dataset.ar) || '' }; });
   const first = anchor && anchor.anchors && anchor.anchors[0];
-  viewMemory.delete(shownViewKey);
-  viewMemory.set(shownViewKey, {
+  return {
     page: currentPage, anchor, boxes,
     jumpId: first ? Number(first.id) : currentItems[0].id, // 按图找页码：期间新收了图、页码挪了也能回到同一张图
     sel: selectedItem && !selectedItem.drop ? selectedItem.id : 0
-  });
+  };
+}
+function rememberView() {
+  if (!shownViewKey || !currentItems.length || !viewShown) return; // 上一次换条件的结果还没显示出来：选中的图已经清掉了，记下来反而会盖掉原来那份
+  const v = captureView();
+  navKeep(v);
+  viewMemory.delete(shownViewKey);
+  viewMemory.set(shownViewKey, v);
   while (viewMemory.size > 40) viewMemory.delete(viewMemory.keys().next().value);
 }
-function forgetViews() { viewMemory.clear(); shownViewKey = ''; }
+function forgetViews() { viewMemory.clear(); shownViewKey = ''; navGen++; }
 // 换了条件后查询：以前看过这组条件就回到当时的页码、滚动位置和选中的图，否则从第 1 页最上面开始
 async function queryNewView(o) {
   o = o || {};
@@ -3954,6 +3986,112 @@ async function queryNewView(o) {
   return res;
 }
 
+// ===== 鼠标侧键（后退 / 前进）和浏览器的 ← →（v2.12）=====
+// 网页一直是同一个地址，浏览器没有「上一步」可退，所以侧键没反应。每换一次看的内容（筛选、搜索、页码、图库、只看星标、单独的列表）、
+// 每打开一次大图，就往浏览器的历史里加一步；退回来时按那一步记的条件重新查，位置和选中的图照旧。排序、分组这些显示设置不算一步。
+// 每一步的条件存在 history.state 里（刷新网页也不丢）；滚动位置只记在 navViews 里。
+const navTag = Math.random().toString(36).slice(2, 8), navViews = new Map(); // 第几步的 id → captureView() + { path, g }
+let navCur = null, navGen = 0, navSeq = 0, navSkip = 0, navPending = null, navHold = false, navHoldUntil = 0;
+function navState() {
+  return { kk: 1, i: 0, id: '', typedAt: 0, g: navTag + navGen, f: filterControls(), star: starOnly, scope: starScope, back: lsGet('tf_star_back') || '',
+    sim: similarState ? JSON.parse(JSON.stringify(similarState)) : null, page: currentPage, lb: lbOpen };
+}
+// 两步看的是不是同一个内容。noText：不管搜索框里的字
+function navKey(s, noText) {
+  const f = s.f, text = (f.prompt || '').trim();
+  return JSON.stringify([normPath(f.folder), f.source, f.family, f.group, f.subdir, f.origin, f.date, f.date === 'custom' ? [f.dateFrom, f.dateTo] : 0, !!f.fav, !!f.checked,
+    noText ? 0 : [text, text ? f.scope : '', (f.qq || '').trim()], s.star ? s.scope : 0, s.sim ? [s.sim.kind || '', s.sim.id, s.sim.name] : 0, s.page]);
+}
+function navSet(st, i, id, push) {
+  st.i = i; st.id = id; navCur = st;
+  try { if (push) history.pushState(st, ''); else history.replaceState(st, ''); } catch (e) {} // 浏览器限制次数时不报错，最多少一步
+}
+function navNewId() { return navTag + '-' + (++navSeq); }
+// 离开这一步之前：记下看到哪里、选中哪张
+function navKeep(v) {
+  if (!navCur) return;
+  navViews.delete(navCur.id);
+  navViews.set(navCur.id, Object.assign({}, v, { page: navCur.page, path: selectedItem && !selectedItem.drop ? selectedItem.path : '', g: navTag + navGen }));
+  while (navViews.size > 60) navViews.delete(navViews.keys().next().value);
+}
+// 列表显示出来了：内容变了就加一步。后台自动刷新、正在后退 / 前进、大图里翻到了别的页：只改现在这一步
+function navRecord(opts) {
+  const st = navState(), cur = navCur;
+  if (!cur) { const h = history.state; return navSet(st, h && h.kk ? h.i : 0, navNewId()); }
+  if (opts.nav || opts.keepScroll || lbOpen || navKey(st) === navKey(cur)) { st.typedAt = cur.typedAt; return navSet(st, cur.i, cur.id); }
+  const typed = (st.f.prompt !== cur.f.prompt || st.f.qq !== cur.f.qq) && navKey(st, true) === navKey(Object.assign({}, cur, { page: st.page }), true); // 只改了搜索框里的字
+  if (typed) st.typedAt = Date.now();
+  if (typed && cur.typedAt && st.typedAt - cur.typedAt < 3000) return navSet(st, cur.i, cur.id); // 连着打字只算一步
+  navSet(st, cur.i + 1, navNewId(), true);
+}
+function navOpenedLightbox() {
+  if (!navCur || navCur.lb) return;
+  if (viewShown && currentItems.length) navKeep(captureView());
+  navSet(navState(), navCur.i + 1, navNewId(), true);
+}
+function navClosedLightbox() { if (navCur && navCur.lb) { navCur.lb = false; navSet(navCur, navCur.i, navCur.id); } } // 不是用后退关的：这一步变成普通的一步，后退时会跳过
+function navOverlay() { return isModalOpen() || isAnyMenuOpen() || !!$('scanBubble'); }
+function navCloseOverlay() { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }
+async function navApply(st) {
+  const lb = st.lb, v = navViews.get(st.id), same = normPath(st.f.folder) === normPath(lastScannedFolder);
+  if (lbOpen) closeLightbox(false, true);
+  if (!same || isScanning) { // 换图库：扫描完再接着（pollScanStatus）
+    const i = libFavIndex(st.f.folder);
+    if (!same && i < 0) { toast('那个图库已经不在「已有图库」里了', 'warn'); return; }
+    navPending = Object.assign({}, st, { lb }); viewShown = false; if (!same) switchFolderFav(i);
+    return;
+  }
+  lsSet('tf_star_back', st.back); starOnly = !!st.star; starKeepIds.clear(); lsSet('tf_star_only', starOnly ? '1' : '0');
+  starScope = starOnly ? st.scope : 'all'; lsSet('tf_star_scope', starScope);
+  setFilterControls(st.f); updateStarOnlyButton(); applyStarSortMode(); if (starOnly) refreshStarScopes();
+  similarState = st.sim ? JSON.parse(JSON.stringify(st.sim)) : null;
+  clearSelection(); viewShown = false; currentPage = v ? v.page : st.page;
+  const fresh = v && v.g === navTag + navGen && v.anchor; // 重新扫描过：编号变了，只按页码和路径找
+  const res = await runQuery(Object.assign({ resetAnchor: true, nav: true }, fresh ? { jumpId: v.jumpId, anchor: v.anchor, boxes: v.boxes } : { anchor: { atTop: true } }));
+  if (!res || !v || !v.path) return;
+  const i = currentItems.findIndex(x => x.path === v.path);
+  if (i < 0) return;
+  selectCard(i, document.querySelector(`#grid .card[data-id='${currentItems[i].id}']`), !!fresh);
+  if (lb) { navCur.lb = true; navSet(navCur, navCur.i, navCur.id); openLightbox(); }
+}
+window.addEventListener('popstate', e => {
+  const st = e.state, cur = navCur;
+  if (navSkip > 0) { navSkip--; return; }
+  if (!st || !st.kk || !cur || st.i === cur.i) return;
+  const back = st.i < cur.i, undo = () => { navSkip++; history.go(cur.i - st.i); };
+  if (Date.now() < navHoldUntil) return undo(); // 这一下已经用来关弹窗了
+  if (navOverlay()) { navCloseOverlay(); return undo(); } // 弹窗、菜单开着：只关它，和 Esc 一样
+  if (lbOpen && back && st.i === cur.i - 1) { // 关大图，留在现在这张图的位置（和 Esc 一样）
+    navViews.set(cur.id, { page: currentPage, path: selectedItem && !selectedItem.drop ? selectedItem.path : '' });
+    navCur = Object.assign({}, st, { lb: false });
+    closeLightbox();
+    if (lbOpen) { navCur = cur; return undo(); } // 关掉的是拖进来的图，回到了原来那张大图
+    return navSet(navState(), st.i, st.id);
+  }
+  const sameView = navKey(st) === navKey(cur), v = navViews.get(st.id);
+  if (sameView && st.lb && !lbOpen) { // 前进：重新打开刚才的大图
+    const i = v && v.path ? currentItems.findIndex(x => x.path === v.path) : -1;
+    if (i >= 0) { navCur = st; selectCard(i, document.querySelector(`#grid .card[data-id='${currentItems[i].id}']`)); return openLightbox(); }
+  }
+  // 和现在看的一样（大图是用 Esc 关的）、或者找相似图的编号已经作废：这一步跳过，接着往同一个方向走
+  if ((sameView && !lbOpen) || (st.sim && st.sim.kind !== 'rule' && st.g !== navTag + navGen)) {
+    navCur = Object.assign({}, cur, { i: st.i, id: st.id, lb: false });
+    if (!back) history.forward(); else if (st.i > 0) history.back();
+    return;
+  }
+  if (viewShown && currentItems.length && !lbOpen) navKeep(captureView());
+  navCur = st;
+  navApply(st);
+});
+// 弹窗、菜单开着时按侧键「后退」：只关它。不能只靠上面：在第一步时浏览器没有上一步，或者会直接离开这个网页
+['mousedown', 'mouseup', 'auxclick'].forEach(t => document.addEventListener(t, e => {
+  if (e.button !== 3) return;
+  if (t === 'mousedown') navHold = navOverlay();
+  if (!navHold) return;
+  e.preventDefault(); e.stopPropagation();
+  if (t === 'mouseup') { navCloseOverlay(); navHoldUntil = Date.now() + 400; }
+}, true));
+
 // 列表已经换成重启后的编号：以前按编号记着的全部作废，选中的图按路径对回去（正在看大图、暂时不能刷新网页时会走到这里）
 function dropOldIds(items) {
   checkedIds.clear(); starKeepIds.clear(); seenStars.clear(); onlyChecked = false; anchorId = 0; forgetViews(); detailCache.clear(); sourceCache.clear();
@@ -3964,6 +4102,7 @@ let querySeq = 0, pendingOpts = null, failedQuery = null; // failedQuery：因�
 async function runQuery(opts) {
   opts = opts || {};
   if (opts.keepScroll && pendingOpts) opts = pendingOpts; // 用户刚换了条件 / 翻了页、结果还没回来，后台又要自动刷新：按用户那次的位置显示，不要停在上一个列表的滚动位置
+  if (!opts.keepScroll && !opts.nav && viewShown && currentItems.length && !lbOpen) navKeep(captureView()); // 翻页前记下这一页看到哪里
   const seq = ++querySeq; pendingOpts = opts;
   markActiveFilters();
   if (facets && facetWant !== $('sourceFilter').value) loadFacetsFor($('sourceFilter').value); // 来源换了：右边几个下拉的张数跟着换
@@ -3992,7 +4131,7 @@ async function runQuery(opts) {
   updateTrashMode(); renderTrashBar();
   renderGrid(opts);
   updateBrowseTips();
-  saveLastState();
+  saveLastState(); navRecord(opts);
   if (watchPendingChanges && currentPage === 1) dismissNotice(); // 已经刷新到第一页，新图已在眼前
   return res;
 }
@@ -4106,21 +4245,29 @@ function folderOf(it) {
   const leaf = p[p.length - 1] || '', q = /^(ori|thumb)$/i.test(leaf);
   return { name: leaf, tip: !q ? '' : /^ori$/i.test(leaf) ? 'Ori：QQ 存原图的文件夹' : 'Thumb：QQ 存预览图的文件夹（有时候里面也是完整的图）' };
 }
+// 文件那一行只占一行：今年的不写年份，往年的不写几点；文件夹名字太长时用省略号。完整的在悬停提示里
 function renderSideMeta(it) {
-  const L = [it._dims, fmtBytes(it.size || 0), it.date || ''].filter(Boolean), f = it.drop ? null : folderOf(it);
-  $('sideMeta').innerHTML = `<span class='src-k'>文件</span>${L.map(x => `<span style='white-space:nowrap'>${esc(x)}</span>`).join(' · ')}${f && f.name ? ` · <span title='所在文件夹${f.tip ? '&#10;' + f.tip : ''}&#10;${esc(it.path)}'>${esc(f.name)}</span>` : ''}` + (it.drop ? '' : `<a class='src-act' onclick='revealSelected()' title='在资源管理器里定位这个文件&#10;${esc(it.path)}'>${ico('folder-open', 'sm')}</a>`);
+  const f = it.drop ? null : folderOf(it), d = it.date || '', size = fmtBytes(it.size || 0);
+  const L = [(it._dims || '').replace(' × ', '×'), size, d.startsWith(new Date().getFullYear() + '-') ? d.slice(5) : d.slice(0, 10)].filter(Boolean);
+  const box = $('sideMeta'); box.classList.add('one');
+  box.innerHTML = `<span class='src-k'>文件</span><span class='fm' title='${esc([it._dims, size, d].filter(Boolean).join(' · '))}'>${L.map(esc).join("<span class='dot'> · </span>")}</span>${f && f.name ? `<span class='fd' title='所在文件夹${f.tip ? '&#10;' + f.tip : ''}&#10;${esc(it.path)}'><span class='dot'>&nbsp;· </span>${esc(f.name)}</span>` : ''}` + (it.drop ? '' : `<a class='src-act' onclick='revealSelected()' title='在资源管理器里定位这个文件&#10;${esc(it.path)}'>${ico('folder-open', 'sm')}</a>`);
 }
 // 自己没有参数、有带参数的同一张图：写清楚下面的参数是哪一份的
 function renderSideTwin(it) {
-  const box = $('sideTwin'), tw = it && !it.drop && it.source === 'none' ? it.twin : null;
+  const box = $('sideTwin'), tw = it && it.source === 'none' ? it.twin : null;
   box.style.display = tw ? 'block' : 'none';
   box.title = tw ? '拖出去、复制图片、导入到 Takoma 时，给的也是带参数的那一份' : '';
-  box.innerHTML = tw ? `${ico('link', 'sm')} 参数来自另一份相同的图（${fmtBytes(tw.size || 0)}${tw.lib ? '，在「' + esc(tw.lib) + '」里' : ''}）。<a onclick='startSpecial("same", selectedItem, true)' title='列出这几份相同的图，并选中带参数的那一份&#10;${esc(tw.path)}'>看那一份</a>` : '';
+  box.innerHTML = tw ? `${ico('link', 'sm')} 参数来自${it.drop ? '图库里' : '另一份'}相同的图（${fmtBytes(tw.size || 0)}${tw.lib ? '，在「' + esc(tw.lib) + '」里' : ''}）。<a onclick='startSpecial("same", selectedItem, true)' title='列出这几份相同的图，并选中带参数的那一份&#10;${esc(tw.path)}'>看那一份</a>` : '';
 }
 // 内容相同的图 / 同一份提示词的图：有的话给两个入口
 function renderSideRel(it) {
   const box = $('sideRel'), d = it && detailCache.get(it.id), L = [];
-  if (it && !it.drop) {
+  if (it && it.drop && it._rel && it._rel.ok) { // 拖进来的图：数的都是图库里的，不算这张
+    const r = it._rel;
+    if (r.same > 0) L.push(`<button onclick='startSpecial("same", selectedItem)' title='列出全部图库里和这张内容相同的图（压缩、缩小、转发过的也算）'>${ico('copy', 'sm')}相同的图 ${r.same} 张</button>`);
+    if (r.prompt > 0) L.push(`<button onclick='startSpecial("prompt", selectedItem)' title='列出全部图库里用同一份正向提示词（含角色词）出的其它图'>${ico('text', 'sm')}同提示词的图 ${r.prompt} 张</button>`);
+    if (r.similar > r.same) L.push(`<button onclick='startSimilar(selectedItem)' title='在全部图库里找和这张相似的图（转过、翻转过的也找），进去以后可以调相似度'>${ico('search', 'sm')}相似的图 ${r.similar} 张</button>`);
+  } else if (it && !it.drop) {
     if (it.same_n > 1) L.push(`<button onclick='startSpecial("same", selectedItem)' title='列出全部图库里和这张内容相同的图（压缩、缩小、转发过的也算）'>${ico('copy', 'sm')}相同的图 ${it.same_n} 张</button>`);
     if (d && d.same_prompt > 0) L.push(`<button onclick='startSpecial("prompt", selectedItem)' title='列出全部图库里用同一份正向提示词（含角色词）出的图，算上这张，可以比较不同种子、步数的效果'>${ico('text', 'sm')}同提示词的图 ${d.same_prompt + 1} 张</button>`);
   }
@@ -4138,6 +4285,40 @@ async function loadItemDims(it) {
     if (lbOpen && !lbView.natW) $('lbRes').textContent = it._dims || '';
   }
 }
+// 文件名显示不全时，左边才有复制图标（先藏起来量：图标自己也占地方）
+function fitSideName() {
+  const h = $('sideTitle'), b = $('sideCopyName');
+  b.style.display = 'none';
+  if ($('sideBody').dataset.itemId && h.scrollWidth > h.clientWidth) b.style.display = '';
+}
+function copySideName() {
+  if (!selectedItem) return;
+  navigator.clipboard.writeText(selectedItem.name).then(() => toast('已复制文件名', 'ok', { timeout: 2000 }), () => toast('复制失败：浏览器没有允许访问剪贴板', 'err'));
+}
+// 拖进来查看的图：说明 + 在图库里找到了什么
+function renderDropNote(it) {
+  const dn = $('sideDropNote');
+  if (!it || !it.drop) { dn.style.display = 'none'; dn.innerHTML = ''; return; }
+  const r = it._rel || { busy: true };
+  let t = r.busy ? '正在图库里找和它有关的图…' : r.error ? '没能在图库里找和它有关的图：' + esc(r.error) : r.same || r.prompt || r.similar ? '' : '图库里没有和它相同、相似或同提示词的图。';
+  if (r.ok && r.done < r.total * 0.99) t += `图库里的图才比对好 ${Math.floor(r.done * 100 / r.total)}%，可能没找全。`;
+  dn.style.display = 'block';
+  dn.innerHTML = `<div class='drop-note'>拖进来查看的图片，不会加进图库。${t}</div>` + (it.untomato ? `<div class='drop-note tomato-note'>${ico('check-square', 'sm')}这张图被小番茄混淆过，已经自动还原。<a href='${imgUrl(it)}&dl=1' download>保存还原后的图片</a></div>` : '');
+}
+// 图和参数先显示，再去全部图库里找和它有关的图（后台 DropRelated）；自己没有参数、图库里有带参数的同一张时，直接显示那一份的参数
+async function loadDropRel(it) {
+  if (!it.drop || it._rel) return;
+  it._rel = { busy: true };
+  const p = similarPrefs(), r = await api(`/api/drop_related?id=${it.id}&t=${p.threshold}&rot=${p.rot ? 1 : 0}&flip=${p.flip ? 1 : 0}`);
+  it._rel = r.error ? { error: r.error } : r;
+  const tw = r.item && r.item.twin;
+  if (tw) { it.twin = tw; detailCache.delete(it.id); }
+  if (!selectedItem || selectedItem.id !== it.id) return; // 已经换到别的图：翻回来时再显示
+  if (tw) { renderSidePanel(it); if (dropMode) { applyDropInfoRule(); lbRender(); } } // 多了参数：模型、提示词都要重画，拖出去的也换成带参数的那份
+  else { renderSideRel(it); renderDropNote(it); }
+  const L = r.error ? [] : [r.same && `相同的图 ${r.same} 张`, r.prompt && `同提示词的图 ${r.prompt} 张`, r.similar > r.same && `相似的图 ${r.similar} 张`].filter(Boolean);
+  if (L.length && lbOpen && !lbInfoOn) toast('图库里有' + L.join('、'), 'ok', { action: { label: '看看', cls: 'primary', fn: () => { if (lbOpen && !lbInfoOn && selectedItem && selectedItem.id === it.id) lbToggleInfo(); } } });
+}
 function renderSidePanel(it) {
   const body = $('sideBody');
   body.dataset.itemId = String(it.id);
@@ -4149,25 +4330,21 @@ function renderSidePanel(it) {
   modelBox.style.display = mt.source !== 'none' ? 'block' : 'none';
   $('sideModelPill').textContent = mt.model || '';
     $('sideModelSub').textContent = [mt.family && mt.family !== mt.model ? mt.family : '', nai && mt.model ? '' : SOURCE_LABEL[mt.source] || mt.source].filter(Boolean).join(' · ');
-  $('sideTitle').title = it.name + (it.drop ? '' : '\n' + it.path);
+  $('sideTitle').title = it.name + (it.drop ? '' : '\n' + it.path); fitSideName();
   renderSideMeta(it);
   loadItemDims(it);
   renderSideTomato();
   renderSideTrash();
   renderSidePh();
   renderSideTwin(it); renderSideRel(it);
-  const dn = $('sideDropNote');
-  if (it.drop) {
-    dn.style.display = 'block';
-    dn.innerHTML = `<div class='drop-note'>拖进来查看的图片，不会加进图库。<a class='dn-sim' onclick='startSimilar(selectedItem)' title='在全部图库里找这张图的原图或相似的图（同一张图被压缩、缩小、转发过也能找到）'>在图库里找原图 / 相似图</a></div>` + (it.untomato ? `<div class='drop-note tomato-note'>${ico('check-square', 'sm')}这张图被小番茄混淆过，已经自动还原。<a href='${imgUrl(it)}&dl=1' download>保存还原后的图片</a></div>` : '');
-  } else { dn.style.display = 'none'; dn.innerHTML = ''; }
+  renderDropNote(it);
   updateStarButtons();
   // 来源 / 提示词 / 拖出文件名三个请求稍等一下再发：按住方向键快速翻时不会每张都发一遍（审查 P10）
   $('sideDetail').innerHTML = `<div class='dhint'>…</div>`; $('btnExportPng').style.display = 'none';
   clearTimeout(renderSidePanel.timer);
   renderSidePanel.timer = setTimeout(() => {
     if (!selectedItem || selectedItem.id !== it.id) return; // 按编号比：列表刚好刷新时换成了新的对象，还是同一张图
-    loadSources(it); loadDetail(it); if (!it.drop) fetchDragInfo(it); // 预取真实文件名，拖出右侧预览图时用
+    loadSources(it); loadDetail(it); if (it.drop) loadDropRel(it); else fetchDragInfo(it); // 预取真实文件名，拖出右侧预览图时用
   }, detailCache.has(it.id) ? 0 : 120);
 }
 // 打开大图时把信息栏整块搬进大图右侧；关大图时搬回网格右侧
@@ -4843,13 +5020,15 @@ function updateStarOnlyButton() {
 let starKeepIds = new Set();
 // 点开只看星标：左边的筛选条件（来源、模型、群、时间、搜索词、发送者…）全部回到「全部」，列出所有星标图；
 // 退出时回到点开之前的筛选条件，页码和滚动位置由 viewMemory 还原。点开前的条件存在浏览器里（tf_star_back），中途刷新网页也不丢。
-function enterStarOnly() {
-  const back = {
+function filterControls() {
+  return {
     folder: lastScannedFolder, source: $('sourceFilter').value, family: $('modelFilter').value, group: $('groupFilter').value, subdir: $('subdirFilter').value,
     origin: $('originFilter').value, date: $('dateFilter').value, dateFrom: $('dateFrom').value, dateTo: $('dateTo').value,
-    prompt: $('promptInput').value, scope: $('scopeSelect').value, qq: $('qqInput').value, fav: favOnly, checked: onlyChecked, preset: $('presetSelect').value
+    prompt: $('promptInput').value, scope: $('scopeSelect').value, qq: $('qqInput').value, fav: favOnly, checked: onlyChecked
   };
-  lsSet('tf_star_back', JSON.stringify(back));
+}
+function enterStarOnly() {
+  lsSet('tf_star_back', JSON.stringify(filterControls()));
   setFilterControls({});
   starOnly = true; starKeepIds.clear(); lsSet('tf_star_only', '1'); updateStarOnlyButton(); applyStarSortMode();
 }
@@ -4858,7 +5037,7 @@ function leaveStarOnly() {
   try { b = JSON.parse(lsGet('tf_star_back') || 'null'); } catch (e) { b = null; }
   lsSet('tf_star_back', '');
   starOnly = false; starKeepIds.clear(); lsSet('tf_star_only', '0'); resetStarScope(); updateStarOnlyButton(); applyStarSortMode();
-  if (b) setFilterControls(b); // 套用「常用筛选」进来的没有存过：条件保持不动
+  if (b) setFilterControls(b); // 没有存过的：条件保持不动
 }
 // 把筛选控件设成 b 里的条件；没写的 = 全部。期间换过图库时，群 / 子文件夹 / 模型这些跟图库有关的不还原
 function setFilterControls(b) {
@@ -4881,7 +5060,6 @@ function setFilterControls(b) {
   $('qqInput').value = qq && b.qq || '';
   favOnly = !!(qq && b.fav); lsSet('tf_fav_only', favOnly ? '1' : '0');
   onlyChecked = !!b.checked && checkedIds.size > 0;
-  $('presetSelect').value = b.preset || '';
   renderFavBar(); refreshCheckedUI();
 }
 function toggleStarOnly() { if (starOnly) leaveStarOnly(); else { resetStarScope(); enterStarOnly(); } resetPageAndQuery({ fresh: starOnly }); if (starOnly) refreshStarScopes(); } // 每次进入都从第一张开始；退出回到原来的位置
@@ -5105,7 +5283,7 @@ const lbView = { scale: 1, tx: 0, ty: 0, fit: true, natW: 0, natH: 0, drag: null
 function openCardInLightbox(idx, cardEl) { selectCard(idx, cardEl); openLightbox(); }
 function openLightbox() {
   if (!selectedItem) { const c = document.querySelector('#grid .card'); if (!c) return; selectCard(0, c); }
-  hideScanGuide(); closeFolderFavMenu(); closeOptMenu(); closeStarScopeMenu(); closeTfMenu(); closeViewMenu(); closePhoneMenu(); closePvPop(); closeSideDd(); if (isQceMenuOpen()) closeQceMenu(); // 气泡和下拉菜单不能浮在大图上（审查 B14）
+  hideScanGuide(); closeFolderFavMenu(); closeOptMenu(); closeStarScopeMenu(); closeTfMenu(); closeViewMenu(); closePhoneMenu(); closePvPop(); closeSideDd(); closeSelPop(); if (isQceMenuOpen()) closeQceMenu(); // 气泡和下拉菜单不能浮在大图上（审查 B14）
   lbOpen = true;
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); // 焦点留在下面的按钮上时 Enter 会误触它
   lbInfoOn = infoDefaultFor(selectedItem); // 有元数据一律打开；无元数据按记住的开关（见 applyInfoRule）
@@ -5114,6 +5292,7 @@ function openLightbox() {
   box.style.display = 'block';
   lbRender();
   maybeNoMetaHint();
+  navOpenedLightbox();
 }
 // 关大图后短时间内吞掉落到下面页面的点击：以前在空白处双击，第二下会点穿到网格里的按钮（审查 F4）
 let swallowClicksUntil = 0;
@@ -5129,6 +5308,7 @@ function closeLightbox(fromClick, force) {
   hideNoMetaHint();
   if (dropMode) leaveDropMode();
   mountSideInLightbox(false);
+  navClosedLightbox();
 }
 // 看大图时拖进来图片，关掉拖入的图：回到原来那张大图（信息栏开关、缩放位置照旧），而不是直接回到图库；再关一次才回图库
 let lbViewRestore = null; // { id, scale, tx, ty }：原图加载完后按它摆放，不按窗口适应
@@ -5151,7 +5331,7 @@ function lbToggleInfo() {
   if (!dropHasMeta(selectedItem)) lsSet('tf_nometa_info', lbInfoOn ? '1' : '0'); // 只有无元数据的图记住开关；有元数据的图手动开关只管当前这张
   if (lbInfoOn) hideNoMetaHint();
   $('lightbox').classList.toggle('with-info', lbInfoOn);
-  if (lbView.fit) lbFit();
+  if (lbView.fit) lbFit(); else lbDragMode(lbCtrl);
   renderLbSide();
 }
 async function renderLbSide() {
@@ -5194,8 +5374,38 @@ function initLbResizer() {
 }
 function lbStageRect() { return document.getElementById('lbStage').getBoundingClientRect(); }
 function lbApply() {
-  document.getElementById('lbImg').style.transform = `translate(${lbView.tx}px, ${lbView.ty}px) scale(${lbView.scale})`;
-  document.getElementById('lbZoom').textContent = Math.round(lbView.scale * 100) + '%';
+  const out = $('lbOut');
+  $('lbImg').style.transform = out.style.transform = `translate(${lbView.tx}px, ${lbView.ty}px) scale(${lbView.scale})`;
+  out.style.width = lbView.natW + 'px'; out.style.height = lbView.natH + 'px';
+  lbDragMode(lbCtrl);
+  const one = Math.abs(lbView.scale - 1) < 0.0005; // 正好 100% / 正好适应窗口：标亮，滚到了看得出来
+  $('lbZoom').textContent = Math.round(lbView.scale * 100) + '%'; $('lbZoom').classList.toggle('on', one);
+  $('lbOneBtn').classList.toggle('on', one); $('lbFitBtn').classList.toggle('on', lbView.fit);
+}
+// 按住图片是「拖出去」还是「移动」：整张图都看得见时移动没有用，拖出去；放大到超出窗口后移动，按着 Ctrl 才拖出去
+let lbCtrl = false;
+function lbDragMode(ctrl) {
+  if (lbView.drag) return false; // 正在移动，松手后再看
+  const r = lbStageRect(), v = lbView;
+  const whole = v.tx >= -1 && v.ty >= -1 && v.tx + v.natW * v.scale <= r.width + 1 && v.ty + v.natH * v.scale <= r.height + 1;
+  const out = v.natW > 0 && (!!ctrl || whole);
+  $('lightbox').classList.toggle('dragout', out); $('lbImg').draggable = $('lbOut').draggable = out;
+  return out;
+}
+function lbDragStart(e) {
+  if (!selectedItem || !lbView.natW) { e.preventDefault(); return; }
+  pageDragging = true;
+  setDragOutData(e.dataTransfer, selectedItem, true);
+  if (isPv(selectedItem)) { e.dataTransfer.setDragImage($('lbInfo'), 10, 10); return; } // 模糊的图：跟着鼠标的只是文件名
+  try { // 跟着鼠标的小图：原图太大，浏览器自己做的会是一个文件图标
+    const r = lbStageRect(), k = Math.min(1, 200 / Math.max(lbView.natW, lbView.natH)), w = lbView.natW * k, h = lbView.natH * k, d = window.devicePixelRatio || 1;
+    const c = document.createElement('canvas'); c.className = 'lb-ghost';
+    c.width = Math.max(1, Math.round(w * d)); c.height = Math.max(1, Math.round(h * d)); c.style.width = w + 'px'; c.style.height = h + 'px';
+    c.getContext('2d').drawImage($('lbImg'), 0, 0, c.width, c.height);
+    document.body.appendChild(c); setTimeout(() => c.remove(), 0);
+    const at = (p, t, n) => Math.max(0, Math.min(1, (p - t) / (n * lbView.scale)));
+    e.dataTransfer.setDragImage(c, at(e.clientX - r.left, lbView.tx, lbView.natW) * w, at(e.clientY - r.top, lbView.ty, lbView.natH) * h);
+  } catch (err) {}
 }
 function lbFitScale() {
   const r = lbStageRect();
@@ -5217,9 +5427,16 @@ function lbZoomTo(s, cx, cy) {
   lbView.ty = cy - (cy - lbView.ty) * (s / lbView.scale);
   lbView.scale = s; lbView.fit = false; lbApply();
 }
-function lbZoomBy(f, cx, cy) { lbZoomTo(lbView.scale * f, cx, cy); }
+// 按倍数缩放（滚轮、加减按钮）。经过 100% 和「适应窗口」时先停在那里：不然一格一格乘下来会从旁边跳过去，再也滚不回 100%
+function lbZoomBy(f, cx, cy) {
+  const s0 = lbView.scale, s = s0 * f, fit = lbFitScale(), up = f > 1;
+  const hit = [1, fit].filter(v => up ? v > s0 * 1.001 && v < s * 1.001 : v < s0 * 0.999 && v > s * 0.999);
+  if (!hit.length) return lbZoomTo(s, cx, cy);
+  const v = up ? Math.min(...hit) : Math.max(...hit);
+  if (v === fit) lbFit(); else lbZoomTo(v, cx, cy); // 回到适应窗口时一起摆回中间
+}
 function initLightboxViewer() {
-  const box = document.getElementById('lightbox'), stage = document.getElementById('lbStage'), img = document.getElementById('lbImg');
+  const box = document.getElementById('lightbox'), stage = document.getElementById('lbStage'), img = document.getElementById('lbImg'), outImg = $('lbOut');
   const loading = document.getElementById('lbLoading');
   img.addEventListener('load', () => {
     lbView.natW = img.naturalWidth; lbView.natH = img.naturalHeight; img.style.setProperty('--pv-blur', Math.max(6, Math.round(Math.min(img.naturalWidth, img.naturalHeight) * 0.07)) + 'px'); $('lbRes').textContent = img.naturalWidth + ' × ' + img.naturalHeight;
@@ -5232,15 +5449,17 @@ function initLightboxViewer() {
   stage.addEventListener('wheel', e => {
     if (!lbOpen) return;
     e.preventDefault();
-    const r = lbStageRect(), dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
-    lbZoomBy(Math.min(2, Math.max(0.5, Math.exp(-dy * 0.0015))), e.clientX - r.left, e.clientY - r.top);
+    const r = lbStageRect(), n = wheelTicks(e); // 每格放大 / 缩小 20%；触摸板按滑动的距离
+    for (let left = Math.min(4, Math.abs(n)); left > 0.001; left--) lbZoomBy(Math.pow(1.2, (n > 0 ? -1 : 1) * Math.min(1, left)), e.clientX - r.left, e.clientY - r.top); // 滚得快时一次会来好几格，一格一格算
   }, { passive: false });
   // 鼠标中键：任意位置快速关闭（同时阻止浏览器的中键自动滚动）
   box.addEventListener('mousedown', e => { if (e.button === 1) { e.preventDefault(); closeLightbox(true); } });
   stage.addEventListener('mousedown', e => {
     if (e.button !== 0) return;
+    const onImg = e.target === img || e.target === outImg;
+    if (lbDragMode(e.ctrlKey) && onImg) return; // 交给浏览器：按住拖就是把图片拖出去（lbDragStart）
     e.preventDefault();
-    lbView.drag = { x: e.clientX, y: e.clientY, tx: lbView.tx, ty: lbView.ty, moved: false, onImg: e.target === img };
+    lbView.drag = { x: e.clientX, y: e.clientY, tx: lbView.tx, ty: lbView.ty, moved: false, onImg };
     box.classList.add('dragging');
   });
   window.addEventListener('mousemove', e => {
@@ -5251,17 +5470,22 @@ function initLightboxViewer() {
   });
   window.addEventListener('mouseup', e => {
     const d = lbView.drag; if (!d) return;
-    lbView.drag = null; box.classList.remove('dragging');
+    lbView.drag = null; box.classList.remove('dragging'); lbDragMode(lbCtrl);
     // 单击图片以外的空白处关闭：按下和松开都在空白处、没有拖动才算（拖动后松开不关闭）
     if (!d.moved && !d.onImg && e.button === 0 && e.target === stage) closeLightbox(true);
   });
   // 双击图片：已缩放过 → 回到适应窗口；适应状态下大图 → 原始大小、小图（适应即 100%）→ 放大到 200%，以光标为中心
-  img.addEventListener('dblclick', e => {
+  [img, outImg].forEach(el => el.addEventListener('dragstart', lbDragStart));
+  outImg.addEventListener('load', () => { outImg.style.visibility = 'visible'; });
+  const setCtrl = on => { if (lbCtrl !== on) { lbCtrl = on; if (lbOpen) lbDragMode(on); } };
+  ['keydown', 'keyup'].forEach(t => window.addEventListener(t, e => setCtrl(e.ctrlKey), true));
+  window.addEventListener('blur', () => setCtrl(false));
+  [img, outImg].forEach(el => el.addEventListener('dblclick', e => {
     const r = lbStageRect();
     if (!lbView.fit) lbFit();
     else lbZoomTo(Math.abs(lbView.scale - 1) > 0.01 ? 1 : 2, e.clientX - r.left, e.clientY - r.top);
-  });
-  window.addEventListener('resize', () => { if (lbOpen && lbView.fit) lbFit(); });
+  }));
+  window.addEventListener('resize', () => { if (!lbOpen) return; if (lbView.fit) lbFit(); else lbDragMode(lbCtrl); });
 }
 // ===== 看图按钮：Tiefsee 相关按钮的文字和图标；Tiefsee 图标从已绑定的 Tiefsee.exe 实时提取，拿不到时退回 🖼️ =====
 let tiefseeExePath = '';   // 已绑定的 Tiefsee.exe 路径（也用作图标地址的缓存键，换路径后图标跟着刷新）
@@ -5324,7 +5548,13 @@ function lbRender() {
     img.classList.toggle('pv', isPv(selectedItem));
     img.src = imgUrl(selectedItem);
     applyInfoRule(); // 换了一张图：有元数据打开信息栏，无元数据按记住的开关（关着时提示）
+    dragInfoCache.delete(dragKey(selectedItem)); fetchDragInfo(selectedItem); // 预取拖出去用的文件名（解混淆前后不一样，所以重新取）
   } else if (lbView.fit) lbFit();
+  const out = $('lbOut'), ou = outUrl(selectedItem);
+  if (out.dataset.u !== ou) {
+    out.dataset.u = ou; out.style.visibility = 'hidden';
+    if (ou !== imgUrl(selectedItem) && (metaOf(selectedItem).size || 0) < 80 * 1024 * 1024) out.src = ou; else out.removeAttribute('src');
+  }
   const tail = ` · ${selectedItem.name} · ${selectedItem.date || ''}${selectedItem.model ? ' · ' + selectedItem.model : ''}${selectedItem.untomato ? ' · 已解除小番茄混淆' : ''}${selectedItem.tomato && !selectedItem.drop ? ' · 小番茄混淆图（已自动还原）' : ''}`;
   if (dropMode) $('lbInfo').textContent = `拖入的图片 ${dropIdx + 1} / ${dropList.length}` + tail;
   else $('lbInfo').textContent = `${idx + 1} / ${currentItems.length}（第 ${currentPage}/${totalPages} 页，共 ${totalMatched} 张）` + tail;
@@ -5406,10 +5636,10 @@ function startSimilar(it) {
 // 同一份提示词的图 / 内容相同的图（v2.0）：和找相似图一样是临时列表，忽略其它筛选，范围是全部图库
 // toTwin：「看那一份」——列表出来后直接选中带参数的那一份
 function startSpecial(kind, it, toTwin) {
-  if (!it || it.drop) return;
+  if (!it) return;
   if (lbOpen) closeLightbox(false, true);
   rememberView();
-  enterSimilar({ kind, id: it.id, name: it.name }, toTwin && it.twin ? it.twin.path : '');
+  enterSimilar({ kind, id: it.id, name: it.name, drop: !!it.drop }, toTwin && it.twin ? it.twin.path : '');
 }
 function enterSimilar(state, pickPath) {
   similarState = state;
@@ -5449,7 +5679,7 @@ function renderSimilarBar(info) {
   if (similarState.kind) {
     const pr = similarState.kind === 'prompt';
     const note = !info.ok ? '这张图已经不在列表里了' : pr ? '正向提示词（含角色词）完全一样的图，全部图库里一起找；同一张图的几份只列一份。种子、步数写在图片下面' : '内容相同的图（压缩、缩小、转发过的也算），全部图库里一起找，新的在前';
-    bar.innerHTML = `<div class='similar-bar'>${ico(pr ? 'text' : 'copy', 'sm')}<span class='sb-title' title='${esc(info.target_name || '')}'>${pr ? '同一份提示词' : '内容相同'}的图：一共 ${totalMatched} 张（算上本图）</span><span class='sb-cover'>${note}</span><button class='sb-exit' onclick='exitSimilar()'>${ico('x', 'sm')}返回</button></div>`;
+    bar.innerHTML = `<div class='similar-bar'>${ico(pr ? 'text' : 'copy', 'sm')}<span class='sb-title' title='${esc(info.target_name || '')}'>${similarState.drop ? `图库里和「${esc(similarState.name)}」` : ''}${pr ? '同一份提示词' : '内容相同'}的图：一共 ${totalMatched} 张${similarState.drop ? '' : '（算上本图）'}</span><span class='sb-cover'>${note}</span><button class='sb-exit' onclick='exitSimilar()'>${ico('x', 'sm')}返回</button></div>`;
     return;
   }
   const sc = info.scope || 'all';
@@ -5616,7 +5846,7 @@ function closeTopModal() {
   const own = { qceModal: closeQceSettings, lanGuide: closeLanGuide, lanModal: closeLanModal, pairAskModal: closePairAsk, guideModal: closeGuide, phModal: () => { if (phView === 'list') closePhModal(); else renderPhList(); } }[m.id];
   if (own) own(); else closeModal(m.id);
 }
-function isAnyMenuOpen() { return isQceMenuOpen() || isFolderFavMenuOpen() || isOptMenuOpen() || isPhoneMenuOpen() || isStarScopeMenuOpen() || isTfMenuOpen() || isViewMenuOpen() || isPvPopOpen() || !!document.querySelector('.side-dd.open'); }
+function isAnyMenuOpen() { return isQceMenuOpen() || isFolderFavMenuOpen() || isOptMenuOpen() || isPhoneMenuOpen() || isStarScopeMenuOpen() || isTfMenuOpen() || isViewMenuOpen() || isPvPopOpen() || isSelPopOpen() || !!document.querySelector('.side-dd.open'); }
 // 弹窗开着、焦点还留在后面的按钮 / 下拉 / 输入框上时（刚点过的「删除」、弹窗自己跳出来……），回车、空格、方向键、打字会直接作用到它们：拦下来
 document.addEventListener('keydown', e => {
   const m = topModal(), t = e.target;
@@ -5624,6 +5854,7 @@ document.addEventListener('keydown', e => {
   if (!t || t === document.body || t === document.documentElement || m.contains(t) || (t.closest && t.closest('#toastWrap'))) return;
   e.preventDefault(); e.stopPropagation(); if (t.blur) t.blur();
 }, true);
+function copyFeedbackQq() { navigator.clipboard.writeText($('fbQq').textContent).then(() => toast('已复制 QQ 号，加好友时请备注「扣扣米检索器」', 'ok', { timeout: 4000 }), () => toast('复制失败：浏览器没有允许访问剪贴板', 'err')); }
 function openHelp() { $('helpModal').style.display = 'flex'; renderUpdateBox(); }
 
 // 页面内选择框（替代 confirm/alert：不阻塞页面，也能写清楚每个按钮的后果）。buttons 按显示顺序，最后一个通常是推荐项。
@@ -6360,56 +6591,100 @@ let selByMouse = false;
   el.addEventListener('change', e => { if (selByMouse && e.target.tagName === 'SELECT') e.target.blur(); });
 });
 ['input', 'change'].forEach(ev => [$('filterRow'), $('topRow')].forEach(el => el.addEventListener(ev, () => markActiveFilters())));
-// ===== 常用筛选：把当前筛选组合存成一项，下次一键套用（存在这个浏览器里）=====
-function loadPresets() { try { const l = JSON.parse(lsGet('tf_presets') || '[]'); return Array.isArray(l) ? l.filter(p => p && p.name) : []; } catch (e) { return []; } } // 存的内容不对时当成没有，不能让整个网页打不开
-function renderPresets() {
-  const sel = $('presetSelect'), list = loadPresets();
-  sel.innerHTML = `<option value=''>常用筛选${list.length ? '（' + list.length + '）' : ''}</option>` + list.map((p, i) => `<option value='${i}'>${esc(p.name)}</option>`).join('')
-    + `<option value='__save'>＋ 把当前筛选存为常用</option>` + (list.length ? `<option value='__del'>删除某个常用筛选</option>` : '');
-  sel.value = '';
-}
-function currentPresetState() {
-  return { source: $('sourceFilter').value, family: $('modelFilter').value, group: $('groupFilter').value, origin: $('originFilter').value, subdir: $('subdirFilter').value,
-    date: $('dateFilter').value, dateFrom: $('dateFrom').value, dateTo: $('dateTo').value, prompt: $('promptInput').value, scope: $('scopeSelect').value,
-    qq: $('qqInput').value, fav: favOnly, star: starOnly, sort: $('sortSelect').value };
-}
-async function savePreset() {
-  if (!changedFilterKeys().some(k => k !== 'checked')) return toast('当前没有任何筛选条件，先设好条件再保存', 'warn');
-  const v = await uiForm('存为常用筛选', describeFilters(), [{ id: 'name', label: '名字', value: '', required: true, maxlength: 30 }], '保存');
-  if (!v) return;
-  const list = loadPresets().filter(p => p.name !== v.name);
-  list.push(Object.assign({ name: v.name }, currentPresetState()));
-  lsSet('tf_presets', JSON.stringify(list)); renderPresets();
-  toast(`已保存常用筛选「${v.name}」`, 'ok');
-}
-async function onPresetSelect() {
-  const sel = $('presetSelect'), v = sel.value; sel.value = '';
-  if (v === '') return;
-  if (v === '__save') return savePreset();
-  const list = loadPresets();
-  if (v === '__del') {
-    const c = await uiChoice('删除常用筛选', '选择要删除的一项：', list.map((p, i) => ({ key: String(i), label: p.name })).concat([{ key: '', label: '取消', cls: 'primary' }]));
-    if (c === '' || c === undefined) return;
-    const name = list[parseInt(c, 10)].name; list.splice(parseInt(c, 10), 1);
-    lsSet('tf_presets', JSON.stringify(list)); renderPresets(); toast(`已删除「${name}」`, 'ok'); return;
-  }
-  const p = list[parseInt(v, 10)]; if (!p) return;
-  $('sourceFilter').value = p.source || 'all'; renderModelOptions(p.family || ''); $('modelFilter').value = p.family || '';
-  setSelectEarly('groupFilter', p.group || '', p.group === 'unknown' ? '（来源未知）' : '群 ' + p.group); // 下拉里只列当前来源有图的群：没有的先补上，不然会悄悄变成「全部群」或留着原来选的
-  $('originFilter').value = p.origin || 'all'; lsSet('tf_origin', $('originFilter').value);
-  setSelectEarly('subdirFilter', qqLibMode === false ? p.subdir || '' : '', p.subdir === '.' ? '（只看最外层的图）' : p.subdir); // QQ 图库没有「子文件夹」这一项
-  $('dateFilter').value = p.date || ''; $('dateFrom').value = p.dateFrom || ''; $('dateTo').value = p.dateTo || '';
-  $('dateCustom').style.display = p.date === 'custom' ? 'inline' : 'none'; lsSet('tf_date', $('dateFilter').value);
-  $('promptInput').value = p.prompt || ''; restoreSelect('scopeSelect', p.scope || 'pos');
-  $('qqInput').value = p.qq || '';
-  favOnly = !!p.fav; lsSet('tf_fav_only', favOnly ? '1' : '0');
-  starOnly = !!p.star; lsSet('tf_star_only', starOnly ? '1' : '0'); lsSet('tf_star_back', ''); resetStarScope(); updateStarOnlyButton(); applyStarSortMode();
-  if (p.sort && (starOnly || p.sort.indexOf('star_') !== 0)) { restoreSelect('sortSelect', p.sort); lsSet(starOnly ? 'tf_sort_star' : 'tf_sort', $('sortSelect').value); }
-  if (qqLibMode === false) { $('qqInput').value = ''; $('groupFilter').value = ''; $('originFilter').value = 'all'; favOnly = false; } // 非 QQ 图库：隐藏的条件不套用
-  renderFavBar(); resetPageAndQuery();
-  toast(`已套用「${p.name}」`, 'ok', { timeout: 2000 });
-}
 
+// ===== 滚轮幅度：不跟着 Windows 里「滚轮一次滚几行」走，每个人滚一格都一样 =====
+// 浏览器给的 deltaY 已经乘过那个设置，wheelDeltaY 没有（一格固定 120）。触摸板、无级滚轮不是整格的：交给浏览器，按原来的来
+const WHEEL_GRID = 300, WHEEL_STEP = 100; // 图片列表 / 其它地方，一格多少像素
+function wheelTicks(e) { // 转了几格，往下是正数；触摸板会是小数
+  if (e.wheelDeltaY) return -e.wheelDeltaY / 120;
+  return e.deltaY ? e.deltaY / (e.deltaMode === 1 ? 3 : 100) : 0;
+}
+let wheelAim = { el: null, start: 0, top: 0, at: 0 };
+function wheelBox(t, n) { // 鼠标下面能往这个方向滚的那一层；刚滚着的那层到头了先停住，不接着滚后面的
+  if (wheelAim.el && wheelAim.el.isConnected && wheelAim.el.contains(t) && Date.now() - wheelAim.at < 400) return wheelAim.el;
+  for (let el = t; el && el.nodeType === 1; el = el.parentElement) {
+    if (el.scrollHeight <= el.clientHeight + 1) continue;
+    const cs = getComputedStyle(el); if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll') continue;
+    if (n > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0) return el;
+    if (cs.overscrollBehaviorY !== 'auto') return el;
+  }
+  return null;
+}
+document.addEventListener('wheel', e => {
+  if (e.defaultPrevented || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return; // Ctrl + 滚轮留给浏览器缩放页面
+  const n = wheelTicks(e); if (!n || Math.abs(n - Math.round(n)) > 0.001) return;
+  const el = wheelBox(e.target, n); if (!el) return;
+  e.preventDefault();
+  // 连着滚：从上一格要停的地方接着算。中间翻了页、列表跳到别处了就从现在的位置算
+  const now = Date.now(), y = el.scrollTop, a = wheelAim, going = a.el === el && now - a.at < 400 && y >= Math.min(a.start, a.top) - 2 && y <= Math.max(a.start, a.top) + 2;
+  const from = going ? a.top : y;
+  const step = el.classList.contains('gallery-wrap') ? WHEEL_GRID : el.id === 'selPop' ? 84 : WHEEL_STEP; // 下拉列表一格 3 行
+  const top = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, from + n * step));
+  wheelAim = { el, start: y, top, at: now };
+  el.scrollTo({ top, behavior: 'smooth' });
+}, { passive: false });
+
+// ===== 顶栏的下拉框：点开的列表自己画 =====
+// 浏览器自带的那个网页管不到（滚轮幅度、最多 20 行）。下拉框本身不变，值和 change 照旧；用键盘打开的还是浏览器自带的
+let selPopFor = null, selHot = -1;
+function isSelPopOpen() { return !!selPopFor; }
+function closeSelPop() {
+  if (!selPopFor) return;
+  selPopFor = null; selPopWatch.disconnect(); $('selPop').style.display = 'none'; $('selPop').innerHTML = '';
+}
+const selPopWatch = new MutationObserver(() => { // 开着的时候选项更新了（张数变了、模型列表取回来了）：跟着换，滚动位置不动
+  if (!selPopFor) return;
+  if (selPopFor.disabled || !selPopFor.offsetParent) return closeSelPop();
+  const t = $('selPop').scrollTop; renderSelPop(); placeSelPop(); $('selPop').scrollTop = t;
+});
+function renderSelPop() {
+  const sel = selPopFor, one = (o, inG) => o.hidden ? '' : `<div class='so in${inG + (/^　/.test(o.textContent) ? 1 : 0)} ${o.index === sel.selectedIndex ? 'cur' : ''} ${o.index === selHot ? 'hot' : ''} ${o.disabled ? 'off' : ''}' role='option' data-i='${o.index}' title='${esc(o.title || '')}'>${esc(o.textContent.trim())}</div>`;
+  $('selPop').innerHTML = [...sel.children].map(c => c.tagName === 'OPTGROUP' ? `<div class='sg'>${esc(c.label)}</div>` + [...c.children].map(o => one(o, 1)).join('') : one(c, 0)).join('');
+}
+function placeSelPop() {
+  const pop = $('selPop'), r = selPopFor.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+  pop.style.minWidth = Math.round(r.width) + 'px'; pop.style.top = Math.round(r.bottom + 4) + 'px'; pop.style.maxHeight = Math.max(160, innerHeight - r.bottom - 14) + 'px';
+  pop.style.left = Math.round(Math.max(8, Math.min(r.left, vw - 8 - pop.offsetWidth))) + 'px';
+}
+function openSelPop(sel) {
+  selPopFor = sel; selHot = sel.selectedIndex;
+  const pop = $('selPop'); pop.style.display = 'block'; renderSelPop(); placeSelPop();
+  const cur = pop.querySelector('.so.cur'); pop.scrollTop = cur ? cur.offsetTop - pop.clientHeight / 2 : 0;
+  selPopWatch.observe(sel, { childList: true, subtree: true, characterData: true, attributes: true });
+}
+function pickSelPop(i) {
+  const sel = selPopFor, o = sel && sel.options[i]; if (!o || o.disabled) return;
+  closeSelPop();
+  if (sel.selectedIndex === i) return;
+  sel.selectedIndex = i; ['input', 'change'].forEach(t => sel.dispatchEvent(new Event(t, { bubbles: true })));
+}
+function hotSelPop(i, show) {
+  selHot = i;
+  $('selPop').querySelectorAll('.so').forEach(d => { const on = Number(d.dataset.i) === i; d.classList.toggle('hot', on); if (on && show) d.scrollIntoView({ block: 'nearest' }); });
+}
+document.addEventListener('mousedown', e => {
+  const was = selPopFor, t = e.target;
+  if (was && $('selPop').contains(t)) { e.preventDefault(); return; } // 焦点不动
+  closeSelPop();
+  if (e.button !== 0 || !t || t.tagName !== 'SELECT' || t.disabled || !t.closest('#topRow, #filterRow') || t.closest('.ff-pop')) return;
+  e.preventDefault(); // 不弹浏览器自带的
+  if (t !== was) openSelPop(t);
+}, true);
+$('selPop').addEventListener('click', e => { const d = e.target.closest('.so'); if (d) pickSelPop(Number(d.dataset.i)); });
+$('selPop').addEventListener('mousemove', e => { const d = e.target.closest('.so'); if (d && Number(d.dataset.i) !== selHot) hotSelPop(Number(d.dataset.i)); });
+window.addEventListener('resize', closeSelPop);
+window.addEventListener('blur', closeSelPop);
+window.addEventListener('keydown', e => { // 列表开着时按键只管列表，不能漏到后面的快捷键
+  if (!selPopFor || e.ctrlKey || e.altKey || e.metaKey || /^F\d+$/.test(e.key)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const ids = [...$('selPop').querySelectorAll('.so:not(.off)')].map(d => Number(d.dataset.i)), at = ids.indexOf(selHot);
+  if (e.key === 'ArrowDown') hotSelPop(ids[Math.min(ids.length - 1, at + 1)], true);
+  else if (e.key === 'ArrowUp') hotSelPop(ids[Math.max(0, at - 1)], true);
+  else if (e.key === 'Home') hotSelPop(ids[0], true);
+  else if (e.key === 'End') hotSelPop(ids[ids.length - 1], true);
+  else if (e.key === 'Enter' || e.key === ' ') pickSelPop(selHot);
+  else if (e.key === 'Escape' || e.key === 'Tab') closeSelPop();
+}, true);
 init();
 </script>
 </body>

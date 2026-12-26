@@ -1353,6 +1353,8 @@ function notesText(md) {
   return String(md || '').split(/\r?\n/).filter(l => !/SHA-256|^\s*`?[0-9a-fA-F]{64}`?\s*$/.test(l))
     .map(l => l.replace(/^#+\s*/, '').replace(/\*\*/g, '').replace(/`/g, '').replace(/^\s*[-*]\s+/, '• ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
+const FEEDBACK_QQ = '3790172438';   // 用户要求公开的反馈 QQ 号，和电脑网页「帮助」里的一样
+function copyFeedbackQq() { copyText(FEEDBACK_QQ, ' QQ 号，加好友时请备注「扣扣米检索器」'); }
 function renderAbout() {
   const u = S.upd || {}, info = u.info || {};
   const logo = document.querySelector('#libBtn .logo');
@@ -1380,6 +1382,9 @@ function renderAbout() {
     + `<span class='mk'>${ico('link', 'sm')}</span><span><b>同图参数</b>：也是相同的图，但这个文件自己没有生成参数，显示的是从另一张借来的</span>`
     + `<span class='mk'>${ico('doc', 'sm')}</span><span><b>同提示词</b>：用一样的提示词还出过画面不同的图</span></div>`
     + `<div class='muted' style='font-size:12.5px'>3 张以上时图标后面写一共几张。点开图片，里面有按钮可以列出这些图。看电脑图库时才有。</div></div>`;
+  h += `<div class='about-card'><div class='t'>反馈</div>`
+    + `<button class='lnk' onclick='copyFeedbackQq()'><span>加 QQ <b>${FEEDBACK_QQ}</b></span><small style='display:inline-flex;align-items:center;gap:4px'>${ico('copy', 'sm')}复制</small></button>`
+    + `<div class='muted'>加好友时请备注 <b style='color:var(--text)'>扣扣米检索器</b></div></div>`;
   h += `<div class='about-card'><div class='t'>下载地址</div>`
     + `<button class='lnk' onclick='openLink("gh")'><span>GitHub</span><small>${ico('chev-right', 'sm')}</small></button>`
     + `<button class='lnk' onclick='openLink("ge")'><span>Gitee（国内镜像）</span><small>${ico('chev-right', 'sm')}</small></button>`
