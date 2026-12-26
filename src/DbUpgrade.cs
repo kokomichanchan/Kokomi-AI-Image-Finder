@@ -68,7 +68,11 @@ namespace TiefseeFilterApp
         {
             if (!old.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)) return old;
             string exe = old.Substring(0, old.Length - 4);
-            if (File.Exists(exe)) exe = Path.Combine(AppDir, "扣扣米原图检索器.exe"); // 同版本重装：名字被现在这个程序占着
+            if (File.Exists(exe)) // 文件名固定，名字被现在这个程序占着：带上旧版的版本号
+            {
+                var m = Regex.Match(FileVersionInfo.GetVersionInfo(old).ProductVersion ?? "", @"\d+(\.\d+){1,2}");
+                exe = Path.Combine(AppDir, "扣扣米原图检索器_v" + (m.Success ? m.Value : "0.0") + ".exe");
+            }
             File.Copy(old, exe, true);
             return exe;
         }

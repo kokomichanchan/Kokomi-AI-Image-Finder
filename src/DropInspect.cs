@@ -143,6 +143,94 @@ namespace TiefseeFilterApp
         }
 
         /// <summary>
+        /// /api/drop_related：拖进来的图和全部图库里的哪些图有关——相同的、同一份提示词的、相似的各有几张（数字和点开后的列表一致）。
+        /// 相同的图记在这条临时记录上（SameOf 直接拿来用），所以自己没有参数、图库里有带参数的同一张时，详情、拖出、复制都按那一份的来，和图库里的图一样。
+        /// 单独一个接口：图和参数先马上显示，这些慢一点再补上。
+        /// </summary>
+        private static Dictionary<string, object> DropRelated(ImageRecord rec, int threshold, bool rot, bool flip)
+        {
+            if (rec == null || rec.origin_tag != "drop" || !File.Exists(rec.path)) return new Dictionary<string, object> { { "error", "这张拖入的图已经不在了，请重新拖进来" } };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var g = FindDropSame(rec);
+            rec.same = g;
+            int prompt = SamePromptEntries(rec).Count;
+            Dictionary<ImageRecord, int> d; ImageRecord t, hit; int done, total, removed;
+            int similar = SimilarMatched(new FilterSpec { similar_to = rec.id, similar_threshold = threshold, similar_rot = rot, similar_flip = flip, similar_scope = "all" }, out d, out t, out hit, out done, out total, out removed).Count;
+            var res = DropResult(rec);
+            res["same"] = g != null ? g.Members.Length : 0; res["prompt"] = prompt; res["similar"] = similar;
+            res["done"] = done; res["total"] = total;
+            LogInfo("拖入的图：图库里相同的 " + res["same"] + " 张" + (g != null && g.Twin != null ? "（有带参数的）" : "") + "，同提示词 " + prompt + " 张，相似 " + similar + " 张，用时 " + sw.ElapsedMilliseconds + " ms");
+            return res;
+        }
+
+        /// <summary>全部图库里和拖进来的这张相同的图；没有返回 null。先看内容一模一样的，再按指纹挑出很近的逐格比（标准和 SameCompareGroup 一样）。</summary>
+        private static SameGroup FindDropSame(ImageRecord rec)
+        {
+            var all = GetSimGlobal(false); var v = _sameView;
+            ulong m1 = 0, m2 = 0; bool hasMd5 = rec.md5 != null && rec.md5.Length == 32;
+            if (hasMd5) { m1 = Convert.ToUInt64(rec.md5.Substring(0, 16), 16); m2 = Convert.ToUInt64(rec.md5.Substring(16), 16); }
+            var q = BuildSimQuery(rec, 90, false, false);
+            SimEntry exact = null; var near = new List<KeyValuePair<int, SimEntry>>();
+            foreach (var e in all)
+            {
+                if (e.Removed) continue;
+                if (hasMd5 && e.IsMd5 && e.M1 == m1 && e.M2 == m2) { exact = e; break; }
+                if (q == null || !e.Has) continue;
+                int best = int.MaxValue;
+                foreach (var x in q.Variants)
+                {
+                    int dp = PopCount64(e.P ^ x[0]); if (dp > SameMaxP) continue;
+                    int dd = PopCount64(e.D ^ x[1]); if (dd <= SameMaxD && dp + dd < best) best = dp + dd;
+                }
+                if (best < int.MaxValue) near.Add(new KeyValuePair<int, SimEntry>(best, e));
+            }
+            Func<SimEntry, SimEntry[]> groupOf = e =>
+            {
+                SameGroup g = null;
+                if (v != null) { if (e.IsMd5) v.ByMd5.TryGetValue(e.Md5, out g); else v.ByPath.TryGetValue(e.Path, out g); }
+                return g != null ? g.Members : new[] { e };
+            };
+            SimEntry[] found = exact != null ? groupOf(exact) : null;
+            if (found == null && near.Count > 0)
+            {
+                SameThumb mine = null;
+                try { mine = DecodeSameThumb(ReadAllBytesShared(rec.path), DetectAnimatedFile(rec.path) != '-'); } catch (Exception) { }
+                string seed = null; var tested = new HashSet<long>(); int n = 0;
+                if (mine != null)
+                    foreach (var kv in near.OrderBy(x => x.Key))
+                    {
+                        if (tested.Contains(kv.Value.K)) continue;
+                        var th = LoadSameThumb(kv.Value);
+                        if (th == null) continue; // 文件不在了 / 读不出来：看同组的下一张
+                        var mem = groupOf(kv.Value);
+                        foreach (var e in mem) tested.Add(e.K);
+                        if (++n > 12) break;
+                        if (!IsSameThumb(mine, th)) continue;
+                        if (rec.source != "none") // 两张都带参数、种子不同：不是同一张
+                        {
+                            if (seed == null) seed = SeedOfRecord(rec);
+                            if (seed.Length > 0 && mem.Any(e => { if (e.Src == "none") return false; string s = SeedOfEntry(e); return s.Length > 0 && s != seed; })) continue;
+                        }
+                        found = mem; break;
+                    }
+            }
+            if (found == null) return null;
+            // 只留点开以后列得出来的：在回收站里的、文件不在了的、被过滤规则藏起来的不算
+            found = found.Where(e => { var r = RecordOfEntry(e); return r != null && !(_config.ph_filter && PhRuleOf(r) != null); }).ToArray();
+            if (found.Length == 0) return null;
+            var res = new SameGroup { Key = found[0].Key, Members = found };
+            if (rec.source == "none") PickTwin(res, true);
+            return res;
+        }
+
+        private static string SeedOfRecord(ImageRecord rec)
+        {
+            var m = SameSeedRe.Match(rec.prompt ?? "");
+            if (m.Success) return m.Groups[1].Value;
+            try { return (PhParamsFromDet(BuildPromptDetail(rec), -1, -1).Seed ?? "").Trim(); } catch (Exception) { return ""; }
+        }
+
+        /// <summary>
         /// 拖入查看的图「手动解混淆」（自动没认出来的）：不判断像不像混淆图，按更平滑的方向直接还原，
         /// 存成 PNG 后从它身上重新读元数据（NAI 隐写会跟着回来），作为一条新的拖入记录返回（原来那条不动，网页可以切回去）。
         /// </summary>

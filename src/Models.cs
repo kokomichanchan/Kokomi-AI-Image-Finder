@@ -64,8 +64,8 @@ namespace TiefseeFilterApp
         // 检查更新（v3.2）：启动后读 GitHub 上的最新版本号；skip_update_version = 用户选了「这个版本不再提示」的版本
         public bool auto_check_update = true;
         public bool sim_index = true;
-        // 过滤图（占位元数据，PlaceholderFilter.cs）：ph_filter = 命中规则的图归到「过滤图」、其它地方不再出现（默认关）；ph_rules = null 时用内置默认规则；ph_exceptions = 用户标了「不是占位图」的图
-        public bool ph_filter = false;
+        // 过滤图（占位元数据，PlaceholderFilter.cs）：ph_filter = 命中规则的图归到「过滤图」、其它地方不再出现（默认开，2026-12-26 用户定；以前默认关，已有配置里存着的照旧）；ph_rules = null 时用内置默认规则；ph_exceptions = 用户标了「不是占位图」的图
+        public bool ph_filter = true;
         public List<PhRule> ph_rules = null;
         public int ph_rules_ver = 0;                                       // ph_rules 里已经补过哪一版的默认规则（PhDefaultsVer，PlaceholderFilter.cs）
         public List<string> ph_exceptions = new List<string>();           // 后台给图片算相似图指纹（SimIndex.cs）；false = 不在后台算，只在找相似图时当场算目标那一张

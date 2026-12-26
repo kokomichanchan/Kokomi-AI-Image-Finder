@@ -78,6 +78,24 @@ namespace TiefseeFilterApp
             finally { WpfDone(); }
         }
 
+        /// <summary>先按原尺寸完整解码，再缩成 32×32（JPEG 用；别的格式本来就是这样，返回 null）。</summary>
+        private static byte[] DecodeGray32Full(byte[] bytes)
+        {
+            if (bytes.Length < 3 || bytes[0] != 0xFF || bytes[1] != 0xD8) return null;
+            try
+            {
+                using (var ms = new MemoryStream(bytes, false)) using (var bmp = new MemoryStream())
+                {
+                    var f = BitmapDecoder.Create(ms, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad).Frames[0];
+                    if ((long)f.PixelWidth * f.PixelHeight > 60000000L) return null;
+                    var enc = new BmpBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(f, PixelFormats.Bgr24, null, 0))); enc.Save(bmp);
+                    return DecodeGray32(bmp.ToArray());
+                }
+            }
+            catch (Exception) { return null; }
+            finally { WpfDone(); }
+        }
+
         private static bool ComputeSimHash(byte[] bytes, out ulong phash, out ulong dhash)
         {
             phash = dhash = 0;
@@ -99,6 +117,11 @@ namespace TiefseeFilterApp
             byte[] g = DecodeGray32(bytes);
             if (g == null) return null;
             var q = BuildSimQueryFromGray(g, thresholdPct, rot, flip);
+            if (target.origin_tag == "drop") // 拖进来的只有一张，多花点时间：小 JPEG 按目标尺寸直接解码会走样，完整解码再缩小也算一份，两份都拿去比
+            {
+                byte[] full = DecodeGray32Full(bytes);
+                if (full != null) q.Variants.AddRange(BuildSimQueryFromGray(full, thresholdPct, rot, flip).Variants);
+            }
             ulong p0 = q.Variants[0][0], d0 = q.Variants[0][1];
             if (!target.simHashed && target.origin_tag != "drop")
             {

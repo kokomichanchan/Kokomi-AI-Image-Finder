@@ -9,7 +9,7 @@ using System.Threading;
 namespace TiefseeFilterApp
 {
     // === 过滤图（电脑版部分）：规则在 PlaceholderRules.cs ===
-    // · 规则存在配置里（ph_rules，null = 内置默认规则），总开关 ph_filter（默认关），例外 ph_exceptions。
+    // · 规则存在配置里（ph_rules，null = 内置默认规则），总开关 ph_filter（默认开），例外 ph_exceptions。
     // · 判断结果按「规则版本」缓存在记录上（ImageRecord.phVer / phRule），改规则、加例外、读到新参数时版本 +1，用到时再重新判断。
     // · 尺寸 / 步数 / CFG / 种子 / 软件 / 采样器要从图片里读：后台一个最低优先级线程慢慢读（只读带元数据的图），
     //   存数据库的 prm 表（「小写路径|修改时间|大小」→「宽 \t 高 \t 实际宽 \t 实际高 \t 步数 \t CFG \t 种子 \t 采样器 \t 软件 \t NAI 生成方式」）。

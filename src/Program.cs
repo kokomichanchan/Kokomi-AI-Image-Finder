@@ -279,10 +279,10 @@ namespace TiefseeFilterApp
 
             _trayIcon = new NotifyIcon();
             _trayIcon.Icon = LoadAppIcon();
-            _trayIcon.Text = AppTitle + " " + AppVersionText + "（双击打开）";
+            _trayIcon.Text = AppTitle + " " + AppVersionText + "（点一下打开）";
             _trayIcon.ContextMenu = menu;
             _trayIcon.Visible = true;
-            _trayIcon.DoubleClick += delegate { OpenBrowser(url); };
+            _trayIcon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) OpenBrowser(url); };   // 双击时系统只算第一下，不会打开两次
         }
 
         private static void WaitForLock(object lk, int timeoutMs, string what)

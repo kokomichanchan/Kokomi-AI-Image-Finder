@@ -70,7 +70,8 @@ namespace TiefseeFilterApp
         private static SameGroup SameOf(ImageRecord r)
         {
             var v = _sameView;
-            if (v == null || r == null || r.origin_tag == "drop") return null;
+            if (r != null && r.origin_tag == "drop") return r.same as SameGroup; // 拖进来查看的图：图库里和它相同的几张（DropRelated 找好放上去的）
+            if (v == null || r == null) return null;
             if (r.sameVer == v.Ver) return r.same as SameGroup;
             SameGroup g;
             if (!string.IsNullOrEmpty(r.md5)) v.ByMd5.TryGetValue(r.md5, out g); else v.ByPath.TryGetValue(r.path, out g);
@@ -489,9 +490,9 @@ namespace TiefseeFilterApp
         }
 
         /// <summary>挑带参数的那份：文件还在、不是占位元数据；有提示词的优先，再看文件大小。组里都有参数时不用挑（没有图要借）。</summary>
-        private static void PickTwin(SameGroup g)
+        private static void PickTwin(SameGroup g, bool always = false)
         {
-            if (!g.Members.Any(e => e.Src == "none")) return;
+            if (!always && !g.Members.Any(e => e.Src == "none")) return;
             foreach (var e in g.Members.Where(x => x.Src != "none").OrderByDescending(x => x.Pk == 0 ? 0 : 1).ThenByDescending(x => x.S))
             {
                 try
@@ -568,14 +569,17 @@ namespace TiefseeFilterApp
             var v = _sameView; var m = MetaOf(r);
             if (v == null || m == null || m.source == "none" || PhRuleOf(m) != null) return res;
             ulong k = PromptKeyOf(m.prompt_lower, m.neg_start);
-            SimEntry[] l;
-            if (k == 1 || !v.Prompts.TryGetValue(k, out l)) return res;
+            SimEntry[] l; bool drop = r.origin_tag == "drop";
+            if (k == 1) return res;
+            if (drop) l = GetSimGlobal(false).Where(e => e.Pk == k && !e.Removed && e.Src != "none").ToArray(); // 拖进来的图不在图库里：图库里只有一张用这份提示词的也要找到
+            else if (!v.Prompts.TryGetValue(k, out l)) return res;
             var mine = SameOf(r);
+            var mineKeys = drop && mine != null ? new HashSet<long>(mine.Members.Select(e => e.K)) : null;
             var seen = new HashSet<SameGroup>(); if (mine != null) seen.Add(mine);
             long rk = PathKey(r.path), mk = PathKey(m.path);
             foreach (var e in l.OrderByDescending(x => x.T))
             {
-                if (e.Removed || e.PathK == rk || e.PathK == mk) continue;
+                if (e.Removed || e.PathK == rk || e.PathK == mk || mineKeys != null && mineKeys.Contains(e.K)) continue;
                 SameGroup g = null;
                 if (e.IsMd5) { string md = e.Md5; if (md == r.md5 || md == m.md5) continue; v.ByMd5.TryGetValue(md, out g); }
                 else v.ByPath.TryGetValue(e.Path, out g);
@@ -608,7 +612,7 @@ namespace TiefseeFilterApp
             var res = new List<ImageRecord>();
             target = GetRecordById(spec.same_prompt_to > 0 ? spec.same_prompt_to : spec.same_image_to);
             if (target == null) return res;
-            res.Add(target);
+            if (target.origin_tag != "drop") res.Add(target); // 拖进来查看的图不在图库里：只列图库里的
             IEnumerable<SimEntry> list;
             if (spec.same_prompt_to > 0) list = SamePromptEntries(target);
             else { var g = SameOf(target); list = g != null ? g.Members.OrderByDescending(x => x.T) : Enumerable.Empty<SimEntry>(); }

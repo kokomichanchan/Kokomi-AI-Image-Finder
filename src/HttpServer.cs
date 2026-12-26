@@ -337,6 +337,7 @@ namespace TiefseeFilterApp
                 }
                 if (path == "/api/ph_rules" && method == "GET") { SendJson(ns, GetPhRulesPayload(ParseQueryInt(query, "quick", 0) == 1)); return; }   // 过滤图规则（PlaceholderFilter.cs）
                 if (path == "/api/drag_info") { SendJson(ns, GetDragInfo(TakeOutOf(GetRecordById(ParseQueryInt(query, "id", -1))))); return; }
+                if (path == "/api/drop_related") { SendJson(ns, DropRelated(GetRecordById(ParseQueryInt(query, "id", -1)), ParseQueryInt(query, "t", 90), ParseQueryInt(query, "rot", 1) == 1, ParseQueryInt(query, "flip", 1) == 1)); return; } // 拖进来的图：图库里和它有关的
                 if (path == "/api/img_dims") { SendJson(ns, GetImageDims(GetRecordById(ParseQueryInt(query, "id", -1)))); return; }   // 分辨率（右栏 / 大图信息栏）
                 SendStatus(ns, 404, "Not Found");
                 return;
