@@ -300,6 +300,7 @@
   .star-split { display: inline-flex; }
   .star-split > button.star-toggle, .star-split > button.js-browse-all { border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .star-split > .star-scope-arrow { flex: none; width: 22px; padding: 0; margin-left: 1px; justify-content: center; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  #starOnlyText .star-lbl { display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
   .star-split > #tfTrigger.open { color: var(--accent); background: var(--accent-soft); }
   .tf-pop { width: 300px; }
   .star-split > .star-scope-arrow.open:not(#tfTrigger), .star-split > button.star-toggle.active + .star-scope-arrow { color: var(--star); background: color-mix(in srgb, var(--star) 14%, var(--btn)); }
@@ -426,7 +427,7 @@
   .dsec.chars .dsec-head { color: var(--violet); }
   .dsec.lora .dsec-head { color: var(--blue); }
   .dsec.params .dsec-head { color: var(--muted); }
-  .dtext { font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; user-select: text; max-height: 300px; overflow-y: auto; }
+  .dtext { font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; user-select: text; max-height: var(--dt-max, 300px); overflow-y: auto; } /* --dt-max 由 fitDetailText 按空位算 */
   .dchar + .dchar { border-top: 1px dashed var(--border); padding-top: 5px; margin-top: 5px; }
   .dchar-title { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--faint); margin-bottom: 2px; }
   .dchar-neg { font-size: 11.5px; color: color-mix(in srgb, var(--peach) 80%, var(--text)); white-space: pre-wrap; word-break: break-word; margin-top: 3px; user-select: text; }
@@ -804,9 +805,9 @@
     #filterRow .c1 .t { display: none; }
     #filterRow .c1 { padding-left: 8px; padding-right: 8px; }
   }
-  @media (max-width: 1980px) { /* 第二档（1920 宽）：重置只留图标，星标只留图标和张数 */
+  @media (max-width: 1980px) { /* 第二档（1920 宽）：重置只留图标，星标平时只留图标和张数 */
     #filterRow { gap: 5px; }
-    #filterRow .c2 .t, #starOnlyText .star-lbl { display: none; }
+    #filterRow .c2 .t, #starOnlyText:not(.named) .star-lbl { display: none; } /* .named：正在只看星标，写着看的是哪个图库（放得下才写，见 fitStarLabel） */
     #filterRow .c2 { padding-left: 8px; padding-right: 8px; }
     #dateFilter { max-width: 100px; }
   }
@@ -815,6 +816,7 @@
   }
   @media (max-width: 1650px) { /* 第四档 */
     .pv-more { display: none; }
+    #starOnlyText .star-lbl { max-width: 88px; }
     #sourceFilter, #modelFilter, #groupFilter, #subdirFilter { max-width: 130px; }
   }
   @media (max-width: 1600px) { /* 第五档：1080p 屏开 125% 缩放（网页宽 1536），去掉「第一页 / 最后一页」（输页码、网格下面那排都还能去） */
@@ -1597,6 +1599,7 @@ function applySideWidth() {
 }
 function initSideResizer() {
   new ResizeObserver(() => requestAnimationFrame(fitSideName)).observe($('sideBody')); // 拖宽拖窄、搬进大图时重新量
+  initDetailFit();
   const bar = document.getElementById('sideResizer'), main = document.querySelector('.main');
   if (!bar || !main) return;
   const saved = parseFloat(lsGet('tf_side_ratio') || '');
@@ -1629,7 +1632,7 @@ function setStatus(t, ms) { // 状态文字；ms：过一会儿自己消失。�
 }
 function fitHeadMsg() { // 张数放不下就省掉「共」字；状态文字旁边放不下就浮到顶栏下面；没有状态文字时，有地方才写叠图、去重的张数
   const m = $('headMsg'), more = $('countMore'), h = $('syncHint'), cnt = $('countText'), pg = $('pagerTop');
-  cnt.classList.remove('short');
+  cnt.classList.remove('short'); fitStarLabel();
   if (cnt.offsetWidth + pg.offsetWidth + 24 > $('headTail').clientWidth) cnt.classList.add('short');
   const has = !!$('statusText').textContent || !!h.textContent && !h.classList.contains('faded');
   m.classList.remove('float'); more.style.display = has ? 'none' : '';
@@ -2697,12 +2700,18 @@ function libShortName(f) {
   const noQq = x => (x.kind === 'qq' && x.qq && noMonth(x).replace(`（${x.qq}）`, '').trim()) || noMonth(x);
   return [noQq, noMonth].map(cut => folderFavs.some(x => x !== f && cut(x) === cut(f)) ? '' : cut(f)).find(Boolean) || f.name;
 }
+// 某个文件夹在顶栏上叫什么：已有图库用短名字，还没收进来的用 QQ 号 / 文件夹名
+function libNameOf(path) {
+  const f = folderFavs.find(x => normPath(x.path) === normPath(path)); if (f) return libShortName(f);
+  const qq = /\\(\d{5,12})\\nt_qq\\nt_data\\pic/i.exec(path || ''); return qq ? 'QQ ' + qq[1] : String(path || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path || '';
+}
 function renderLibTabs() {
+  renderStarLabel(); // 只看星标的按钮上写着图库名：换图库、改名后跟着变
   if (ffDrag && ffDrag.on) return; // 正在拖：松手时会重画
   const n = folderFavs.length, cur = normPath(lastScannedFolder || $('folderInput').value), next = $('folderInput').value, box = $('libTabs');
   let h = folderFavs.map((f, i) => `<button class='lib-tab${normPath(f.path) === cur ? ' on' : ''}' data-path='${esc(f.path)}' onclick='switchFolderFav(${i})' title='${esc(f.name + '\n' + f.path)}'><span>${esc(libShortName(f))}</span></button>`).join('');
   if (next && libFavIndex(next) < 0) { // 刚选好、还没扫描的新图库：虚线框，点它也能开始导入；点别的图库就是不导入了
-    const qq = /\\(\d{5,12})\\nt_qq\\nt_data\\pic/i.exec(next), name = qq ? 'QQ ' + qq[1] : next.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || next, now = normPath(next) === normPath(lastScannedFolder);
+    const name = libNameOf(next), now = normPath(next) === normPath(lastScannedFolder);
     h += `<button class='lib-tab ${now ? 'on' : 'pending'}' onclick='startScan()' title='${esc(now ? next : '还没导入，点「扫描 / 刷新」开始：\n' + next)}'><span>${esc(name)}</span></button>`;
   }
   if (box._html !== h) { box.innerHTML = h; box._html = h; } // 没变就不重画，免得正在点的按钮被换掉
@@ -3547,7 +3556,7 @@ async function batchExport(isMove, checkedOnly) {
   if (!pick.path) return;
   for (let round = 0; round < 3; round++) {
     const dup = count - one;
-    const body = `<div>${isMove ? '原位置的文件会被移走。移动完成后可以在右下角点「撤销」移回去。' : '原图不动，只复制一份。'}${dup > 0 ? (isMove ? `其中有 ${dup} 张是和别的图内容相同的，会一起移走。` : `其中有 ${dup} 张和别的图内容相同，可以每组只复制一份（优先带参数的、文件大的那份）。`) : ''}</div><div class='sum'>`
+    const body = `<div>${isMove ? '原位置的文件会被移走，之后可以在右下角点「撤销」。' + (document.body.classList.contains('non-qq') || !$('chkDedupe').checked ? '' : '移到图库外面时，QQ 里剩下的缩略图也会放进回收站，1 天后删掉。') : '原图不动，只复制一份。'}${dup > 0 ? (isMove ? `其中有 ${dup} 张是和别的图内容相同的，会一起移走。` : `其中有 ${dup} 张和别的图内容相同，可以每组只复制一份（优先带参数的、文件大的那份）。`) : ''}</div><div class='sum'>`
       + `<span class='k'>张数</span><span class='v'>${count} 张${checkedOnly ? '（勾选的）' : '（当前筛选结果）'}</span>`
       + (checkedOnly ? '' : `<span class='k'>筛选条件</span><span class='v'>${esc(describeFilters())}</span>`)
       + `<span class='k'>目标文件夹</span><span class='v'>${esc(pick.path)}</span></div>`;
@@ -3563,7 +3572,7 @@ async function batchExport(isMove, checkedOnly) {
     const parts = [`成功 ${res.ok_count} 张`];
     if (res.skip_count) parts.push(`已在目标文件夹里而跳过 ${res.skip_count} 张`);
     if (res.fail_count) parts.push(`失败 ${res.fail_count} 张`);
-    const msg = `${verb}完成：${parts.join('，')}${replacedText(res)}` + (res.left_copies ? `。其中 ${res.left_copies} 张在 QQ 文件夹里还有缩略图或另一份，没有动，重新扫描后会再出现` : '');
+    const msg = `${verb}完成：${parts.join('，')}${replacedText(res)}` + (res.trashed_copies ? `。其中 ${res.trashed_copies} 张在 QQ 文件夹里剩下的缩略图也放进了回收站，1 天后删掉` : '') + (res.left_copies ? `。有 ${res.left_copies} 张剩下的那份更清楚或核对不了，没有删，重新扫描后会再出现` : '');
     if (isMove && res.ok_count > 0) {
       if (checkedOnly) { checkedIds.clear(); onlyChecked = false; }
       moveToast(msg, res.fail_count || res.replaced ? 'warn' : 'ok', res.can_undo ? '撤销' : '', 20000);
@@ -4853,10 +4862,28 @@ function detailSection(cls, title, text, copyCall, tokSpan) {
 function detailFoldSection(cls, title, text, copyCall, tokSpan) {
   return `<details class='dsec dfold ${cls}'><summary class='dsec-head'>${ico('chev-right', 'sm')}${title}${tokSpan || ''}<button class='dcopy' onclick="event.preventDefault(); event.stopPropagation(); ${copyCall}">复制</button></summary><div class='dtext'>${fmtPrompt(text)}</div></details>`;
 }
+// 提示词框的高度（右侧栏和大图信息栏）：放得下就全部显示；放不下时把空位平分给展开着的几段，每段至少 300px，再放不下就滚动整个面板
+function fitDetailText() {
+  const box = $('sideDetail'), pane = box.closest('.lb-side, .side'); if (!pane || !pane.clientHeight || !box.lastElementChild) return;
+  const list = [...box.querySelectorAll('.dtext')].filter(e => !e.closest('details:not([open])')); if (!list.length) return;
+  const full = list.map(e => e.scrollHeight), sum = full.reduce((a, b) => a + b, 0), now = list.reduce((a, e) => a + e.offsetHeight, 0); // scrollHeight：不限高时有多高
+  let room = pane.clientHeight - parseFloat(getComputedStyle(pane).paddingBottom) - (box.lastElementChild.getBoundingClientRect().bottom - pane.getBoundingClientRect().top + pane.scrollTop - now), max = 'none';
+  if (sum > room) {
+    full.sort((a, b) => a - b); let n = full.length; // 短的几段用不完的，留给长的
+    for (const h of full) { if (h * n >= room) break; room -= h; n--; }
+    max = Math.max(300, Math.floor(room / Math.max(1, n))) + 'px';
+  }
+  if (box.style.getPropertyValue('--dt-max') !== max) box.style.setProperty('--dt-max', max);
+}
+function initDetailFit() {
+  const ro = new ResizeObserver(() => requestAnimationFrame(fitDetailText)); // 窗口、栏宽、上面的预览图和各行变了，或搬进 / 搬出大图
+  [document.querySelector('aside.side'), $('lbSide'), ...$('sideBody').children].forEach(e => ro.observe(e));
+  $('sideDetail').addEventListener('toggle', fitDetailText, true); // 展开 / 收起负向提示词、原始元数据
+}
 function renderDetail(it, d) {
   const box = $('sideDetail');
   currentDetail = d;
-  box.innerHTML = detailHtml(it, d);
+  box.innerHTML = detailHtml(it, d); fitDetailText();
   $('btnExportPng').style.display = d ? '' : 'none'; // 有 AI 参数即可导出带参数 PNG（在「复制」下拉里）
 }
 // 侧栏与大图信息栏共用的提示词结构化展示
@@ -5013,9 +5040,20 @@ function updateStarOnlyButton() {
   btn.classList.toggle('active', starOnly);
   $('grid').classList.toggle('star-only', starOnly); // 只看星标时星标框淡一些（见样式 .grid.star-only）
   markActiveFilters(); // 「重置」跟着亮 / 灭（刚打开网页、图库还没载完时也马上亮）
-  const n = starScopeCount();
-  $('starOnlyText').innerHTML = `<span class='star-lbl'>只看星标</span>${n !== null ? ' ' + n : ''}`; // 窗口窄时只留星标图标和张数
-  btn.title = `${starOnly ? '再点一下退出，回到点开之前的筛选条件' : '只看打了星标的图片：左边的筛选先回到「全部」，退出时再还原'}\n${starOnly ? '现在看的是：' + starScopeLabel() : '看全部图库的星标'}（只看某一个图库，点右边小箭头选）`;
+  renderStarLabel();
+}
+// 平时写「只看星标」，打开以后写正在看的是哪个图库（用户要求）
+function renderStarLabel() {
+  const btn = $('btnStarOnly'), n = starScopeCount();
+  $('starOnlyText').innerHTML = `<span class='star-lbl'>${starOnly ? esc(starScopeLabel()) : '只看星标'}</span>${n !== null ? ' ' + n : ''}`;
+  btn.title = `${starOnly ? '再点一下退出，回到点开之前的筛选条件' : '只看打了星标的图片：左边的筛选先回到「全部」，退出时再还原'}\n${starOnly ? '只看星标，现在看的是：' + starScopeLabel() : '看全部图库的星标'}（只看某一个图库，点右边小箭头选）`;
+  fitHeadMsg();
+}
+// 窗口窄时平时只留星标图标和张数；打开以后放得下才写图库名：不能多出一排，也不能挤到右边的张数（只由 fitHeadMsg 调用）
+function fitStarLabel() {
+  const t = $('starOnlyText'), row = $('filterRow'); t.classList.remove('named'); if (!starOnly) return;
+  const h = row.offsetHeight; t.classList.add('named');
+  if (row.offsetHeight > h || $('countText').offsetWidth + $('pagerTop').offsetWidth + 24 > $('headTail').clientWidth) t.classList.remove('named');
 }
 let starKeepIds = new Set();
 // 点开只看星标：左边的筛选条件（来源、模型、群、时间、搜索词、发送者…）全部回到「全部」，列出所有星标图；
@@ -5070,7 +5108,7 @@ function resetStarScope() { starScope = 'all'; lsSet('tf_star_scope', 'all'); }
 function starScopeLib() { return starScope !== 'all' && starScope !== 'current' ? folderFavs.find(f => normPath(f.path) === normPath(starScope)) || null : null; }
 function starScopeIsCurrent() { return starScope === 'current' || (starScopeLib() && normPath(starScope) === normPath(lastScannedFolder)); }
 function starScopeParam() { if (starScope === 'current' || starScope === 'all') return starScope; return starScopeLib() ? starScope : 'all'; } // 选的图库被删掉了：回到全部图库
-function starScopeLabel() { const p = starScopeParam(); if (p === 'all') return '全部图库'; if (p === 'current') return '当前图库'; const f = starScopeLib(); return f ? f.name : '全部图库'; }
+function starScopeLabel() { const p = starScopeParam(); if (p === 'all') return '全部图库'; return libNameOf(p === 'current' ? lastScannedFolder : p) || '当前图库'; } // 名字和顶栏的图库按钮一样
 function starScopeCount() {
   const p = starScopeParam();
   if (p === 'current' || starScopeIsCurrent()) return facets && typeof facets.starred === 'number' ? facets.starred : null;
@@ -5103,7 +5141,7 @@ function renderStarScopeMenu() {
   const libs = (info && info.libs) || folderFavs.map(f => ({ path: f.path, name: f.name, kind: f.kind, count: null, current: normPath(f.path) === normPath(lastScannedFolder) }));
   let h = `<div class='ff-head'>只看星标：看哪个图库的</div><div class='ff-list'>`;
   h += item('all', 'gallery', '全部图库', '「已有图库」里所有图库的星标图（直接点「只看星标」就是这个）', info ? info.all : null);
-  h += item('current', 'folder-open', '当前图库', lastScannedFolder ? shortPath(lastScannedFolder) : '现在打开的图库', facets && typeof facets.starred === 'number' ? facets.starred : (info ? info.current : null));
+  h += item('current', 'folder-open', '当前图库' + (lastScannedFolder ? ' · ' + libNameOf(lastScannedFolder) : ''), lastScannedFolder ? shortPath(lastScannedFolder) : '现在打开的图库', facets && typeof facets.starred === 'number' ? facets.starred : (info ? info.current : null));
   libs.filter(l => !l.current).forEach(l => { h += item(l.path, l.kind === 'qq' ? 'chat' : 'folder', l.name, shortPath(l.path), l.count); });
   h += `</div>`;
   $('starScopePop').innerHTML = h;
@@ -6599,7 +6637,17 @@ function wheelTicks(e) { // 转了几格，往下是正数；触摸板会是小�
   if (e.wheelDeltaY) return -e.wheelDeltaY / 120;
   return e.deltaY ? e.deltaY / (e.deltaMode === 1 ? 3 : 100) : 0;
 }
-let wheelAim = { el: null, start: 0, top: 0, at: 0 };
+let wheelAim = { el: null, top: 0, at: 0, pos: 0, y: 0, t: 0 }, wheelRaf = 0; // top = 要滚到哪，pos = 现在滚到哪，y = 上一帧设完以后浏览器报的位置
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)'); // Windows 里关了「动画效果」：直接到位
+// 每一帧往目标走剩下的一截，一滚就动、越近越慢。不用浏览器的 scrollTo 平滑滚动：它起步慢，每来一格又重新起步，连着滚会落后一大截
+function wheelGlide(t) {
+  const a = wheelAim, el = a.el; wheelRaf = 0;
+  if (!el.isConnected || Math.abs(el.scrollTop - a.y) > 2) return; // 中间翻了页、拖了滚动条、列表跳到别处了：不拉回去
+  a.pos += (a.top - a.pos) * (lessMotion.matches ? 1 : 1 - Math.exp(-Math.max(1, t - a.t) / 45)); a.t = t;
+  if (Math.abs(a.top - a.pos) < 0.5) a.pos = a.top;
+  el.scrollTop = a.pos; a.y = el.scrollTop;
+  if (a.pos !== a.top) wheelRaf = requestAnimationFrame(wheelGlide);
+}
 function wheelBox(t, n) { // 鼠标下面能往这个方向滚的那一层；刚滚着的那层到头了先停住，不接着滚后面的
   if (wheelAim.el && wheelAim.el.isConnected && wheelAim.el.contains(t) && Date.now() - wheelAim.at < 400) return wheelAim.el;
   for (let el = t; el && el.nodeType === 1; el = el.parentElement) {
@@ -6616,12 +6664,12 @@ document.addEventListener('wheel', e => {
   const el = wheelBox(e.target, n); if (!el) return;
   e.preventDefault();
   // 连着滚：从上一格要停的地方接着算。中间翻了页、列表跳到别处了就从现在的位置算
-  const now = Date.now(), y = el.scrollTop, a = wheelAim, going = a.el === el && now - a.at < 400 && y >= Math.min(a.start, a.top) - 2 && y <= Math.max(a.start, a.top) + 2;
+  const now = Date.now(), y = el.scrollTop, a = wheelAim, going = a.el === el && now - a.at < 400 && Math.abs(y - a.y) <= 2;
   const from = going ? a.top : y;
   const step = el.classList.contains('gallery-wrap') ? WHEEL_GRID : el.id === 'selPop' ? 84 : WHEEL_STEP; // 下拉列表一格 3 行
   const top = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, from + n * step));
-  wheelAim = { el, start: y, top, at: now };
-  el.scrollTo({ top, behavior: 'smooth' });
+  wheelAim = { el, top, at: now, pos: going ? a.pos : y, y, t: going && wheelRaf ? a.t : performance.now() - 8 }; // -8：第一帧就动
+  if (!wheelRaf) wheelRaf = requestAnimationFrame(wheelGlide);
 }, { passive: false });
 
 // ===== 顶栏的下拉框：点开的列表自己画 =====
