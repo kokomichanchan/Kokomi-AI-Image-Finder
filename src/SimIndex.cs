@@ -113,7 +113,8 @@ namespace TiefseeFilterApp
         {
             if (target == null) return null;
             byte[] bytes;
-            try { bytes = ReadAllBytesShared(target.path); } catch { return null; }
+            try { bytes = target.origin_tag == "drop" ? ReadAllBytesShared(target.path) : ReadFirstReadable(SimFilesOf(target, false)); } catch { return null; }
+            if (bytes == null) return null; // 在硬盘坏点上，又没有别的副本
             byte[] g = DecodeGray32(bytes);
             if (g == null) return null;
             var q = BuildSimQueryFromGray(g, thresholdPct, rot, flip);
@@ -260,14 +261,7 @@ namespace TiefseeFilterApp
                     {
                         todo.Sort((a, b) => b.mtime.CompareTo(a.mtime)); // 最新的先算
                         if (todo.Count > 2) LogInfo("相似图索引：开始在后台给当前图库的 " + todo.Count + " 张图算指纹（已有 " + _simDone + " 张）");
-                        int done = RunHashWorkers(my, todo.Count, i =>
-                        {
-                            var r = todo[i]; SimEntry e;
-                            lock (_simLock) _simGlobalByKey.TryGetValue(SimK(r), out e);
-                            if (e == null || !e.IsMd5) return r.path;
-                            string hp = e.HashPath;
-                            return hp.Length > 0 && File.Exists(hp) ? hp : r.path;
-                        }, i => SimKey(todo[i]), (i, ok, ph, dh) =>
+                        int done = RunHashWorkers(my, todo.Count, i => SimFilesOf(todo[i], true), i => SimKey(todo[i]), (i, ok, ph, dh) =>
                         {
                             var r = todo[i];
                             if (ok) { r.simP = ph; r.simD = dh; r.simHashed = true; } else r.simFailed = true;
@@ -286,9 +280,9 @@ namespace TiefseeFilterApp
 
         /// <summary>
         /// 用 min(2, 核数/4) 个最低优先级线程按顺序算指纹；扫描开始或 token 变了就停。返回这次算了几张。
-        /// fileOf：算哪个文件；keyOf：存进索引的键；onDone：算完回调（可为 null）。
+        /// filesOf：算哪个文件（后面的是同一张图的别的副本，前面的在硬盘坏点上时换着用）；keyOf：存进索引的键；onDone：算完回调（可为 null）。
         /// </summary>
-        private static int RunHashWorkers(int my, int count, Func<int, string> fileOf, Func<int, string> keyOf, Action<int, bool, ulong, ulong> onDone)
+        private static int RunHashWorkers(int my, int count, Func<int, string[]> filesOf, Func<int, string> keyOf, Action<int, bool, ulong, ulong> onDone)
         {
             int next = -1, done = 0, bad = 0;
             int nThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
@@ -306,9 +300,10 @@ namespace TiefseeFilterApp
                         if (i >= count) return;
                         try
                         {
-                            byte[] bytes; string path = fileOf(i);
-                            try { bytes = ReadAllBytesShared(path, MaxDecodeBytes) ?? new byte[0]; } // 太大的不读：记成「算不出」，不反复试
-                            catch (Exception) { SimNoteUnread(SimKeyHash(keyOf(i)), File.Exists(path)); Interlocked.Increment(ref bad); continue; } // 被占用 / 没了：先跳过
+                            byte[] bytes; string[] files = filesOf(i);
+                            try { bytes = ReadFirstReadable(files); }
+                            catch (Exception) { SimNoteUnread(SimKeyHash(keyOf(i)), File.Exists(files[0])); Interlocked.Increment(ref bad); continue; } // 被占用 / 没了：先跳过
+                            if (bytes == null) { SimNoteUnread(SimKeyHash(keyOf(i)), true); Interlocked.Increment(ref bad); continue; } // 几份都在硬盘坏点上：没有真的去读
                             ulong p = 0, d = 0;
                             bool ok = bytes.Length > 0 && ComputeSimHash(bytes, out p, out d);
                             SimRemember(keyOf(i), ok, p, d);
@@ -324,8 +319,18 @@ namespace TiefseeFilterApp
             }
             foreach (var th in threads) th.Join();
             FlushSimIndex();
-            if (bad > 2) LogInfo("相似图索引：有 " + bad + " 张图读不了（文件不在了或正被占用），先跳过");
+            if (bad > 2) LogInfo("相似图索引：有 " + bad + " 张图读不了（文件不在了、正被占用，或者在硬盘坏点上），先跳过");
             return done;
+        }
+
+        /// <summary>当前图库的图算指纹读哪个文件：smallFirst = 先读最小的那份（QQ 的缩略图），否则先读它自己；后面跟着同一张图的别的副本。</summary>
+        private static string[] SimFilesOf(ImageRecord r, bool smallFirst)
+        {
+            SimEntry e = null; var map = _simGlobalByKey;
+            if (map != null) lock (_simLock) map.TryGetValue(SimK(r), out e);
+            if (e == null || !e.IsMd5) return new[] { r.path };
+            string hp = e.HashPath;
+            return smallFirst && hp.Length > 0 && File.Exists(hp) ? new[] { hp, r.path, e.Path } : new[] { r.path, e.Path, hp };
         }
 
         /// <summary>目标图还没有指纹时当场算（拖入查看的图也走这里，拖入的图不写进索引文件）。</summary>
@@ -342,7 +347,8 @@ namespace TiefseeFilterApp
             }
             byte[] bytes;
             if (TooBigToDecode(r.path)) return false;
-            try { bytes = ReadAllBytesShared(r.path); } catch { return false; }
+            try { bytes = r.origin_tag == "drop" ? ReadAllBytesShared(r.path) : ReadFirstReadable(SimFilesOf(r, false)); } catch { return false; }
+            if (bytes == null) return false;
             ulong p, d;
             if (!ComputeSimHash(bytes, out p, out d)) return false;
             r.simP = p; r.simD = d; r.simHashed = true;

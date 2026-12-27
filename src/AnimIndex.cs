@@ -98,6 +98,7 @@ namespace TiefseeFilterApp
                         if (scanning) break; // 扫描开始了：先停，扫完会重新安排
                         var r = todo[i];
                         char v;
+                        if (DiskBadSkip(r.path, true)) continue; // 在硬盘坏点上：不再读
                         try { v = DetectAnimatedFile(r.path); }
                         catch (Exception) { continue; } // 被占用 / 没了：这次跳过，下次再看
                         r.anim = v;
@@ -126,6 +127,12 @@ namespace TiefseeFilterApp
 
         /// <summary>按文件内容判断是不是动图：'g' = GIF 动图（至少 2 帧），'w' = WebP 动图，'-' = 不是（静态图 / 其它格式）。</summary>
         private static char DetectAnimatedFile(string path)
+        {
+            try { return DetectAnimatedCore(path); }
+            catch (IOException ex) { NoteDiskBad(path, ex, true); throw; }
+        }
+
+        private static char DetectAnimatedCore(string path)
         {
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan))
             {

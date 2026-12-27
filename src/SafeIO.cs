@@ -57,6 +57,15 @@ namespace TiefseeFilterApp
         /// <summary>读整个文件，超过 max 字节的不读、返回 null（0 = 不限）。允许别的程序同时在写 / 删除（QQ 正在下载原图时 File.ReadAllBytes 会因共享冲突失败）。</summary>
         private static byte[] ReadAllBytesShared(string path, long max = 0)
         {
+            byte[] all;
+            try { all = ReadAllBytesCore(path, max); }
+            catch (Exception ex) { NoteDiskBad(path, ex, false); throw; } // 在硬盘坏点上的记下来，后台不再反复读（DiskBad.cs）
+            if (all != null) ForgetDiskBad(path);
+            return all;
+        }
+
+        private static byte[] ReadAllBytesCore(string path, long max)
+        {
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536))
             {
                 long len = fs.Length;

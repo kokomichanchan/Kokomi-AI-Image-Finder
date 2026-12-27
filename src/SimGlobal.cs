@@ -409,7 +409,7 @@ namespace TiefseeFilterApp
             if (todo.Count == 0) return;
             todo.Sort((a, b) => b.T.CompareTo(a.T));
             if (todo.Count > 2) LogInfo("相似图索引：当前图库算完了，接着在后台算其它图库里的 " + todo.Count + " 张");
-            RunHashWorkers(my, todo.Count, i => SimFileOf(todo[i]), i => todo[i].Key, null);
+            RunHashWorkers(my, todo.Count, i => new[] { SimFileOf(todo[i]), todo[i].Path }, i => todo[i].Key, null);
         }
 
         /// <summary>算指纹读哪个文件：最小的那份；它不在了（QQ 清掉了缩略图）就读显示用的那份。</summary>

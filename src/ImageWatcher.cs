@@ -448,7 +448,7 @@ namespace TiefseeFilterApp
                     if (meta.ReadFailed)
                     {
                         int n = _watchRetries.AddOrUpdate(fi.FullName, 1, delegate(string k, int v) { return v + 1; });
-                        if (n <= MaxWatchRetries) { _pendingImages[fi.FullName] = DateTime.UtcNow; continue; } // 正在写入：稍后再读
+                        if (n <= MaxWatchRetries && !DiskBadSkip(fi.FullName, true)) { _pendingImages[fi.FullName] = DateTime.UtcNow; continue; } // 正在写入：稍后再读
                         // 多次读不了：先按「无数据」显示，但不写缓存，下次扫描再读
                         int dummyRetry; _watchRetries.TryRemove(fi.FullName, out dummyRetry);
                         newRecs.Add(NewRecordFromMeta(fi, meta, ResolveSenderQq(fi.FullName, meta.Chunks, qqMap)));

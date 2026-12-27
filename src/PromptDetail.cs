@@ -137,7 +137,7 @@ namespace TiefseeFilterApp
                     else if (IsAvifHead(head, n)) { int aw, ah; chunks = ReadAvifMetadataChunks(fs, out aw, out ah); }
                 }
             }
-            catch { }
+            catch (Exception ex) { NoteDiskBad(rec.path, ex, true); }
             if (isPng && (rec.prompt ?? "").StartsWith(StealthPrefix, StringComparison.Ordinal))
             {
                 try { foreach (var kv in ReadStealthPng(rec.path, false)) chunks[kv.Key] = kv.Value; } catch { }

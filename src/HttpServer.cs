@@ -249,6 +249,7 @@ namespace TiefseeFilterApp
                     byte[] th = GetOrCreateThumb(rec, true);
                     if (th != null) { SendBytes(ns, 200, "image/jpeg", th, "Cache-Control: private, max-age=86400\r\n"); return; }
                     if (TooBigToDecode(rec.path)) { SendStatus(ns, 404, "Too Large"); return; } // 没有缩略图，点开仍能看原图
+                    if (DiskBadSkip(rec.path)) { SendStatus(ns, 404, "Unreadable"); return; } // 在硬盘坏点上：翻页时不反复读，点开大图才真的再读一次
                     byte[] orig = ReadAllBytesShared(rec.path); // 小图 / 无法解码时直接回退原图
                     SendBytes(ns, 200, DetectImageMime(orig, rec.path), orig, "Cache-Control: private, max-age=600\r\n");
                     return;

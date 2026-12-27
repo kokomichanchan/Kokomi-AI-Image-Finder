@@ -200,7 +200,7 @@ namespace TiefseeFilterApp
                 string normTarget = Path.GetFullPath(targetDir).TrimEnd('\\', '/'), way = LibraryWayOf(normTarget);
                 if (way != normTarget) targetDir = normTarget = way;
                 var realDirs = new Dictionary<string, RealLoc>(StringComparer.OrdinalIgnoreCase);
-                int okCount = 0, skipCount = 0, failCount = 0, leftCopies = 0;
+                int okCount = 0, skipCount = 0, failCount = 0, leftCopies = 0, trashedCopies = 0;
                 var replaced = new List<ImageRecord>();
                 var todo = new List<KeyValuePair<ImageRecord, string>>(); // 移动：图 → 新位置；复制的新位置到复制时再定
                 var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -249,11 +249,13 @@ namespace TiefseeFilterApp
                     {
                         // 先按实际移走的记下原路径（ApplyMovedRecords 会把留在图库里的记录改成新路径），星标都搬好了再写成「移完了」
                         log.items = moves.Select(mv => new MoveUndoEntry { src = mv.Key.path, dst = mv.Value }).ToList(); log.done = !stopped;
+                        var hasMeta = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var mv in moves) hasMeta[mv.Key.path] = !string.IsNullOrEmpty(mv.Key.source) && mv.Key.source != "none";
                         ApplyMovedRecords(moves);
                         try { SaveMoveUndo(log); } catch (Exception ex) { LogError("更新撤销记录", ex); } // 一开始写的那份还在，照样能撤销
                         canUndo = true;
                         LogInfo("批量移动 " + moves.Count + " 张到 " + targetDir);
-                        try { leftCopies = CountLeftCopies(log.items); } catch (Exception ex) { LogError("数留在原处的另一份", ex); }
+                        try { trashedCopies = TrashLeftCopies(log.items, hasMeta, out leftCopies); } catch (Exception ex) { LogError("处理留在原处的另几份", ex); }
                     }
                     else if (log != null) // 一张都没移成：上一次移动的撤销记录还回去
                     {
@@ -262,28 +264,8 @@ namespace TiefseeFilterApp
                 }
                 finally { _batchMoving = false; }
                 RefreshReplaced(replaced);
-                return new Dictionary<string, object> { { "ok", true }, { "mode", isMove ? "move" : "copy" }, { "ok_count", okCount }, { "skip_count", skipCount }, { "fail_count", failCount }, { "target_dir", targetDir }, { "can_undo", canUndo }, { "left_copies", leftCopies }, { "replaced", replaced.Count } };
+                return new Dictionary<string, object> { { "ok", true }, { "mode", isMove ? "move" : "copy" }, { "ok_count", okCount }, { "skip_count", skipCount }, { "fail_count", failCount }, { "target_dir", targetDir }, { "can_undo", canUndo }, { "left_copies", leftCopies }, { "trashed_copies", trashedCopies }, { "replaced", replaced.Count } };
             }
-        }
-
-        /// <summary>
-        /// 开着「无损去重」时，同一张 QQ 图片的几份（各月份的 Ori / Thumb）在列表里只显示一张，移动也只移显示的那一份。
-        /// 数一数移走的图里有几张在图库里还有另一份：下次扫描它们会再出现，提示里说一声（那几份用户没有选，不替他动）。
-        /// </summary>
-        private static int CountLeftCopies(List<MoveUndoEntry> moved)
-        {
-            string folder; bool dedupe;
-            lock (_stateLock) { folder = (_currentFolder ?? "").TrimEnd('\\') + "\\"; dedupe = _currentDedupe; }
-            if (!dedupe || folder.Length <= 1) return 0;
-            var md5s = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var it in moved)
-            {
-                string m = ExtractNtqqMd5Key(it.src);
-                if (m.Length == 32 && it.src.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && !it.dst.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) md5s.Add(m);
-            }
-            var left = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string p in KnownFilesOfMd5(md5s)) { string m = ExtractNtqqMd5Key(p); if (!left.Contains(m) && File.Exists(p)) left.Add(m); }
-            return left.Count;
         }
 
         /// <summary>这一批图是哪几张的校验值（和顺序无关），/api/count 先给网页，执行时带回来核对。</summary>
@@ -450,6 +432,7 @@ namespace TiefseeFilterApp
                 DateTime ready = DateTime.UtcNow.AddSeconds(-10);
                 foreach (string p in restored) _pendingImages[p] = ready;
                 foreach (var mv in starMoves) if (IsWatchableImagePath(mv.Key)) _pendingDeletes[mv.Key] = ready;
+                try { RestoreLeftCopies(restored); } catch (Exception ex) { LogError("撤销移动：还原剩下的那几份", ex); }
                 try { FlushPendingImagesNow(); } catch (Exception ex) { LogError("撤销移动后收录失败", ex); }
                 LogInfo("撤销批量移动：移回 " + ok + " 张，目标里已不存在 " + missing + "，原位置已有同名 " + conflict + "，失败 " + fail);
                 return new Dictionary<string, object> { { "ok", true }, { "restored", ok }, { "missing", missing }, { "conflict", conflict }, { "fail", fail }, { "left", left.Count } };

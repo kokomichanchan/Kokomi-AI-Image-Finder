@@ -15,6 +15,7 @@ namespace TiefseeFilterApp
     //   放进回收站以后 QQ 又在同一个月份里补了一份缩略图，也算同一张（按 月份文件夹 + MD5 认）；后来才有的原图（Ori）不删，到期时重新显示。别处名字相同的文件不碰。
     // · 同一个文件可能有几种路径（文件夹链接、网络写法，见 RealPath.cs），两张卡片背后其实只有一个文件：
     //   别的图库里的那几种写法一起收、一起还原；现在的列表里另有一张卡片、用户没选它（或者那一份打了星、这一份没有），就只藏选中的这张，到期时不删文件。
+    // · 批量移动把图移到图库外面时，QQ 文件夹里剩下的那几份也收进来（TrashLeftCopies，2026-12-27 用户要求）：只按路径记，移走的那一份不受影响。撤销移动时一起还原。
     // · 只按图片编号操作，没有「删掉全部筛选结果」；网页带上 run_id，后台重启过就拒绝，免得旧编号对到别的图上。
     internal static partial class Program
     {
@@ -27,6 +28,7 @@ namespace TiefseeFilterApp
             public string md5 = "";
             public List<TrashFile> files = new List<TrashFile>();
             public List<string> same;       // 是同一个文件、但用户没选它的另外几张卡片：它们还在显示时，到期不删文件（没有就是 null）
+            public string moved;            // 批量移动时剩下的几份：移走的那一份原来的路径（撤销移动时按它一起还原；不是就是 null）
             internal ImageRecord rec;       // 不写进文件：显示用的记录（重启后第一次看回收站时按缓存重建）
             internal List<ImageRecord> more; // 不写进文件：一起收起来的、同一个文件的另外几张卡片（还原时编号照旧）
         }
@@ -413,7 +415,97 @@ namespace TiefseeFilterApp
             if (again.Count > 0) { try { FlushPendingImagesNow(); } catch (Exception ex) { LogError("放进回收站后更新列表", ex); } }
         }
 
+        /// <summary>
+        /// 批量移动只搬显示的那一份（带参数的优先），同一张 QQ 图片剩下的几份（Ori / Thumb）重新扫描时会顶上来：移到图库外面时把它们一起放进回收站。
+        /// 剩下的比移走的更清楚（像素更多）、读不出尺寸、移走的没有参数而它有、不在 Ori / Thumb 里的，都不动。移到图库里面的不用管：去重时还是显示移走的那份。
+        /// 返回收了几张图的；left = 还有几张图留着别的份，下次扫描会再出现。调用方拿着 _moveLock。
+        /// </summary>
+        private static int TrashLeftCopies(List<MoveUndoEntry> moved, Dictionary<string, bool> hasMeta, out int left)
+        {
+            left = 0;
+            string folder; bool dedupe;
+            lock (_stateLock) { folder = (_currentFolder ?? "").TrimEnd('\\') + "\\"; dedupe = _currentDedupe; }
+            if (!dedupe || folder.Length <= 1) return 0;
+            var byMd5 = new Dictionary<string, TrashItem>(StringComparer.OrdinalIgnoreCase); var to = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            long now = NowUnixMs();
+            foreach (var mv in moved)
+            {
+                string m = ExtractNtqqMd5Key(mv.src);
+                if (m.Length != 32 || byMd5.ContainsKey(m) || !mv.src.StartsWith(folder, StringComparison.OrdinalIgnoreCase) || mv.dst.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
+                var it = new TrashItem { at = now, md5 = m, moved = mv.src };
+                if (InOriOrThumb(mv.src)) AddTrashSiblings(it, MonthDirOf(mv.src)); // 刚收进来的新图，剩下的几份不一定记过，直接看文件夹
+                byMd5[m] = it; to[mv.dst] = m;
+            }
+            if (byMd5.Count == 0) return 0;
+            foreach (string p in KnownFilesOfMd5(byMd5.Keys)) { TrashItem it; if (byMd5.TryGetValue(ExtractNtqqMd5Key(p), out it)) AddTrashFile(it, p); }
+            var items = new List<TrashItem>(); var keptMd5 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var dirs = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in to)
+            {
+                var it = byMd5[kv.Value]; int w = -1, h = 0; bool meta;
+                hasMeta.TryGetValue(it.moved, out meta);
+                var take = new List<TrashFile>();
+                foreach (var f in it.files)
+                {
+                    try
+                    {
+                        var fi = new FileInfo(f.p);
+                        if (!fi.Exists || to.ContainsKey(f.p) || IsTrashed(f.p)) continue;
+                        bool shown; lock (_stateLock) { shown = _recByPath.ContainsKey(f.p); }
+                        int fw, fh; CacheEntry ce;
+                        if (w < 0 && !TryReadImageDims(kv.Key, out w, out h)) w = h = 0;
+                        if (shown || !InOriOrThumb(f.p) || !TryReadImageDims(f.p, out fw, out fh) || (long)fw * fh > (long)w * h * 1.02
+                            || !meta && (ce = CacheGet(f.p)) != null && !string.IsNullOrEmpty(ce.src) && ce.src != "none") { keptMd5.Add(kv.Value); continue; }
+                        f.t = TicksOf(fi); f.s = fi.Length; take.Add(f);
+                    }
+                    catch (Exception ex) { keptMd5.Add(kv.Value); LogWarn("移动后核对剩下的那份 " + f.p + "：" + ex.Message); }
+                }
+                if (take.Count == 0) continue;
+                it.files = take; it.path = take.OrderByDescending(f => f.s).First().p; it.md5 = "";
+                foreach (var f in take.ToList()) // 别的图库里同一个文件的其它写法
+                    foreach (string p in OtherPathsOf(f.p, dirs))
+                    {
+                        bool shown; lock (_stateLock) { shown = _recByPath.ContainsKey(p); }
+                        if (!shown && !to.ContainsKey(p) && SameStamp(f.p, p) && !take.Any(x => string.Equals(x.p, p, StringComparison.OrdinalIgnoreCase))) take.Add(new TrashFile { p = p, t = f.t, s = f.s });
+                    }
+                items.Add(it);
+            }
+            left = keptMd5.Count;
+            if (items.Count == 0) return 0;
+            lock (_trashLock)
+            {
+                var before = _trash; string err = _trashBlocked ? "回收站记录读不了" : null;
+                if (err == null)
+                {
+                    _trash = new List<TrashItem>(before); _trash.AddRange(items);
+                    try { SaveTrashLocked(); RebuildTrashIndexLocked(); } catch (Exception ex) { _trash = before; err = ex.Message; }
+                }
+                if (err != null) { LogWarn("移动后剩下的那几份没能放进回收站：" + err); left = keptMd5.Count + items.Count(x => !keptMd5.Contains(ExtractNtqqMd5Key(x.path))); return 0; }
+            }
+            lock (_stateLock)
+            {
+                foreach (var it in items) foreach (var f in it.files) if (_knownPaths.Remove(f.p)) _dedupedCount = Math.Max(0, _dedupedCount - 1);
+                _dataVersion++;
+            }
+            _simGlobalDirty = _simGlobalMust = true;
+            ScheduleSameView(300);
+            LogInfo("移走的图里有 " + items.Count + " 张在 QQ 文件夹里还有别的几份，一起放进回收站（" + items.Sum(x => x.files.Count) + " 个文件），1 天后彻底删除" + (left > 0 ? "；另有 " + left + " 张留着没动" : ""));
+            return items.Count;
+        }
+
         // ---------- 还原 ----------
+        /// <summary>撤销移动：移走时一起放进回收站的那几份也还原（已经放满 1 天删掉了的就算了）。srcs = 移回来了的图原来的路径。</summary>
+        private static void RestoreLeftCopies(HashSet<string> srcs)
+        {
+            if (_trashCount == 0 || srcs.Count == 0) return;
+            List<TrashItem> items; lock (_trashLock) { items = _trash.Where(x => x.moved != null && srcs.Contains(x.moved)).ToList(); }
+            if (items.Count == 0) return;
+            string err = RemoveTrashItems(items);
+            if (err != null) { LogWarn("撤销移动：剩下的那几份还留在回收站里：" + err); return; }
+            ReappearFiles(items);
+            LogInfo("撤销移动：一起放进回收站的 " + items.Count + " 张的另外几份也还原了");
+        }
+
         private static List<TrashItem> PickTrashItems(Dictionary<string, object> body)
         {
             lock (_trashLock)

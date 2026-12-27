@@ -22,10 +22,17 @@ namespace TiefseeFilterApp
 {
     internal static partial class Program
     {
+#if KOKOMI_ANDROID
+        // 硬盘坏点名单（DiskBad.cs）只有电脑版有，手机上什么都不做
+        private static void NoteDiskBad(string path, Exception ex, bool head) { }
+        private static bool DiskBadSkip(string path, bool headOnly = false) { return false; }
+#endif
+
         // === 元数据与模型名解析（按文件头魔数分流） ===
         private static MetaResult ClassifyMetadata(string filePath, bool enableStealth, bool fastAlphaOnly)
         {
             var res = new MetaResult();
+            if (DiskBadSkip(filePath, true)) { res.ReadFailed = true; return res; } // 在硬盘坏点上：不再去读
             bool isRealPng = false, isOther = false, losslessWebp = false;
             int w = 0, h = 0; byte colorType = 0;
             var blobSb = new StringBuilder();
@@ -57,6 +64,7 @@ namespace TiefseeFilterApp
             {
                 // 读不了文件（被 QQ 占用 / 正在写入 / 权限）：标记失败，调用方不缓存，下次再读（审查 D9）
                 res.ReadFailed = true;
+                NoteDiskBad(filePath, ex, true);
                 if (!(ex is IOException) && !(ex is UnauthorizedAccessException)) LogWarn("读取元数据异常 " + filePath + "：" + ex.GetType().Name + " " + ex.Message);
                 return res;
             }
@@ -67,7 +75,7 @@ namespace TiefseeFilterApp
                 if (res.Source == "none" && enableStealth && ShouldScanStealth(w, h, colorType, fastAlphaOnly))
                 {
                     Dictionary<string, string> stealth;
-                    try { stealth = ReadStealthPng(filePath, fastAlphaOnly); } catch (IOException) { res.ReadFailed = true; return res; } // 同上：没读完，不能当成「无数据」记下来
+                    try { stealth = ReadStealthPng(filePath, fastAlphaOnly); } catch (IOException ex) { res.ReadFailed = true; NoteDiskBad(filePath, ex, true); return res; } // 同上：没读完，不能当成「无数据」记下来
                     if (stealth.Count > 0) { foreach (var kv in stealth) res.Chunks[kv.Key] = kv.Value; ClassifyPngChunks(res.Chunks, res); }
                 }
                 return res;

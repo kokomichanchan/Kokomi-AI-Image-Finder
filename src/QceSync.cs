@@ -50,7 +50,7 @@ namespace TiefseeFilterApp
             {
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    try { RetryPendingSourceRows(); FlushDirectoriesIfDirty(false); RetryIxWrites(); }
+                    try { RetryPendingSourceRows(); FlushDirectoriesIfDirty(false); RetryIxWrites(); FlushDiskBad(); }
                     catch (Exception ex) { LogError("补写来源档案失败", ex); }
                     finally { Interlocked.Exchange(ref _srcRetryRunning, 0); }
                 });

@@ -455,10 +455,11 @@ namespace TiefseeFilterApp
                 }
                 catch (Exception) { } // 列不了同一张图的其它几份：只用自己的
             }
-            var list = new List<TomatoCand>();
+            var list = new List<TomatoCand>(); bool ownBad = false;
             foreach (string f in files)
             {
                 bool own = string.Equals(f, r.path, StringComparison.OrdinalIgnoreCase);
+                if (DiskBadSkip(f)) { if (own) ownBad = true; continue; } // 在硬盘坏点上：看看别的几份
                 if (f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) || !manual && TooBigToDecode(f)) continue;
                 try
                 {
@@ -472,9 +473,10 @@ namespace TiefseeFilterApp
                         list.Add(new TomatoCand { File = f, W = img.Width, H = img.Height, Size = fs.Length, Own = own });
                     }
                 }
-                catch (IOException) { if (own) return null; }   // 自己的文件被占用 / 正在写入：下次再查
+                catch (IOException ex) { NoteDiskBad(f, ex, true); if (own) return null; }   // 自己的文件被占用 / 正在写入：下次再查
                 catch (Exception) { }                            // GDI+ 读不了（WebP 等）：跳过这一份
             }
+            if (ownBad && list.Count == 0) return null; // 没读过，不能记成「不是混淆图」
             list.Sort((a, b) =>
             {
                 long pa = (long)a.W * a.H, pb = (long)b.W * b.H;
@@ -490,13 +492,14 @@ namespace TiefseeFilterApp
         {
             var cands = RankTomatoCandidates(r, false);
             if (cands == null) return;   // 文件被占用 / 没了：不记结果，下次显示到时再查
-            var triedDims = new HashSet<long>();
+            var triedDims = new HashSet<long>(); bool read = false;
             foreach (var c in cands)
             {
                 if (!triedDims.Add(((long)c.W << 32) | (uint)c.H)) continue; // 同样尺寸的另一份：结果一样，不重复算
                 int w, h; bool alpha; string why;
                 int[] px = LoadArgbPixels(c.File, false, out w, out h, out alpha, out why);
                 if (px == null) continue;
+                read = true;
                 string detail; int dir;
                 int[] restored = DetectTomatoPixels(px, w, h, out detail, out dir);
                 if (restored == null) continue;
@@ -505,6 +508,7 @@ namespace TiefseeFilterApp
                 LogInfo("图库里发现小番茄混淆图：" + r.name + "（" + detail + "）");
                 return;
             }
+            if (!read && cands.Exists(c => DiskBadSkip(c.File))) return; // 刚发现在硬盘坏点上，一份都没读出来：不记结果
             RecordTomatoResult(key, false, null, was);
         }
 

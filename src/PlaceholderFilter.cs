@@ -618,9 +618,11 @@ namespace TiefseeFilterApp
                             if (scanning) break;
                             var r = todo[i];
                             PhParams p, had = r.prm;
+                            if (DiskBadSkip(r.path, true)) continue; // 在硬盘坏点上：不再读
                             try
                             {
                                 var det = BuildPromptDetail(r);
+                                if (DiskBadSkip(r.path, true)) continue; // 刚才读参数时碰到坏点了：不能把「什么都没有」记下来
                                 int aw, ah;
                                 if (!TryReadImageDims(r.path, out aw, out ah))
                                 {

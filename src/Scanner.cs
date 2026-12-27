@@ -29,6 +29,7 @@ namespace TiefseeFilterApp
             int token;
             WarmLibrary restore = null, stashed = null;
             CancelSimIndex(); CancelAnimIndex(); CancelMetaRecheck(); CancelPrmIndex(); // 先让后台的相似图索引 / 动图识别 / 读参数停下，扫完再接着做
+            RetrySoftDiskBad();
             _animCount = 0; _animDone = 0; _animTotal = 0; Interlocked.Increment(ref _animVersion); // 换图库：动图张数等识别完再显示
             lock (_stateLock)
             {
@@ -662,7 +663,7 @@ namespace TiefseeFilterApp
                     lock (_stateLock) { if (token == _scanToken) _scanUnread = failed; }
                     if (Volatile.Read(ref _watchLost) == 0 && token == _scanToken) WatchLost(0);
                 }
-                if (readFailed > 0) LogWarn("扫描时有 " + readFailed + " 个文件暂时读不了（可能正被 QQ 写入），未写入缓存，下次再读");
+                if (readFailed > 0) LogWarn("扫描时有 " + readFailed + " 个文件暂时读不了（可能正被 QQ 写入，或者在硬盘坏点上），未写入缓存，下次再读");
                 double secs = scanWatch.Elapsed.TotalSeconds;
                 // 扫描时的 65 万个 FileInfo 等临时对象此刻全部成了垃圾：回收一次并压缩大对象堆，把内存还给系统（审查 P1）
                 fileInfos = null; results = null; cache = null; cacheTask = null; known = null; keyOf = null;

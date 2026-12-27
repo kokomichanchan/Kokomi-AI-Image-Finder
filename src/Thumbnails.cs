@@ -82,7 +82,7 @@ namespace TiefseeFilterApp
                 }
             }
             catch { }
-            if (_thumbUseOriginal.ContainsKey(tp) || TooBigToDecode(rec.path)) return null;
+            if (_thumbUseOriginal.ContainsKey(tp) || TooBigToDecode(rec.path) || DiskBadSkip(rec.path)) return null;
 
             if (foreground) _thumbGate.Wait();
             try

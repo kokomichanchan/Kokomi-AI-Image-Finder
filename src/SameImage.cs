@@ -308,11 +308,18 @@ namespace TiefseeFilterApp
             try
             {
                 string path = e.Path;
+                if (DiskBadSkip(path, true)) return null;
                 bool anim = DetectAnimatedFile(path) != '-';
                 SameThumb t = null;
                 string small = anim || e.HashK == e.PathK ? "" : e.HashPath;
-                if (small.Length > 0 && File.Exists(small)) { t = DecodeSameThumb(ReadAllBytesShared(small), false); if (t != null && Math.Min(t.W, t.H) < 150) t = null; }
-                return t ?? DecodeSameThumb(ReadAllBytesShared(path), anim);
+                if (small.Length > 0 && File.Exists(small))
+                {
+                    byte[] b = ReadFirstReadable(small); // null = 小的那份在硬盘坏点上：用大的
+                    if (b != null) t = DecodeSameThumb(b, false);
+                    if (t != null && Math.Min(t.W, t.H) < 150) t = null;
+                }
+                if (t != null) return t;
+                return DiskBadSkip(path) ? null : DecodeSameThumb(ReadAllBytesShared(path), anim);
             }
             catch (Exception) { return null; }
         }
