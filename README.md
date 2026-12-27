@@ -68,6 +68,6 @@
 - **隐私**：不上传任何东西，唯一的联网是检查更新，可以关掉。手机访问默认关闭，只在你家的 Wi-Fi 里、配对后才能连。
 - **开源**：[GPL-3.0](LICENSE)。源码在 `src/`（后台）和 `web/`（网页），双击 `一键部署更新.bat` 就能自己编译。图标和介绍图里的扣扣米形象版权归原作者，不在开源授权范围内。
 - **反馈**：在 [Issues](https://github.com/kokomichanchan/Kokomi-AI-Image-Finder/issues) 里提，附上程序文件夹里的 `运行日志.log`（已自动打码）。
-- **开发者**：kokomichanchan（作者）、Claude（Anthropic 的 AI，参与编写和审查代码、文档）、[Gemini](https://github.com/gemini-code-assist)（Google 的 AI，参与协助开发与维护）
+- **开发者**：kokomichanchan（作者）、Claude（Anthropic 的 AI，参与编写和审查代码、文档）、[Gemini](https://github.com/gemini-code-assist)（Google 的 AI，参与协助开发与维护）、[Codex](https://github.com/openai/codex)（OpenAI 的 AI，参与协助开发与维护）
 
 > 截图里的图片是演示用图，提示词和参数是演示数据。
