@@ -4,16 +4,17 @@
         → 放上「扣扣米原图检索器.exe」并删掉文件名带版本号的旧版 → 更新指向本文件夹的快捷方式（-Shortcuts 时没有就创建）→ 启动
   任何一步出错都会红字说明并暂停；若旧版已关闭但新版没换上，会自动把旧版重新启动。
   第一次运行 = 部署；以后改了源码再运行 = 更新。数据文件（缓存、配置、星标、来源档案等）从不改动。
-  每次编译同时生成单文件安装升级程序「发布\扣扣米原图检索器_安装升级_v版本.exe」（installer\*.cs，内嵌本次的 exe，不含任何数据），旧版本的安装包删掉。
+  平时不做安装包，「发布」文件夹原样不动；发布新版时加 -Package 才生成单文件安装升级程序「发布\扣扣米原图检索器_安装升级_v版本.exe」（installer\*.cs，内嵌本次的 exe，不含任何数据），旧版本的安装包删掉。
   程序的文件名固定、不带版本号（v2.12 起，2026-12-25 用户要求）：Windows 防火墙按文件名认程序，每个版本换名字就每次都弹窗。安装包的文件名照样带版本号；v1.8 ~ v2.11 的程序叫「…_v2.11.exe」这样，部署时一并删掉。
   对外版本号 = version.txt（显示为 v1.0 等）；内部编号 = 编译时间（文件版本，安装升级程序据此判断升级 / 同版本 / 降级）。都写在 obj\BuildInfo.cs。
-  参数：-NoLaunch 编译后不启动；-NoPause 结束时不等待（供自动化调用）；-Shortcuts 没有快捷方式时新建（已有的、指向本文件夹的快捷方式会自动改到现在这个文件）
+  参数：-NoLaunch 编译后不启动；-NoPause 结束时不等待（供自动化调用）；-Shortcuts 没有快捷方式时新建（已有的、指向本文件夹的快捷方式会自动改到现在这个文件）；-Package 同时做安装包（发布新版时用）
   注意：本文件须保存为 UTF-8 with BOM，否则 Windows PowerShell 5.1 会读错中文。
 #>
 param(
     [switch]$NoLaunch,
     [switch]$NoPause,
-    [switch]$Shortcuts
+    [switch]$Shortcuts,
+    [switch]$Package
 )
 
 $ErrorActionPreference = 'Stop'
@@ -361,12 +362,14 @@ $cscArgs = @(
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $TmpExe)) { Fail '编译失败，请将上方报错截图反馈。（正在运行的旧版程序未受影响）' }
 Write-Host "  编译成功 -> obj\$ExeName （v$appVer，$verText 编译）"
 
-# 单文件安装 / 升级程序：内嵌刚编译好的 exe（不含任何数据），放到「发布」文件夹。失败不影响部署，
+# 单文件安装 / 升级程序（发布新版时才做，-Package）：内嵌刚编译好的 exe（不含任何数据），放到「发布」文件夹。失败不影响部署，
 # 但会删掉（删不掉就改名标成过期）发布\ 里的旧包并醒目提示，免得把过期安装包当成新版发出去。
 $SetupName  = "${AppBase}_安装升级_v$appVer.exe"
 $PublishPkg = Join-Path $PublishDir $SetupName
 $setupSources = @(Get-ChildItem -Path (Join-Path $Root 'installer') -Filter '*.cs' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-if ($setupSources.Count -eq 0) {
+if (-not $Package) {
+    Write-Host '  没有做安装包（发布新版时加 -Package）'
+} elseif ($setupSources.Count -eq 0) {
     $script:PackageFailed = $true
     foreach ($old in @(Get-PackageFiles '')) { Remove-StalePackage $old.FullName }
     Show-PackageBanner '找不到安装升级程序的源码 installer\*.cs'

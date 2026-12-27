@@ -17,6 +17,7 @@ image_params.tsv
 image_ph.tsv
 image_trash.json
 meta_recheck.json
+image_unreadable.json
 tomato_checked.tsv
 tomato_meta.tsv
 qq_map.json
